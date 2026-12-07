@@ -73,6 +73,8 @@ class MailAccount:
     read_only: bool = False
     # Keep a full-text index of this mailbox on the gateway (search_fulltext).
     index: bool = False
+    # Read the attached text, PDF and office files into that index too.
+    index_attachments: bool = False
     timeout: float = 30.0
 
     # Optional overrides; empty means "detect via SPECIAL-USE, then by name".
@@ -211,6 +213,7 @@ class MailAccount:
             "sends_as": self.sending_identities(),
             "read_only": self.read_only,
             "index": self.index,
+            "index_attachments": self.index_attachments,
             "settings_source": self.settings_source,
         }
 

@@ -16,6 +16,8 @@ dependencies = [
     "webauthn>=2.0.0",
     "icalendar>=6.0.0",
     "recurring-ical-events>=3.3",
+    # Text of attached PDF files, for the full-text index (pure Python, BSD).
+    "pypdf>=7.3.0",
 ]
 
 [project.optional-dependencies]

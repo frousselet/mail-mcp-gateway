@@ -134,7 +134,8 @@ def _index_view(account: MailAccount) -> str:
     status = server.INDEX.status(account.account_id)
     if status is None:
         return "Full-text index: waiting for its first round."
-    text = f"Full-text index: {status['messages']:,} messages"
+    text = f"Full-text index{' with attachments' if account.index_attachments else ''}: "
+    text += f"{status['messages']:,} messages"
     if status["backlog"]:
         text += f", {status['backlog']:,} still to read"
     if status["synced_at"]:
@@ -924,6 +925,7 @@ def _account_from_form(form: Any) -> MailAccount:
         verify_ssl=bool(form.get("verify_ssl")),
         read_only=bool(form.get("read_only")),
         index=bool(form.get("index")),
+        index_attachments=bool(form.get("index_attachments")),
     )
 
 
@@ -1008,6 +1010,7 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "verify_ssl": box.verify_ssl,
         "read_only": box.read_only,
         "index": box.index,
+        "index_attachments": box.index_attachments,
     }
 
 

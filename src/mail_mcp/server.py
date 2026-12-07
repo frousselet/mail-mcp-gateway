@@ -779,10 +779,13 @@ async def search_fulltext(
     """Search the gateway's full-text index: subjects, addresses, attachment names, text.
 
     Every indexed folder of every indexed mailbox is searched at once, case and
-    accents ignored ("dejeuner" finds "Déjeuner"), ranked by relevance. Only
-    mailboxes marked as indexed in `list_accounts` are covered, never Trash or
-    Junk, and mail that arrived since the last indexing round (every 15
-    minutes by default) is not in it yet: use `search_messages` for those.
+    accents ignored ("dejeuner" finds "Déjeuner"), ranked by relevance. Where
+    `list_accounts` says "attachments too", the text of attached text, PDF,
+    Word, Excel, PowerPoint and OpenDocument files is searched as well (not
+    scans: there is no OCR). Only mailboxes marked as indexed are covered,
+    never Trash or Junk, and mail that arrived since the last indexing round
+    (every 15 minutes by default) is not in it yet: use `search_messages` for
+    those.
 
     Args:
         query: The words to find, all of them. "An exact phrase" in double

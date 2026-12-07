@@ -1067,6 +1067,14 @@ def mailbox_form_page(
       and the agent searches it with search_fulltext: all folders at once, accents
       ignored. Turn this off to delete that copy.</span>
     </label>
+    <label class="check" for="index_attachments">
+      <input type="checkbox" id="index_attachments" name="index_attachments" value="1"{_checked(values, "index_attachments")}>
+      <span><strong>Index attachments too.</strong> Text files, PDF with a text layer,
+      Word, Excel, PowerPoint and OpenDocument files up to 10 MB, read in an isolated
+      process. Scans and images are not read (no OCR); encrypted files, programs,
+      scripts and documents with macros are skipped. Needs the box above. Changing
+      this reads the mailbox again.</span>
+    </label>
   </fieldset>
 
   <details id="advanced">

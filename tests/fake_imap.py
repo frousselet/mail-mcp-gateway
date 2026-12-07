@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 import socketserver
 import threading
-from email.message import EmailMessage
+from email import message_from_bytes, policy
+from email.message import EmailMessage, Message
 
 CAPABILITIES = "IMAP4rev1 LITERAL+ UIDPLUS MOVE"
 
@@ -24,6 +25,78 @@ def _message(uid: int, subject: str, sender: str, to: str, date: str, body: str)
     message["Message-ID"] = f"<msg{uid}@example.test>"
     message.set_content(body)
     return message.as_bytes()
+
+
+def _atom(value: str | None) -> bytes:
+    """A string as IMAP sends it: quoted, or as a literal when it is not ASCII."""
+    if value is None:
+        return b"NIL"
+    data = value.encode("utf-8")
+    if data.isascii() and '"' not in value and "\\" not in value:
+        return b'"' + data + b'"'
+    return b"{%d}\r\n" % len(data) + data
+
+
+def _payload(part: Message) -> bytes:
+    payload = part.get_payload()
+    if isinstance(payload, str):
+        return payload.encode("utf-8", errors="surrogateescape")
+    return b""
+
+
+def body_structure(part: Message) -> bytes:
+    """BODYSTRUCTURE of a parsed message (RFC 3501, 7.4.2), enough for the gateway."""
+    if part.get_content_type() == "message/rfc822":
+        inner = part.get_payload()[0]
+        return (
+            b'("MESSAGE" "RFC822" NIL NIL NIL "7BIT" %d NIL ' % len(inner.as_bytes())
+            + body_structure(inner)
+            + b" 1 NIL NIL NIL NIL)"
+        )
+    if part.is_multipart():
+        children = b"".join(body_structure(child) for child in part.get_payload())
+        return (
+            b"(" + children + b" " + _atom(part.get_content_subtype().upper())
+            + b' ("BOUNDARY" ' + _atom(part.get_boundary()) + b") NIL NIL NIL)"
+        )
+    params = []
+    if part.get_param("charset"):
+        params += [b'"CHARSET"', _atom(part.get_param("charset"))]
+    filename = part.get_filename()
+    if filename:
+        params += [b'"NAME"', _atom(filename)]
+    param_text = b"(" + b" ".join(params) + b")" if params else b"NIL"
+    encoding = (part.get("Content-Transfer-Encoding") or "7BIT").upper()
+    disposition = part.get_content_disposition()
+    if disposition:
+        disposition_text = b"(" + _atom(disposition.upper()) + (
+            b' ("FILENAME" ' + _atom(filename) + b"))" if filename else b" NIL)"
+        )
+    else:
+        disposition_text = b"NIL"
+    payload = _payload(part)
+    head = (
+        b"(" + _atom(part.get_content_maintype().upper()) + b" "
+        + _atom(part.get_content_subtype().upper()) + b" " + param_text
+        + b" NIL NIL " + _atom(encoding) + b" %d" % len(payload)
+    )
+    if part.get_content_maintype() == "text":
+        head += b" %d" % payload.count(b"\n")
+    return head + b" NIL " + disposition_text + b" NIL NIL)"
+
+
+def section_of(message: Message, section: str) -> Message | None:
+    """The part an IMAP section number names."""
+    part = message
+    for number in section.split("."):
+        if not part.is_multipart():
+            return part if number == "1" else None
+        children = part.get_payload()
+        index = int(number) - 1
+        if not 0 <= index < len(children):
+            return None
+        part = children[index]
+    return part
 
 
 class Mailbox:
@@ -324,10 +397,30 @@ class _Handler(socketserver.StreamRequestHandler):
         spec_upper = spec.upper()
         self.state.fetches.append((mailbox.name, uid_set, spec))
         partial = re.search(r"BODY\.PEEK\[\]<0\.(\d+)>", spec, re.IGNORECASE)
+        sections = re.findall(r"BODY\.PEEK\[([0-9.]+)\](?:<0\.(\d+)>)?", spec, re.IGNORECASE)
         for sequence, uid in enumerate(self._uids(uid_set, mailbox), start=1):
             raw, flags = mailbox.messages[uid]
             flag_text = " ".join(sorted(flags))
-            if partial:
+            if "BODYSTRUCTURE" in spec_upper:
+                parsed = message_from_bytes(raw, policy=policy.default)
+                self._send_bytes(
+                    b"* %d FETCH (UID %d BODYSTRUCTURE " % (sequence, uid)
+                    + body_structure(parsed) + b")\r\n"
+                )
+            elif sections:
+                parsed = message_from_bytes(raw, policy=policy.default)
+                out = b"* %d FETCH (UID %d" % (sequence, uid)
+                for section, limit in sections:
+                    part = section_of(parsed, section)
+                    content = _payload(part) if part is not None else b""
+                    if limit:
+                        content = content[: int(limit)]
+                        out += b" BODY[%s]<0> {%d}\r\n" % (section.encode(), len(content))
+                    else:
+                        out += b" BODY[%s] {%d}\r\n" % (section.encode(), len(content))
+                    out += content
+                self._send_bytes(out + b")\r\n")
+            elif partial:
                 body = raw[: int(partial.group(1))]
                 head = (
                     f"* {sequence} FETCH (RFC822.SIZE {len(raw)} "

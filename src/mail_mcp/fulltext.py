@@ -8,7 +8,9 @@ own index and ``search_fulltext`` answers from it.
 What it holds: for every message outside Trash and Junk, the subject, the
 addresses, the attachment names found in the part that was fetched and up to
 :data:`BODY_CHARS` characters of text, in a SQLite FTS5 table whose tokenizer
-folds case and accents ("dejeuner" finds "Déjeuner").
+folds case and accents ("dejeuner" finds "Déjeuner"). When the owner also
+turns on attachments, up to :data:`ATTACHMENT_CHARS` characters read from the
+text, PDF and office files attached (see :mod:`mail_mcp.extract`).
 
 Where: in memory while the gateway runs. The disk only ever holds a snapshot,
 sealed with AES-256-GCM under a key derived from the store's key, which lives
@@ -45,6 +47,7 @@ from typing import Any
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from mail_mcp import bodystructure, extract
 from mail_mcp.accounts import MailAccount
 from mail_mcp.imap_client import FolderInfo, ImapClient, ImapError
 from mail_mcp.message import parse_message, truncate
@@ -55,18 +58,23 @@ logger = logging.getLogger("mail-mcp.index")
 # The header is also the associated data, so it cannot be swapped.
 HEADER = b"MAIL-MCP-INDEX\x00v1\n"
 NONCE_BYTES = 12
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 KEY_PURPOSE = b"mail-mcp full-text index v1"
 
 BODY_CHARS = 20_000  # text kept per message
 FETCH_BYTES = 256 * 1024  # bytes fetched per message; attachments mostly stay out
+ATTACHMENT_CHARS = 50_000  # text kept from a message's attached files, in all
+TEXT_PART_BYTES = 128 * 1024  # bytes read from the start of an attached text file
+DOCUMENT_BYTES = 10 * 1024 * 1024  # larger PDF and office files are not fetched
+MAX_FILES = 10  # attached files read per message
 BATCH = 50  # messages per FETCH
 ROUND = 500  # messages per mailbox before the next mailbox gets its turn
 SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming
 DEFAULT_INTERVAL = 900
 SKIPPED_ROLES = frozenset({"trash", "junk", "flagged", "all"})
-# bm25 weights, in column order: subject, sender, recipients, body, attachments.
-WEIGHTS = (5.0, 3.0, 2.0, 1.0, 2.0)
+# bm25 weights, in column order: subject, sender, recipients, body, attachment
+# names, attachment text.
+WEIGHTS = (5.0, 3.0, 2.0, 1.0, 2.0, 1.0)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -98,7 +106,7 @@ CREATE TABLE IF NOT EXISTS docs (
     UNIQUE (account_id, folder, uid)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
-    subject, sender, recipients, body, attachments,
+    subject, sender, recipients, body, attachments, files,
     tokenize = 'unicode61 remove_diacritics 2'
 );
 """
@@ -127,9 +135,19 @@ def unseal(key: bytes, blob: bytes) -> bytes:
 
 
 def fingerprint(account: MailAccount) -> str:
-    """What makes an index of this mailbox valid: the same server and login."""
+    """What makes an index of this mailbox valid: the same server, login and scope.
+
+    Turning attachments on or off changes it too, so the mailbox is read again
+    with (or without) them.
+    """
     identity = "|".join(
-        [account.address, account.imap_host, str(account.imap_port), account.imap_username]
+        [
+            account.address,
+            account.imap_host,
+            str(account.imap_port),
+            account.imap_username,
+            "files" if account.index_attachments else "",
+        ]
     )
     return hashlib.sha256(identity.lower().encode()).hexdigest()
 
@@ -186,6 +204,7 @@ class Document:
     attachments: str
     message_id: str
     size: int
+    files: str = ""  # text read from the attached files
 
 
 @dataclass
@@ -197,11 +216,34 @@ class Hit:
     sender: str
     date: float | None
     excerpt: str
+    excerpt_from: str = "text"  # or "attachment"
 
 
-def make_document(item: dict[str, Any]) -> Document:
+def _attachment_text(item: dict[str, Any]) -> str:
+    """Text of the files of a fetched message: from its parts, or from the whole."""
+    raw = item.get("raw") or b""
+    if "parts" in item:
+        files = [
+            (kind, part.filename, bodystructure.decode_transfer(payload, part.encoding),
+             part.charset, part.content_type)
+            for kind, part, payload in item["parts"]
+        ]
+    elif int(item.get("size") or 0) <= len(raw):
+        files = extract.message_files(raw)[:MAX_FILES]
+    else:
+        return ""
+    return extract.files_text(files, ATTACHMENT_CHARS)
+
+
+def make_document(item: dict[str, Any], attachments: bool = False) -> Document:
     """The text worth indexing in one fetched message (or what is left of it)."""
     raw = item.get("raw") or b""
+    files = ""
+    if attachments:
+        try:
+            files = _attachment_text(item)
+        except Exception as e:
+            logger.debug("Indexing message %s without its files: %s", item.get("uid"), e)
     try:
         parsed = parse_message(raw)
         body, _ = truncate(parsed.body, BODY_CHARS)
@@ -216,6 +258,7 @@ def make_document(item: dict[str, Any]) -> Document:
             attachments=" ".join(a.filename for a in parsed.attachments),
             message_id=parsed.message_id,
             size=int(item.get("size") or len(raw)),
+            files=files,
         )
     except Exception as e:  # a message the parser chokes on is still listed
         logger.debug("Indexing message %s without its text: %s", item.get("uid"), e)
@@ -229,11 +272,12 @@ def make_document(item: dict[str, Any]) -> Document:
             attachments="",
             message_id="",
             size=int(item.get("size") or len(raw)),
+            files=files,
         )
 
 
-def _documents(items: list[dict[str, Any]]) -> list[Document]:
-    return [make_document(item) for item in items]
+def _documents(items: list[dict[str, Any]], attachments: bool = False) -> list[Document]:
+    return [make_document(item, attachments) for item in items]
 
 
 # ---------------------------------------------------------------------------
@@ -499,8 +543,8 @@ class MailIndex:
             if not cursor.rowcount:
                 continue
             self.db.execute(
-                "INSERT INTO fts (rowid, subject, sender, recipients, body, attachments) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO fts (rowid, subject, sender, recipients, body, attachments, "
+                "files) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     cursor.lastrowid,
                     document.subject,
@@ -508,6 +552,7 @@ class MailIndex:
                     document.recipients,
                     document.body,
                     document.attachments,
+                    document.files,
                 ),
             )
             added += 1
@@ -624,11 +669,14 @@ class MailIndex:
             ).fetchall()
             hits = []
             for row in rows:
-                excerpt = self.db.execute(
-                    "SELECT snippet(fts, 3, '**', '**', '…', 24) FROM fts "
+                # From the message's text, or from a file when the match is there.
+                text, files = self.db.execute(
+                    "SELECT snippet(fts, 3, '**', '**', '…', 24), "
+                    "snippet(fts, 5, '**', '**', '…', 24) FROM fts "
                     "WHERE fts MATCH ? AND rowid = ?",
                     (expression, row[0]),
-                ).fetchone()
+                ).fetchone() or ("", "")
+                from_file = "**" not in (text or "") and "**" in (files or "")
                 hits.append(
                     Hit(
                         account_id=row[1],
@@ -637,7 +685,8 @@ class MailIndex:
                         subject=row[4],
                         sender=row[5],
                         date=row[6],
-                        excerpt=(excerpt[0] if excerpt else "") or "",
+                        excerpt=(files if from_file else text) or "",
+                        excerpt_from="attachment" if from_file else "text",
                     )
                 )
         except sqlite3.OperationalError as e:
@@ -802,9 +851,49 @@ class Indexer:
         index.remove(account_id, raw, indexed - present)
         missing = sorted(present - indexed, reverse=True)  # newest first
         todo = missing[: max(0, budget)]
+        files = account.index_attachments
         for start in range(0, len(todo), BATCH):
             batch = todo[start : start + BATCH]
             items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
-            documents = await asyncio.to_thread(_documents, items)
+            if files:
+                await self._fetch_files(client, raw, items)
+            documents = await asyncio.to_thread(_documents, items, files)
             index.add(account_id, raw, documents)
         return len(todo), len(missing) - len(todo)
+
+    async def _fetch_files(
+        self, client: ImapClient, raw: str, items: list[dict[str, Any]]
+    ) -> None:
+        """Fetch the files worth reading of the messages that were cut short.
+
+        A message that fit in :data:`FETCH_BYTES` is already whole. For the
+        others, BODYSTRUCTURE says which parts are files to read: text files
+        are read from their start, PDF and office files whole up to
+        :data:`DOCUMENT_BYTES`, and nothing else is downloaded.
+        """
+        cut = [item for item in items if int(item.get("size") or 0) > len(item.get("raw") or b"")]
+        if not cut:
+            return
+        structures = await client.fetch_structures(raw, [item["uid"] for item in cut])
+        for item in cut:
+            chosen: list[tuple[str, bodystructure.Part]] = []
+            for part in bodystructure.leaf_parts(structures.get(item["uid"])):
+                kind = extract.kind_of(part.content_type, part.filename, part.disposition)
+                if kind is None or (kind != "text" and part.size > DOCUMENT_BYTES):
+                    continue
+                chosen.append((kind, part))
+                if len(chosen) >= MAX_FILES:
+                    break
+            item["parts"] = []
+            if not chosen:
+                continue
+            wanted = {
+                part.section: TEXT_PART_BYTES if kind == "text" else None
+                for kind, part in chosen
+            }
+            contents = await client.fetch_sections(raw, item["uid"], wanted)
+            item["parts"] = [
+                (kind, part, contents[part.section])
+                for kind, part in chosen
+                if part.section in contents
+            ]

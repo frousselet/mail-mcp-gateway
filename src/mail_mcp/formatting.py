@@ -98,7 +98,9 @@ def format_accounts(accounts: list[MailAccount], default_account_id: str = "") -
             lines.append(f"  Sends as: {', '.join(identities)} (first is the default)")
         lines.append(f"  Auth: {account.auth}"
                      + (" | read-only" if account.read_only else "")
-                     + (" | indexed (search_fulltext)" if account.index else ""))
+                     + (" | indexed (search_fulltext"
+                        + (", attachments too" if account.index_attachments else "")
+                        + ")" if account.index else ""))
         lines.append("")
     lines.append(
         "Pass `account` to any tool to pick one (address, label or id); "
@@ -195,8 +197,9 @@ def format_index_hits(
                 f"UID: `{hit.uid}`{where}"
             )
             if hit.excerpt:
+                label = "Excerpt (attachment)" if hit.excerpt_from == "attachment" else "Excerpt"
                 lines.append(
-                    f"  Excerpt: {UNTRUSTED_OPEN} {one_line(hit.excerpt)} {UNTRUSTED_CLOSE}"
+                    f"  {label}: {UNTRUSTED_OPEN} {one_line(hit.excerpt)} {UNTRUSTED_CLOSE}"
                 )
         lines.append("")
         lines.append(

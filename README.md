@@ -126,6 +126,18 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
   Only the first 256 KiB of each message is fetched, read-only, so attachments
   mostly stay on the server and nothing is marked read. On Gmail, "All Mail"
   alone is indexed, since it already holds every message once.
+- **Attachments, if you want them**: a second option, **Index attachments
+  too**, adds up to 50,000 characters per message read from the attached files.
+  Only an allow-list is read: text files (plain text, CSV, Markdown, HTML,
+  calendars, contact cards, JSON, XML), PDF with a text layer, Word, Excel and
+  PowerPoint (`.docx`, `.xlsx`, `.pptx`) and OpenDocument files, up to 10 MB
+  each and ten per message. There is no OCR, so scans and images give nothing;
+  legacy `.doc`/`.xls`/`.ppt` files are not read either. Encrypted files (PDF
+  with an `/Encrypt` dictionary, encrypted Office or OpenDocument files, PGP
+  and S/MIME) are skipped, and programs, scripts and documents with macros are
+  refused by name, declared type and first bytes. In a large message,
+  `BODYSTRUCTURE` says where those files are and only they are fetched.
+  Changing the option reads the mailbox again.
 - **Where it lives**: in memory, in a SQLite FTS5 database. The disk only ever
   holds a snapshot sealed with AES-256-GCM, under a key derived with HKDF from
   the store's key, which lives off the data volume. SQLite writes nothing to
@@ -320,6 +332,8 @@ picks the one to act on.
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
 | `fulltext.py`       | The full-text index, its sealed snapshot and its rounds    |
+| `extract.py`        | Text of attached files, PDF and office in a confined child |
+| `bodystructure.py`  | IMAP BODYSTRUCTURE parsing, to fetch only those files      |
 | `discovery.py`      | Provider settings lookup                                   |
 | `mutf7.py`          | Modified UTF-7 for non-ASCII folder names                  |
 
@@ -385,6 +399,13 @@ picks the one to act on.
   results only ever come from the mailboxes of the connector asking. SQLite
   tokenizes text written by strangers there: rebuild the image regularly to
   pick up its security fixes.
+- Attached PDF and office files are parsed in a child process started for each
+  file (`python -I -m mail_mcp.extract`), which caps its own CPU time (20 s),
+  memory (1 GiB) and file writes (none), drops root for `nobody` before reading
+  the file, and is killed after 30 seconds: a file built to hang or exhaust the
+  parser costs that child, not the gateway. Office XML is read by pattern, never
+  by an XML parser, so entities are never expanded, and archive members are
+  read through a 32 MB cap. Nothing attached is ever run.
 - Mail and invitations are written by other people, sometimes to steer the
   agent. Bodies and event descriptions come back fenced between
   `<<<untrusted-content>>>` markers the content cannot forge, one-line fields

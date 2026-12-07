@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from mail_mcp import mutf7, netguard
+from mail_mcp import bodystructure, mutf7, netguard
 from mail_mcp.accounts import AUTH_XOAUTH2, SECURITY_NONE, SECURITY_SSL, MailAccount
 from mail_mcp.xoauth2 import TokenError, access_token_for, sasl_xoauth2_raw
 
@@ -669,6 +669,66 @@ class ImapClient:
         if status != "OK":
             raise ImapError("Could not fetch messages to index.", detail=_first(data))
         return _parse_index_items(data)
+
+    async def fetch_structures(self, raw: str, uids: list[int]) -> dict[int, Any]:
+        """The parsed BODYSTRUCTURE of each message, by UID."""
+        if not uids:
+            return {}
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("FETCH", _uid_set(uids), "(UID BODYSTRUCTURE)")
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError("Could not read the structure of messages.", detail=_first(data))
+        out: dict[int, Any] = {}
+        for entry in bodystructure.parse_fetch(data):
+            uid = entry.get("UID")
+            if isinstance(uid, bytes) and uid.isdigit() and "BODYSTRUCTURE" in entry:
+                out[int(uid)] = entry["BODYSTRUCTURE"]
+        return out
+
+    async def fetch_sections(
+        self, raw: str, uid: int, wanted: dict[str, int | None]
+    ) -> dict[str, bytes]:
+        """Some parts of one message, as stored (still base64 or quoted-printable).
+
+        ``wanted`` maps a section number to the bytes to read from its start,
+        or ``None`` for the whole part. Nothing is marked read.
+        """
+        items = []
+        for section, limit in wanted.items():
+            if not re.fullmatch(r"\d+(\.\d+)*", section):
+                continue  # only numbers computed from the structure go out
+            items.append(
+                f"BODY.PEEK[{section}]" + (f"<0.{int(limit)}>" if limit else "")
+            )
+        if not items:
+            return {}
+        spec = "(UID " + " ".join(items) + ")"
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("FETCH", str(int(uid)), spec)
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError(f"Could not fetch the attachments of {uid}.", detail=_first(data))
+        out: dict[str, bytes] = {}
+        for entry in bodystructure.parse_fetch(data):
+            out.update(bodystructure.sections(entry))
+        return out
 
     # --- mutations -----------------------------------------------------------
 
