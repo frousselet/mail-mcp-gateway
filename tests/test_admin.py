@@ -679,6 +679,10 @@ async def test_each_user_sees_the_page_of_their_own_mailboxes(
     assert 'href="/connectors" aria-current="page"' in page.text
     assert "Turn on <strong>Index this mailbox</strong>" in page.text
     assert "/admin" not in page.text  # no way into the admin pages from here
+    # The way back to its connector, and to its settings.
+    assert f'<a href="/connectors#c-{bobs_connector}">' in page.text
+    assert (f'href="/mailboxes/edit?connection_id={bobs_connector}&amp;account_id={bobs_box}">'
+            "Edit settings</a>") in page.text
 
     # Somebody else's mailbox: not shown, whatever the ids.
     for connection_id, account_id in ((owners_connector, owners_box),
@@ -796,6 +800,9 @@ async def test_your_calendar_page(client, gateway, calendars):
     assert "Events per month" in page.text and "Hours booked per week" in page.text
     assert "Invitations waiting for your answer" in page.text
     assert "Europe/Paris" in page.text
+    assert f'<a href="/connectors#c-{connection.connection_id}">Cal</a>' in page.text
+    assert (f'href="/calendars/edit?connection_id={connection.connection_id}'
+            f'&amp;calendar_id={calendar_id}">Edit settings</a>') in page.text
 
     gateway.signed_in["uid"] = gateway.bob  # somebody else's calendar: not shown
     other = await client.get("/calendars/stats", params=params)
@@ -824,6 +831,9 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     assert "Top senders" in page.text and "carol@example.test" in page.text
     assert '<h2 id="calendars">Your calendars</h2>' in page.text
     assert "Hours booked per week" in page.text
+    # A long page: an index of its sections.
+    assert '<nav class="jump" aria-label="On this page">' in page.text
+    assert '<a href="#mail">Your mail</a><a href="#calendars">Your calendars</a>' in page.text
 
 
 async def test_reading_progress_is_for_signed_in_users(client, gateway):

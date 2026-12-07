@@ -172,4 +172,4 @@ def test_the_mailbox_form_proposes_limits():
     assert 'id="send_limit_day" name="send_limit_day" type="number"' in html
     assert 'value="50"' in html and 'value="5"' in html
     assert 'name="allowed_recipients"' in html
-    assert 'name="drafts_only"' in html
+    assert 'name="access" value="drafts"' in html

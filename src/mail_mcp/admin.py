@@ -362,6 +362,7 @@ def mailbox_view(
         "connector": connection.label,
         "connection_id": connection.connection_id,
         "read_only": account.read_only,
+        "drafts_only": account.drafts_only,
         "indexed": account.index,
         "attachments": account.index and account.index_attachments,
         "index_status": status,

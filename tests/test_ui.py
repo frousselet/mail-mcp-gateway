@@ -299,7 +299,7 @@ def test_mailbox_form_has_the_fields_the_script_reads():
     for field in (
         "address", "secret", "imap_host", "imap_port", "imap_security",
         "smtp_host", "smtp_port", "smtp_security", "auth", "verify_ssl",
-        "oauth_provider", "oauth_client_id", "from_address", "aliases", "read_only",
+        "oauth_provider", "oauth_client_id", "from_address", "aliases", "access_read",
     ):
         assert f'id="{field}"' in html, field
     assert 'data-action="detect"' in html
@@ -316,11 +316,14 @@ def test_the_secret_input_is_a_sibling_of_its_label():
 
 
 def test_read_only_is_not_buried_in_advanced():
-    for html in (ui.mailbox_form_page(_connection()), ui.calendar_form_page(_connection())):
+    for html, field in (
+        (ui.mailbox_form_page(_connection()), 'id="access_read"'),
+        (ui.calendar_form_page(_connection()), 'id="read_only"'),
+    ):
         scope = re.search(r'<fieldset class="scope">.*?</fieldset>', html, re.S).group(0)
-        assert 'id="read_only"' in scope
+        assert field in scope
         advanced = re.search(r"<details.*?</details>", html, re.S)
-        assert advanced is None or 'id="read_only"' not in advanced.group(0)
+        assert advanced is None or field not in advanced.group(0)
 
 
 @pytest.mark.parametrize(
@@ -339,7 +342,11 @@ def test_forms_give_back_what_was_typed_except_the_password(page_function):
     html = page_function(_connection(), error="Login rejected.", values=typed)
     assert "ada@example.test" in html
     assert "Login rejected." in html
-    assert 'name="read_only" value="1" checked' in html
+    if page_function is ui.mailbox_form_page:
+        # The mailbox form asks for one access level: read only comes back chosen.
+        assert 'name="access" value="read" checked' in html
+    else:
+        assert 'name="read_only" value="1" checked' in html
     assert "hunter2" not in html
     assert "type it again" in html
 
@@ -421,3 +428,70 @@ def test_log_filters_do_not_submit_on_change():
     )
     assert "this.form.submit()" not in html
     assert "Apply" in html
+
+
+@pytest.mark.parametrize(
+    ("values", "chosen"),
+    [
+        (None, "full"),
+        ({"read_only": True}, "read"),
+        ({"drafts_only": True}, "drafts"),
+        ({"read_only": True, "drafts_only": True}, "read"),
+        ({"access": "drafts", "read_only": True}, "drafts"),
+        ({"access": "everything"}, "full"),
+    ],
+)
+def test_the_mailbox_form_asks_for_one_access_level(values, chosen):
+    html = ui.mailbox_form_page(_connection(), values=values)
+    assert html.count('name="access"') == 3
+    assert f'name="access" value="{chosen}" checked' in html
+    # Sending limits are greyed out, with the reason, when the agent cannot send.
+    limits = html.split('id="sending_limits"', 1)[1].split(">", 1)[0]
+    note = html.split('id="sending_limits_note"', 1)[1].split(">", 1)[0]
+    if chosen == "full":
+        assert "data-inactive" not in limits and "hidden" in note
+    else:
+        assert "data-inactive" in limits and "hidden" not in note
+
+
+def test_the_mailbox_form_puts_each_server_on_its_own_line():
+    html = ui.mailbox_form_page(_connection())
+    incoming = html.index("Incoming mail (IMAP)")
+    outgoing = html.index("Outgoing mail (SMTP)")
+    assert incoming < html.index('id="imap_host"') < html.index('id="imap_security"') < outgoing
+    assert outgoing < html.index('id="smtp_host"') < html.index('id="smtp_security"')
+
+
+def test_attachments_are_greyed_out_until_the_mailbox_is_indexed():
+    off = ui.mailbox_form_page(_connection(), values={"index_attachments": True})
+    on = ui.mailbox_form_page(_connection(), values={"index": True})
+    assert 'id="index_attachments_label" data-inactive' in off
+    assert 'id="index_attachments_label">' in on
+    # Greyed out, not disabled: the choice is still sent and kept.
+    assert 'name="index_attachments" value="1" checked' in off
+
+
+def test_deep_pages_show_the_way_back_up():
+    form = ui.mailbox_form_page(_connection())
+    assert '<nav class="crumbs" aria-label="Breadcrumb">' in form
+    assert '<a href="/connectors">Connectors</a>' in form
+    assert '<a href="/connectors#c-con_1">Work</a>' in form
+    assert '<li aria-current="page">Add a mailbox</li>' in form
+
+    rename = ui.rename_connector_page(_connection(label="<b>x</b>"))
+    assert '<a href="/connectors#c-con_1">&lt;b&gt;x&lt;/b&gt;</a>' in rename
+
+    edit = ui.admin_user_form_page(
+        "owner@example.test", user_id="usr_1",
+        values={"email": "typed@example.test"}, current_email="on-file@example.test",
+    )
+    # The way back names the account as it is on file, not as it was retyped.
+    assert '<a href="/admin/users/usr_1">on-file@example.test</a>' in edit
+
+
+def test_the_page_index_links_to_its_sections():
+    html = ui._jump([("Spam", "spam"), ("Attachments", "files")])
+    assert html == (
+        '<nav class="jump" aria-label="On this page">'
+        '<a href="#spam">Spam</a><a href="#files">Attachments</a></nav>'
+    )

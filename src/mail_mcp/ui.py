@@ -137,9 +137,34 @@ def _masthead(email: str = "", current: str = "") -> str:
 </div></header>"""
 
 
-def _header(title: str, aside: str = "") -> str:
-    """The page heading, with an optional action beside it."""
-    return f'<div class="page-head"><h1>{esc(title)}</h1>{aside}</div>'
+def _header(title: str, aside: str = "", *, trail: list[tuple[str, str]] | None = None) -> str:
+    """The page heading, with an optional action beside it.
+
+    ``trail`` is the way back up, ``(label, href)`` from the top: it is drawn
+    above the heading, ending with the page itself.
+    """
+    crumbs = _crumbs(trail, title) if trail else ""
+    return f'{crumbs}<div class="page-head"><h1>{esc(title)}</h1>{aside}</div>'
+
+
+def _crumbs(trail: list[tuple[str, str]], here: str) -> str:
+    steps = "".join(f'<li><a href="{esc(href)}">{esc(label)}</a></li>' for label, href in trail)
+    return (
+        f'<nav class="crumbs" aria-label="Breadcrumb"><ol>{steps}'
+        f'<li aria-current="page">{esc(here)}</li></ol></nav>'
+    )
+
+
+def _to_connector(connection_id: str, label: str) -> list[tuple[str, str]]:
+    """Connectors, then the card of one connector."""
+    return [("Connectors", "/connectors"),
+            (label or "Connector", f"/connectors#c-{connection_id}")]
+
+
+def _jump(links: list[tuple[str, str]]) -> str:
+    """The index of a long page: ``(label, id of the section)``."""
+    items = "".join(f'<a href="#{esc(target)}">{esc(label)}</a>' for label, target in links)
+    return f'<nav class="jump" aria-label="On this page">{items}</nav>'
 
 
 def _postmark(now: float) -> str:
@@ -184,6 +209,11 @@ def access_badge(read_only: bool, drafts_only: bool = False) -> str:
     if drafts_only:
         return _badge("Drafts only", "read")
     return _badge("Can send and delete", "write")
+
+
+def calendar_badge(read_only: bool) -> str:
+    """What the agent may do with a calendar account, in words."""
+    return _badge("Read only", "read") if read_only else _badge("Can change events", "write")
 
 
 def _option_list(options: list[tuple[str, str]], selected: str) -> str:
@@ -426,12 +456,15 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             else (
                 '<form method="post" action="/mailboxes/default">'
                 f'{_hidden({"connection_id": connection["connection_id"], "account_id": box["account_id"]})}'
-                '<button class="small secondary" data-busy="Setting">Set as default</button></form>'
+                '<button class="small secondary quiet" data-busy="Setting">Set as default</button></form>'
             )
         )
+        stats = (f'/mailboxes/stats?connection_id={esc(connection["connection_id"])}'
+                 f'&amp;account_id={esc(box["account_id"])}')
         rows.append(
             "<tr>"
-            f'<td><span class="label">Mailbox</span><strong>{esc(box["address"])}</strong>'
+            f'<td><span class="label">Mailbox</span><strong><a href="{stats}">'
+            f'{esc(box["address"])}</a></strong>'
             f"{identity}"
             + _meta([("IMAP", box["imap"]), ("SMTP", box["smtp"]), ("Sign-in", box["auth"])])
             + (f'<p class="note">{esc(box["index"])}</p>' if box.get("index") else "")
@@ -448,14 +481,13 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             "Edit</a>"
             f'<form method="get" action="/mailboxes/remove">'
             f'{_hidden({"connection_id": connection["connection_id"], "account_id": box["account_id"]})}'
-            '<button class="small danger">Remove</button></form></div></td>'
+            '<button class="small danger quiet">Remove</button></form></div></td>'
             "</tr>"
         )
     if not rows:
-        return (
-            '<p class="muted">No mailbox yet. This connector cannot do anything '
-            "until it has one.</p>"
-        )
+        # With nothing attached at all, the card's warning already says so.
+        return '<p class="muted">No mailbox yet.</p>' if connection.get("calendars") else ""
+
     return (
         '<div class="table-wrap"><table class="stack">'
         '<caption class="sr-only">Mailboxes this connector serves</caption>'
@@ -471,10 +503,12 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         return ""
     rows = "".join(
         "<tr>"
-        f'<td><span class="label">Calendar account</span><strong>{esc(calendar["address"])}</strong>'
+        f'<td><span class="label">Calendar account</span><strong><a href="/calendars/stats?'
+        f'connection_id={esc(connection["connection_id"])}&amp;calendar_id='
+        f'{esc(calendar["account_id"])}">{esc(calendar["address"])}</a></strong>'
         + _meta([("CalDAV", calendar["url"]), ("Timezone", calendar["timezone"])])
         + "</td>"
-        f'<td><span class="label">Access</span>{access_badge(calendar["read_only"])}</td>'
+        f'<td><span class="label">Access</span>{calendar_badge(calendar["read_only"])}</td>'
         '<td><div class="actions">'
         f'<a class="btn small secondary" href="/calendars/stats?connection_id='
         f'{esc(connection["connection_id"])}&amp;calendar_id={esc(calendar["account_id"])}">'
@@ -484,7 +518,7 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         "Edit</a>"
         f'<form method="get" action="/calendars/remove">'
         f'{_hidden({"connection_id": connection["connection_id"], "calendar_id": calendar["account_id"]})}'
-        '<button class="small danger">Remove</button></form></div></td>'
+        '<button class="small danger quiet">Remove</button></form></div></td>'
         "</tr>"
         for calendar in calendars
     )
@@ -571,7 +605,7 @@ def rename_connector_page(connection: dict[str, Any], error: str = "") -> str:
     """Give a connector a new name; nothing else about it changes."""
     current = connection["label"] or "Connector"
     body = f"""
-{_header("Rename a connector")}
+{_header("Rename a connector", trail=_to_connector(connection["connection_id"], current))}
 <p class="lead">Current name: <strong>{esc(current)}</strong></p>
 {_notice(error, "error")}
 <form method="post" action="/connections/{esc(connection['connection_id'])}/rename">
@@ -905,12 +939,20 @@ within the limits you set, and keeps a record of everything it does.</p>
         "calls appear here.</p>"
     )
 
+    jump = ""
+    if figures and (figures["mailboxes"] or figures["calendars"]):
+        jump = _jump(
+            [("Activity", "activity"), ("Needs attention", "attention"),
+             ("Latest calls", "recent"), ("Connectors", "health")]
+            + ([("Your mail", "mail")] if figures["mailboxes"] else [])
+            + ([("Your calendars", "calendars")] if figures["calendars"] else [])
+        )
     body = f"""
 {_notice(notice, "ok")}
 {headline}
 <dl class="figures" aria-label="Key figures">{kpis}</dl>
-
-<section class="sheet" aria-label="Activity over time">{trend}</section>
+{jump}
+<section class="sheet" id="activity" aria-label="Activity over time">{trend}</section>
 
 <div class="dash-grid even">
   <section aria-labelledby="attention">
@@ -1082,7 +1124,7 @@ def credentials_page(
             'data-action="copy" data-copy="client-secret">Copy</button>'
         )
     body = f"""
-{_header(connection['label'] or 'Connector')}
+{_header(connection['label'] or 'Connector', trail=[("Connectors", "/connectors")])}
 {intro}
 <dl class="slip">
   <div><dt>MCP server URL</dt>
@@ -1102,7 +1144,6 @@ reconnect.</p>
 several. An agent already connected to {esc(base_url)}/mcp keeps working.</p>
 <div class="actions">
   <a class="btn" href="/connections/{esc(connection['connection_id'])}">Add a mailbox</a>
-  <a class="btn secondary" href="/connectors">Back to connectors</a>
   <form method="get" action="/connections/rotate" class="push">
     {_hidden({"connection_id": connection["connection_id"]})}
     <button class="danger">Issue a new secret</button>
@@ -1207,6 +1248,42 @@ def _checked(values: dict[str, Any] | None, name: str, default: bool = False) ->
     return " checked" if values.get(name) else ""
 
 
+ACCESS_CHOICES = (
+    ("full", "Send and delete",
+     "Everything a mail app does: read, send, file and delete, within the sending "
+     "limits below."),
+    ("drafts", "Drafts only",
+     "The agent writes drafts and you send them yourself. It can still file and delete mail."),
+    ("read", "Read only",
+     "The agent reads and searches this mailbox. It never sends, moves or deletes."),
+)
+
+
+def mailbox_access(values: dict[str, Any] | None) -> str:
+    """The access choice a form shows: typed, or worked out from a stored mailbox."""
+    if not values:
+        return "full"
+    chosen = values.get("access")
+    if chosen in {value for value, _, _ in ACCESS_CHOICES}:
+        return str(chosen)
+    if values.get("read_only"):
+        return "read"
+    if values.get("drafts_only"):
+        return "drafts"
+    return "full"
+
+
+def _access_choices(values: dict[str, Any] | None) -> str:
+    chosen = mailbox_access(values)
+    return "".join(
+        f'<label class="check" for="access_{value}">'
+        f'<input type="radio" id="access_{value}" name="access" value="{value}"'
+        f'{" checked" if value == chosen else ""}>'
+        f"<span><strong>{esc(name)}.</strong> {esc(text)}</span></label>"
+        for value, name, text in ACCESS_CHOICES
+    )
+
+
 def mailbox_form_page(
     connection: dict[str, Any],
     error: str = "",
@@ -1221,6 +1298,7 @@ def mailbox_form_page(
     field keeps the stored password.
     """
     title = "Edit a mailbox" if editing else "Add a mailbox"
+    sends = mailbox_access(values) == "full"
     if editing:
         lost_password = ""
         action = "/mailboxes/update"
@@ -1255,8 +1333,7 @@ def mailbox_form_page(
             "a wrong password cannot be stored silently."
         )
     body = f"""
-{_header(title)}
-<p class="lead">Connector: <strong>{esc(connection['label'])}</strong></p>
+{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]))}
 {_notice(error, "error")}{lost_password}
 <form method="post" action="{esc(action)}">
   {ids}
@@ -1284,20 +1361,28 @@ def mailbox_form_page(
 
   <div class="sheet">
     <h2>Servers</h2>
-    <div class="grid">
-      <label class="field" for="imap_host">IMAP server<input id="imap_host" name="imap_host" required
-        placeholder="imap.example.com" value="{_value(values, 'imap_host')}"></label>
-      <label class="field" for="imap_port">IMAP port<input id="imap_port" name="imap_port" type="number"
-        min="1" max="65535" value="{_value(values, 'imap_port', '993')}"></label>
-      <label class="field" for="imap_security">IMAP security<select id="imap_security" name="imap_security">
-        {_option_list(SECURITY_CHOICES, (values or {}).get("imap_security", "ssl"))}</select></label>
-      <label class="field" for="smtp_host">SMTP server<input id="smtp_host" name="smtp_host" required
-        placeholder="smtp.example.com" value="{_value(values, 'smtp_host')}"></label>
-      <label class="field" for="smtp_port">SMTP port<input id="smtp_port" name="smtp_port" type="number"
-        min="1" max="65535" value="{_value(values, 'smtp_port', '587')}"></label>
-      <label class="field" for="smtp_security">SMTP security<select id="smtp_security" name="smtp_security">
-        {_option_list(SECURITY_CHOICES, (values or {}).get("smtp_security", "starttls"))}</select></label>
-    </div>
+    <fieldset class="server-group">
+      <legend class="server-name">Incoming mail (IMAP)</legend>
+      <div class="server">
+        <label class="field" for="imap_host">Server<input id="imap_host" name="imap_host" required
+          placeholder="imap.example.com" value="{_value(values, 'imap_host')}"></label>
+        <label class="field" for="imap_port">Port<input id="imap_port" name="imap_port" type="number"
+          min="1" max="65535" inputmode="numeric" value="{_value(values, 'imap_port', '993')}"></label>
+        <label class="field" for="imap_security">Security<select id="imap_security" name="imap_security">
+          {_option_list(SECURITY_CHOICES, (values or {}).get("imap_security", "ssl"))}</select></label>
+      </div>
+    </fieldset>
+    <fieldset class="server-group">
+      <legend class="server-name">Outgoing mail (SMTP)</legend>
+      <div class="server">
+        <label class="field" for="smtp_host">Server<input id="smtp_host" name="smtp_host" required
+          placeholder="smtp.example.com" value="{_value(values, 'smtp_host')}"></label>
+        <label class="field" for="smtp_port">Port<input id="smtp_port" name="smtp_port" type="number"
+          min="1" max="65535" inputmode="numeric" value="{_value(values, 'smtp_port', '587')}"></label>
+        <label class="field" for="smtp_security">Security<select id="smtp_security" name="smtp_security">
+          {_option_list(SECURITY_CHOICES, (values or {}).get("smtp_security", "starttls"))}</select></label>
+      </div>
+    </fieldset>
   </div>
 
   <div class="sheet">
@@ -1318,20 +1403,13 @@ def mailbox_form_page(
 
   <fieldset class="scope">
     <legend>What the agent may do with this mailbox</legend>
-    <label class="check" for="read_only">
-      <input type="checkbox" id="read_only" name="read_only" value="1"{_checked(values, "read_only")}>
-      <span><strong>Read only.</strong> The agent can read and search this mailbox,
-      but never send, move or delete. Leave this off and it can do all of that.</span>
-    </label>
-    <label class="check" for="drafts_only">
-      <input type="checkbox" id="drafts_only" name="drafts_only" value="1"{_checked(values, "drafts_only")}>
-      <span><strong>Drafts only.</strong> The agent can write drafts but never send
-      them: you send them yourself.</span>
-    </label>
+    {_access_choices(values)}
   </fieldset>
 
-  <fieldset class="scope">
+  <fieldset class="scope" id="sending_limits"{"" if sends else " data-inactive"}>
     <legend>Sending limits</legend>
+    <p id="sending_limits_note" class="inactive-note"{" hidden" if sends else ""}>The agent cannot send from
+      this mailbox, so these limits do not apply. They are kept for when it can.</p>
     <label class="field" for="allowed_recipients">Allowed recipients<span class="hint">Optional.
       Addresses or domains (@example.com), comma-separated. Every recipient, Cc and
       Bcc included, must match one. Empty: anyone.</span>
@@ -1358,7 +1436,7 @@ def mailbox_form_page(
       are searched apart, with search_trash and search_spam. Turn this off to delete
       that copy.</span>
     </label>
-    <label class="check" for="index_attachments">
+    <label class="check" for="index_attachments" id="index_attachments_label"{"" if _checked(values, "index") else " data-inactive"}>
       <input type="checkbox" id="index_attachments" name="index_attachments" value="1"{_checked(values, "index_attachments")}>
       <span><strong>Index attachments too.</strong> Text files, PDF with a text layer,
       Word, Excel, PowerPoint and OpenDocument files up to 10 MB, read in an isolated
@@ -1464,8 +1542,7 @@ def calendar_form_page(
         submit = "Add calendar"
         saved_note = "The calendar is saved only once the server has answered."
     body = f"""
-{_header(title)}
-<p class="lead">Connector: <strong>{esc(connection['label'])}</strong></p>
+{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]))}
 {_notice(error, "error")}{lost_password}
 <form method="post" action="{esc(action)}">
   {ids}
@@ -2061,10 +2138,18 @@ def admin_page(
   </form>
 </section>"""
 
+    jump = _jump(
+        [("Users", "users")]
+        + [("Full-text index", "index")]
+        + ([("Activity log", "activity-log")] if system else [])
+        + [("Sign-up", "signup")]
+        + ([("System", "system")] if system else [])
+    )
     body = f"""
 {_header("Administration", '<a class="btn" href="#add-user">Add a user</a>')}
 {_notice(notice, "ok")}
 <dl class="figures" aria-label="Key figures">{kpis}</dl>
+{jump}
 
 <section class="sheet" aria-labelledby="users">
   <div class="sheet-head">
@@ -2363,7 +2448,7 @@ def admin_user_page(
             f'<td><span class="label">Mailbox</span><a class="strong" '
             f'href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>'
             f'<span class="block muted small-text">{esc(box["connector"])}</span></td>'
-            f'<td><span class="label">Access</span>{access_badge(box["read_only"])}</td>'
+            f'<td><span class="label">Access</span>{access_badge(box["read_only"], box.get("drafts_only", False))}</td>'
             f'<td class="num"><span class="label">Messages</span>{total}</td>'
             f'<td class="num"><span class="label">Inbox</span>{inbox}</td>'
             f'<td><span class="label">Storage</span>{_storage(count)}</td>'
@@ -2386,7 +2471,7 @@ def admin_user_page(
         f'<td><span class="label">Calendar account</span><strong>{esc(c["address"])}</strong>'
         f'<span class="block muted small-text mono">{esc(c["url"])}</span></td>'
         f'<td><span class="label">Connector</span>{esc(c["connector"])}</td>'
-        f'<td><span class="label">Access</span>{access_badge(c["read_only"])}</td>'
+        f'<td><span class="label">Access</span>{calendar_badge(c["read_only"])}</td>'
         "</tr>"
         for c in user["calendars"]
     )
@@ -2493,7 +2578,7 @@ def admin_user_page(
         invitation = ""
 
     body = f"""
-{_header(user["email"], '<a class="btn secondary" href="/admin">All users</a>')}
+{_header(user["email"], trail=[("Administration", "/admin")])}
 <p class="lead">{badges}{esc(rights)} Account added {esc(_date(user["created_at"]))}.</p>
 {_notice(notice, "ok")}
 {invitation}
@@ -2543,8 +2628,13 @@ def admin_user_form_page(
     values: dict[str, Any],
     rights_locked: str = "",
     error: str = "",
+    current_email: str = "",
 ) -> str:
-    """Change an account's address and whether it is an administrator."""
+    """Change an account's address and whether it is an administrator.
+
+    ``current_email`` is the address on file, for the way back: ``values``
+    holds what was typed.
+    """
     checked = " checked" if values.get("admin") else ""
     if rights_locked:
         rights = (
@@ -2560,7 +2650,10 @@ def admin_user_form_page(
             "page, and create, change and delete users.</span></label>"
         )
     body = f"""
-{_header("Change a user")}
+{_header("Change a user", trail=[
+    ("Administration", "/admin"),
+    (current_email or values.get("email", "") or "User", f"/admin/users/{user_id}"),
+])}
 {_notice(error, "error")}
 <form method="post" action="/admin/users/{esc(user_id)}/edit">
   <div class="sheet">
@@ -2944,17 +3037,23 @@ def admin_mailbox_page(
     email: str, box: dict[str, Any], *, owner_id: str, now: float, zone: str
 ) -> str:
     """A mailbox of any user, from the admin pages: back to its user."""
-    back = (f'<a class="btn secondary" href="/admin/users/{esc(owner_id)}">'
-            f'{esc(box["owner"])}</a>')
-    return mailbox_stats_page(email, box, now=now, zone=zone, back=back, current="admin")
+    trail = [("Administration", "/admin"), (box["owner"], f"/admin/users/{owner_id}")]
+    return mailbox_stats_page(email, box, now=now, zone=zone, trail=trail, current="admin")
 
 
 def mailbox_stats_page(
-    email: str, box: dict[str, Any], *, now: float, zone: str, back: str = "",
-    current: str = "connectors",
+    email: str, box: dict[str, Any], *, now: float, zone: str,
+    trail: list[tuple[str, str]] | None = None, current: str = "connectors",
 ) -> str:
     """One mailbox in detail: how it grew, when its mail arrives, where it sits."""
-    back = back or '<a class="btn secondary" href="/connectors">Connectors</a>'
+    if trail is None:
+        trail = _to_connector(box["connection_id"], box["connector"])
+        settings = (
+            f'<a class="btn secondary" href="/mailboxes/edit?connection_id='
+            f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">Edit settings</a>'
+        )
+    else:
+        settings = ""
     count = box["count"]
     if count is not None and not count.error:
         messages = _kpi("Messages", _number(count.total),
@@ -3084,12 +3183,23 @@ def mailbox_stats_page(
         if box["counting"] and recent is None
         else ""
     )
+    sections = [("Overview", "overview")]
+    if recent is not None:
+        sections += [("Last 30 days", "last30"), ("Spam", "spam"), ("Attachments", "files")]
+        if box.get("people"):
+            sections.append(("Top senders", "tops"))
+    if figures and detail:
+        sections.append(("Full-text index", "indexed"))
+        if alltime:
+            sections.append(("All indexed mail", "alltime"))
+    jump = _jump(sections) if len(sections) > 2 else ""
     body = f"""
-{_header(box["address"], back)}
-<p class="lead">{access_badge(box["read_only"])} Connector {esc(box["connector"])},
+{_header(box["address"], settings, trail=trail)}
+<p class="lead">{access_badge(box["read_only"], box.get("drafts_only", False))} Connector {esc(box["connector"])},
   server <span class="mono">{esc(box["imap_host"])}</span>.</p>
 {poll}
-<dl class="figures" aria-label="Key figures">{kpis}</dl>
+{jump}
+<dl class="figures" id="overview" aria-label="Key figures">{kpis}</dl>
 <div class="sheet charts">{curve}</div>
 {recent_html}
 {indexed}
@@ -3113,10 +3223,15 @@ def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
         if stats is None and view["counting"]
         else ""
     )
-    back = '<a class="btn secondary" href="/connectors">Connectors</a>'
+    settings = (
+        f'<a class="btn secondary" href="/calendars/edit?connection_id='
+        f'{esc(view["connection_id"])}&amp;calendar_id={esc(view["calendar_id"])}">Edit settings</a>'
+        if view.get("calendar_id") else ""
+    )
+    trail = _to_connector(view.get("connection_id", ""), view["connector"])
     body = f"""
-{_header(view["address"], back)}
-<p class="lead">{access_badge(view["read_only"])} Connector {esc(view["connector"])},
+{_header(view["address"], settings, trail=trail)}
+<p class="lead">{calendar_badge(view["read_only"])} Connector {esc(view["connector"])},
   server <span class="mono">{esc(view["url"])}</span>, time zone {esc(view["timezone"])}.</p>
 {poll}
 {calendar_sections(stats, now=now, state=state)}
