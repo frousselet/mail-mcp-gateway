@@ -391,3 +391,12 @@ async def test_home_is_the_dashboard_and_connectors_have_their_own_page(
     page = await client.get("/connectors")
     assert page.status_code == 200
     assert "New connector" in page.text and "Dashboard test" in page.text
+
+
+async def test_a_signed_in_user_creates_connectors_without_the_invite_code(client, monkeypatch):
+    # The code guards the creation of an account, not what an account does.
+    monkeypatch.setenv("MAIL_ONBOARD_CODE", "correct-horse")
+    page = await client.get("/connectors")
+    assert 'name="onboard_code"' not in page.text
+    response = await client.post("/connections/new", data={"label": "No code needed"})
+    assert response.status_code == 303, response.text

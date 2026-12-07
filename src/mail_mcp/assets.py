@@ -681,12 +681,13 @@ async function doRegister(button) {
   if (unsupported) { setStatus('err', unsupported, 'error'); return; }
   const email = ($('email') || {}).value;
   const code = ($('code') || {}).value;
+  const invite = ($('invite') || {}).value || '';
   if (!email || !email.trim()) { setStatus('err', 'Enter your email address.', 'error'); return; }
   setStatus('err', '');
   const restore = busy(button, 'Waiting for your passkey');
   try {
     const options = await postJSON('/webauthn/register/begin',
-      { email: email.trim(), code: code ? code.trim() : '' });
+      { email: email.trim(), code: code ? code.trim() : '', invite: invite });
     options.challenge = b64urlToBuf(options.challenge);
     options.user.id = b64urlToBuf(options.user.id);
     for (const credential of options.excludeCredentials || []) credential.id = b64urlToBuf(credential.id);

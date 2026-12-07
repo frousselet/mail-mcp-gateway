@@ -33,6 +33,7 @@ import hmac
 import json as jsonlib
 import logging
 import os
+import re
 import secrets
 import time
 from datetime import UTC, datetime
@@ -260,8 +261,11 @@ def _uid(request: Request) -> str | None:
             return None
         if request.session.get("epoch", 0) < user.get("session_epoch", 0):
             return None
-        # The masthead shows the Admin link to the owner only.
-        ui.IS_ADMIN.set(store.owner_id() == uid)
+        # An administrator may have changed this user's address since sign-in.
+        if user.get("email") and request.session.get("email") != user["email"]:
+            request.session["email"] = user["email"]
+        # The masthead shows the Admin link to administrators only.
+        ui.IS_ADMIN.set(store.is_admin(uid))
     return uid
 
 
@@ -460,12 +464,43 @@ async def register_get(request: Request) -> Response:
     )
 
 
+INVITE_GONE = (
+    "This invitation link no longer works: it was used already, it expired, or "
+    "a newer one replaced it. Ask an administrator for a new one."
+)
+
+
+@mcp.custom_route("/invite/{token}", methods=["GET"])
+async def invite_get(request: Request) -> Response:
+    """Where a link an administrator sent leads: create the passkey of that account."""
+    store = _store()
+    token = request.path_params["token"]
+    user_id = store.user_for_invite(token) if store else None
+    if user_id is None:
+        return HTMLResponse(ui.invite_gone_page(INVITE_GONE), status_code=404)
+    return HTMLResponse(
+        ui.register_page(invited_email=store.get_user(user_id)["email"], invite=token)
+    )
+
+
 @mcp.custom_route("/webauthn/register/begin", methods=["POST"])
 async def register_begin(request: Request) -> JSONResponse:
     store = _store()
     if store is None:
         return JSONResponse({"error": "server misconfigured"}, status_code=500)
     body = await request.json()
+
+    invite = str(body.get("invite", ""))
+    if invite:
+        # An administrator created the account: the link is the permission,
+        # in place of open sign-up and the invite code.
+        invited = store.user_for_invite(invite)
+        if invited is None:
+            return JSONResponse({"error": INVITE_GONE}, status_code=403)
+        email = store.get_user(invited)["email"]
+        request.session["wa_reg_invite"] = invite
+        return _registration_options(request, store, email, invited)
+    request.session.pop("wa_reg_invite", None)
 
     uid = _uid(request)
     if uid is None and not _signup_open(store):
@@ -495,7 +530,11 @@ async def register_begin(request: Request) -> JSONResponse:
             status_code=409,
         )
 
-    owner = uid or existing
+    return _registration_options(request, store, email, uid or existing)
+
+
+def _registration_options(request: Request, store, email: str, owner: str | None):
+    """The passkey creation challenge, remembered in the session."""
     known = (
         [
             PublicKeyCredentialDescriptor(id=base64url_to_bytes(record["credential_id"]))
@@ -530,7 +569,11 @@ async def register_complete(request: Request) -> JSONResponse:
     if not challenge or not email:
         return JSONResponse({"error": "no registration in progress"}, status_code=400)
 
-    if _uid(request) is None and not _signup_open(store):
+    invite = request.session.pop("wa_reg_invite", None)
+    invited = store.user_for_invite(invite) if invite else None
+    if invite and invited is None:
+        return JSONResponse({"error": INVITE_GONE}, status_code=403)
+    if not invited and _uid(request) is None and not _signup_open(store):
         # Begun while sign-up was open, finished after the owner signed up.
         return JSONResponse({"error": SIGNUP_CLOSED}, status_code=403)
 
@@ -546,9 +589,13 @@ async def register_complete(request: Request) -> JSONResponse:
         logger.warning("Passkey registration failed: %s", e)
         return JSONResponse({"error": "verification failed"}, status_code=400)
 
-    # A new passkey while signed in adds a credential; otherwise it creates an
-    # account.
-    uid = _uid(request) or await store.create_user(email)
+    # An invitation gives its account its passkey; a new passkey while signed
+    # in adds a credential; otherwise it creates an account.
+    if invited:
+        uid = invited
+        await store.finish_invite(invited)
+    else:
+        uid = _uid(request) or await store.create_user(email)
     await store.add_credential(
         user_id=uid,
         credential_id=bytes_to_base64url(verification.credential_id),
@@ -734,11 +781,8 @@ async def connection_new(request: Request) -> Response:
     form = await _form(request)
     if form is None:
         return _expired()
-    problem = _invite_check(f"user:{uid}", str(form.get("onboard_code", "")))
-    if problem == "locked":
-        return await _dashboard(request, error=INVITE_LOCKED)
-    if problem:
-        return await _dashboard(request, error="Invalid invite code.")
+    # No invite code here: it guards the creation of an account, and whoever
+    # is signed in already has one.
     label = str(form.get("label", "")).strip()
     if not label:
         return await _dashboard(request, error="Give the connector a name.")
@@ -1708,14 +1752,29 @@ ADMIN_NOTICES = {
     "index_round": "The index is checking every indexed mailbox now.",
     "signed_out": "Every session of that user is closed. Their connectors keep working.",
     "user_deleted": "User deleted, with their passkeys, connectors and activity log.",
+    "user_created": "User created. Send them the link below: it is shown only now.",
+    "invite_renewed": "New link created; the previous one no longer works. It is shown only now.",
+    "user_updated": "User updated.",
 }
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+$")
+
+
+def _clean_email(value: Any) -> str:
+    """The address typed in a form, or "" when it is not one."""
+    email = str(value or "").strip()
+    return email if len(email) <= 254 and EMAIL_PATTERN.match(email) else ""
+
+
+def _invite_url(request: Request, token: str) -> str:
+    return f"{_base_url(request)}/invite/{token}"
 
 
 def _admin(request: Request) -> str | None:
-    """The signed-in user when they own the gateway, else None."""
+    """The signed-in user when they are an administrator, else None."""
     uid = _uid(request)
     store = _store()
-    if not uid or store is None or store.owner_id() != uid:
+    if not uid or store is None or not store.is_admin(uid):
         return None
     ui.IS_ADMIN.set(True)
     return uid
@@ -1836,6 +1895,13 @@ async def admin_user(request: Request) -> Response:
         for connection in store.list_connections(owner_id=user_id)
         for account in connection.accounts
     )
+    # A link just created is in the session once, never in a URL or the store.
+    fresh = request.session.pop("invite_link", None)
+    link = (
+        _invite_url(request, fresh["token"])
+        if isinstance(fresh, dict) and fresh.get("user_id") == user_id
+        else ""
+    )
     return HTMLResponse(
         ui.admin_user_page(
             _email_of(uid),
@@ -1843,8 +1909,135 @@ async def admin_user(request: Request) -> Response:
             me=uid,
             now=time.time(),
             notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+            invite_link=link,
+            can_delete=user_id not in (store.owner_id(), uid),
         )
     )
+
+
+@mcp.custom_route("/admin/users/new", methods=["POST"])
+async def admin_user_new(request: Request) -> Response:
+    """An account for someone else: they set their passkey from a one-time link."""
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    store = _store()
+    email = _clean_email(form.get("email"))
+    admin_rights = bool(form.get("admin"))
+
+    async def refused(message: str) -> HTMLResponse:
+        mailboxes = _every_mailbox(store)
+        return HTMLResponse(
+            ui.admin_page(
+                _email_of(uid),
+                me=uid,
+                users=await _users_view(store),
+                index=admin.index_view(server.INDEX, server.INDEXER, mailboxes),
+                signup=_signup_state(store),
+                now=time.time(),
+                error=message,
+                new_user={"email": str(form.get("email", "")), "admin": admin_rights},
+            ),
+            status_code=400,
+        )
+
+    if not email:
+        return await refused("Enter the person's email address.")
+    if store.find_user_by_email(email):
+        return await refused(f"There is already an account for {email}.")
+    user_id, token = await store.create_invited_user(email, admin=admin_rights)
+    request.session["invite_link"] = {"user_id": user_id, "token": token}
+    logger.info("Admin %s created user %s (admin: %s)", uid, user_id, admin_rights)
+    return _redirect(f"/admin/users/{user_id}", "user_created")
+
+
+@mcp.custom_route("/admin/users/{user_id}/invite", methods=["POST"])
+async def admin_user_invite(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    if await _form(request) is None:
+        return _expired()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    token = await _store().renew_invite(user_id)
+    request.session["invite_link"] = {"user_id": user_id, "token": token}
+    logger.info("Admin %s issued a new invitation link for %s", uid, user_id)
+    return _redirect(f"/admin/users/{user_id}", "invite_renewed")
+
+
+@mcp.custom_route("/admin/users/{user_id}/edit", methods=["GET"])
+async def admin_user_edit(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    user = store.get_user(user_id)
+    return HTMLResponse(
+        ui.admin_user_form_page(
+            _email_of(uid),
+            user_id=user_id,
+            values={"email": user.get("email", ""), "admin": store.is_admin(user_id)},
+            rights_locked=_rights_locked(store, user_id, uid),
+        )
+    )
+
+
+def _rights_locked(store, user_id: str, uid: str) -> str:
+    """Why this user's administrator rights cannot be changed here, if they cannot."""
+    if user_id == store.owner_id():
+        return "The owner of the gateway is always an administrator."
+    if user_id == uid:
+        return "You cannot remove your own administrator rights."
+    return ""
+
+
+@mcp.custom_route("/admin/users/{user_id}/edit", methods=["POST"])
+async def admin_user_update(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    locked = _rights_locked(store, user_id, uid)
+    email = _clean_email(form.get("email"))
+    admin_rights = bool(form.get("admin"))
+
+    def refused(message: str) -> HTMLResponse:
+        return HTMLResponse(
+            ui.admin_user_form_page(
+                _email_of(uid),
+                user_id=user_id,
+                values={"email": str(form.get("email", "")), "admin": admin_rights},
+                rights_locked=locked,
+                error=message,
+            ),
+            status_code=400,
+        )
+
+    if not email:
+        return refused("Enter an email address.")
+    problem = await store.update_user(
+        user_id, email=email, admin=None if locked else admin_rights
+    )
+    if problem == "taken":
+        return refused(f"There is already an account for {email}.")
+    if problem:
+        return _redirect("/admin")
+    logger.info("Admin %s updated user %s", uid, user_id)
+    return _redirect(f"/admin/users/{user_id}", "user_updated")
 
 
 @mcp.custom_route("/admin/users/{user_id}/signout", methods=["GET"])
@@ -1905,7 +2098,7 @@ async def admin_delete_confirm(request: Request) -> Response:
     user_id = _admin_target(request)
     if not user_id:
         return _redirect("/admin")
-    if user_id == store.owner_id():
+    if user_id in (store.owner_id(), uid):
         return _redirect(f"/admin/users/{user_id}")
     email = store.get_user(user_id).get("email", "")
     connections = store.list_connections(owner_id=user_id)
@@ -1943,7 +2136,7 @@ async def admin_delete(request: Request) -> Response:
     user_id = _admin_target(request)
     if not user_id:
         return _redirect("/admin")
-    if user_id == store.owner_id() or str(form.get("confirm", "")) != "yes":
+    if user_id in (store.owner_id(), uid) or str(form.get("confirm", "")) != "yes":
         return _redirect(f"/admin/users/{user_id}")
     accounts = [
         account.account_id

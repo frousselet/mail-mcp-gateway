@@ -188,8 +188,9 @@ connector instead.
 
 ## Administration
 
-The owner of the gateway (the first account created on it) gets an **Admin**
-link to `/admin`. Every other account gets a "page not found" there.
+Administrators get an **Admin** link to `/admin`: the owner of the gateway
+(the first account created on it), who always stays one, and anyone an
+administrator made one. Every other account gets a "page not found" there.
 
 - **Users**: each account with its passkeys, last sign-in, connectors,
   mailboxes, calendars, calls over the last 7 days and the number of messages
@@ -209,11 +210,20 @@ link to `/admin`. Every other account gets a "page not found" there.
   **Update the index now** starts a round.
 - **Sign-up**: whether it is closed, open with an invite code or open to
   anyone, and which setting changes it.
+- **Add a user**: an email address, and whether they are an administrator.
+  Since accounts sign in with passkeys only, the page then shows a link to send
+  them, once: opening it lets them create the passkey of that account, even
+  with sign-up closed and without the invite code. The link works once, for 7
+  days; only its hash is stored, and **Create a new link** replaces it.
+- **Change email or rights** edits an account's address and administrator
+  rights. The owner always stays an administrator, and nobody removes their
+  own rights.
 - **Sign out everywhere** closes every browser session of an account (its
   connectors keep working). **Delete this user** removes the account with its
   passkeys, its connectors and their tokens, its mailbox and calendar settings
   and its entries in the activity log; agents using those connectors lose
-  access at once. Both ask for confirmation, and the owner cannot be deleted.
+  access at once. Both ask for confirmation; nobody can delete the owner or
+  their own account.
 
 The interface follows the system's light or dark setting and works down to a
 phone's width. Its typeface is
@@ -437,8 +447,9 @@ picks the one to act on.
   `MAIL_OPEN_REGISTRATION=1` lets other people create accounts; the UI warns
   when that is on without an invite code.
 - `MAIL_ONBOARD_CODE` requires an invite code to create an account (the
-  owner's first one too) and a connector. It is compared in constant time, and
-  a source that gives five wrong codes waits 15 minutes.
+  owner's first one too). Someone already signed in creates connectors without
+  it, and an invitation link from an administrator replaces it. It is compared
+  in constant time, and a source that gives five wrong codes waits 15 minutes.
 - The session cookie is `Secure` by default, because the documented deployment
   terminates TLS at a reverse proxy and forwards plain HTTP. Set
   `MAIL_INSECURE_COOKIE=1` only for a plain-HTTP LAN address; localhost is
