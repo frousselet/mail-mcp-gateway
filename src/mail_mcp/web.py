@@ -314,6 +314,7 @@ NOTICES = {
     "mailbox_removed": "Mailbox removed from that connector.",
     "calendar_removed": "Calendar removed from that connector.",
     "connector_deleted": "Connector deleted. Any agent using it has lost access.",
+    "connector_renamed": "Connector renamed. The agent keeps its access.",
     "default_changed": "Default account changed.",
     "mailbox_updated": "Mailbox updated. The agent uses the new settings from its next call.",
     "calendar_updated": "Calendar updated. The agent uses the new settings from its next call.",
@@ -738,6 +739,55 @@ async def connection_new(request: Request) -> Response:
     return RedirectResponse(
         f"/connections/{connection.connection_id}/credentials?fresh=1", status_code=303
     )
+
+
+def _owned_connection(uid: str, connection_id: str):
+    store = _store()
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return None
+    return connection
+
+
+@mcp.custom_route("/connections/{connection_id}/rename", methods=["GET"])
+async def connection_rename_form(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection = _owned_connection(uid, request.path_params["connection_id"])
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    view = _connection_view(
+        connection, _base_url(request), email=request.session.get("email", "")
+    )
+    return HTMLResponse(ui.rename_connector_page(view))
+
+
+@mcp.custom_route("/connections/{connection_id}/rename", methods=["POST"])
+async def connection_rename(request: Request) -> Response:
+    """A new name only: the agent keeps its credentials and its access."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection = _owned_connection(uid, request.path_params["connection_id"])
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    label = str(form.get("label", "")).strip()
+    if not label:
+        view = _connection_view(
+            connection, _base_url(request), email=request.session.get("email", "")
+        )
+        return HTMLResponse(
+            ui.rename_connector_page(view, error="Give the connector a name."),
+            status_code=400,
+        )
+    if not await _store().rename_connection(connection.connection_id, label, owner_id=uid):
+        return await _dashboard(request, error="That connector no longer exists.")
+    logger.info("User %s renamed connector %s to %r", uid, connection.connection_id, label)
+    return _redirect("/connectors", "connector_renamed")
 
 
 @mcp.custom_route("/connections/{connection_id}/credentials", methods=["GET"])

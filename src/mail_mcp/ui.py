@@ -504,12 +504,40 @@ def _connector_card(connection: dict[str, Any]) -> str:
     <a class="btn small" href="/connections/{connection_id}">Add a mailbox</a>
     <a class="btn small secondary" href="/connections/{connection_id}/calendar">Add a calendar</a>
     <a class="btn small secondary" href="/connections/{connection_id}/credentials">Connection details</a>
+    <a class="btn small secondary" href="/connections/{connection_id}/rename">Rename</a>
     <form method="get" action="/connections/remove" class="push">
       {_hidden({"connection_id": connection["connection_id"]})}
       <button class="small danger">Delete connector</button>
     </form>
   </div>
 </section>"""
+
+
+def rename_connector_page(connection: dict[str, Any], error: str = "") -> str:
+    """Give a connector a new name; nothing else about it changes."""
+    current = connection["label"] or "Connector"
+    body = f"""
+{_header("Rename a connector")}
+<p class="lead">Current name: <strong>{esc(current)}</strong></p>
+{_notice(error, "error")}
+<form method="post" action="/connections/{esc(connection['connection_id'])}/rename">
+  <div class="sheet">
+    <label class="field" for="label">New name<span class="hint">The agent keeps its
+      credentials and its access. Entries already in the activity log keep the old name.</span>
+      <input id="label" name="label" required autocomplete="off"
+        value="{esc(connection['label'])}"></label>
+  </div>
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" data-busy="Renaming">Rename connector</button>
+      <a class="btn secondary" href="/connectors">Cancel</a>
+    </div>
+  </div>
+</form>
+"""
+    return page(
+        body, title="Rename a connector", email=connection.get("email", ""), current="connectors"
+    )
 
 
 def _new_connector_form() -> str:
