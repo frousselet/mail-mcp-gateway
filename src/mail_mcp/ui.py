@@ -435,7 +435,11 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         + _meta([("CalDAV", calendar["url"]), ("Timezone", calendar["timezone"])])
         + "</td>"
         f'<td><span class="label">Access</span>{access_badge(calendar["read_only"])}</td>'
-        f'<td><div class="actions"><form method="get" action="/calendars/remove">'
+        '<td><div class="actions">'
+        f'<a class="btn small secondary" href="/calendars/edit?connection_id='
+        f'{esc(connection["connection_id"])}&amp;calendar_id={esc(calendar["account_id"])}">'
+        "Edit</a>"
+        f'<form method="get" action="/calendars/remove">'
         f'{_hidden({"connection_id": connection["connection_id"], "calendar_id": calendar["account_id"]})}'
         '<button class="small danger">Remove</button></form></div></td>'
         "</tr>"
@@ -1206,27 +1210,61 @@ def mailbox_form_page(
 
 
 def calendar_form_page(
-    connection: dict[str, Any], error: str = "", values: dict[str, Any] | None = None
+    connection: dict[str, Any],
+    error: str = "",
+    values: dict[str, Any] | None = None,
+    *,
+    editing: str = "",
 ) -> str:
-    lost_password = (
-        '<p class="muted">Your password was not kept, so type it again. Everything '
-        "else is as you left it.</p>"
-        if error and values
-        else ""
-    )
+    """Attach a calendar account, or change one (``editing`` is its id).
+
+    Same rules as the mailbox form: everything typed survives a failed
+    attempt but the password, and when editing an empty password field keeps
+    the stored one.
+    """
+    title = "Edit a calendar" if editing else "Add a calendar"
+    if editing:
+        lost_password = ""
+        action = "/calendars/update"
+        ids = (
+            f'<input type="hidden" id="connection_id" name="connection_id" '
+            f'value="{esc(connection["connection_id"])}">'
+            f'<input type="hidden" id="calendar_id" name="calendar_id" value="{esc(editing)}">'
+        )
+        secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
+        secret_required = ""
+        submit = "Save changes"
+        saved_note = (
+            "The changes are saved only once the server has answered with them. "
+            "The agent uses the new settings from its next call."
+        )
+    else:
+        lost_password = (
+            '<p class="muted">Your password was not kept, so type it again. Everything '
+            "else is as you left it.</p>"
+            if error and values
+            else ""
+        )
+        action = f"/connections/{connection['connection_id']}/calendars"
+        ids = ""
+        secret_hint = ""
+        secret_required = " required"
+        submit = "Add calendar"
+        saved_note = "The calendar is saved only once the server has answered."
     body = f"""
-{_header("Add a calendar")}
+{_header(title)}
 <p class="lead">Connector: <strong>{esc(connection['label'])}</strong></p>
 {_notice(error, "error")}{lost_password}
-<form method="post" action="/connections/{esc(connection['connection_id'])}/calendars">
+<form method="post" action="{esc(action)}">
+  {ids}
   <div class="sheet">
     <h2>Account</h2>
     <label class="field" for="address">Account address<span class="hint">The account the
       calendars belong to.</span>
       <input id="address" name="address" type="email" required autocomplete="email"
         placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
-    <label class="field" for="secret">Password<input id="secret" name="secret" type="password"
-      required autocomplete="off"></label>
+    <label class="field" for="secret">Password{secret_hint}<input id="secret" name="secret"
+      type="password"{secret_required} autocomplete="off"></label>
     <p class="note">Apple iCloud needs an <strong>app-specific password</strong>
       (appleid.apple.com &rarr; Sign-In and Security), not your Apple ID password.
       The server address is known for iCloud, Fastmail and Google.</p>
@@ -1268,14 +1306,15 @@ def calendar_form_page(
 
   <div class="form-foot">
     <div class="actions">
-      <button type="submit" data-busy="Checking and saving">Add calendar</button>
+      <button type="submit" data-busy="Checking and saving">{submit}</button>
       <button type="button" class="secondary" data-action="test-calendar">Test connection</button>
+      {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
     </div>
-    <p class="muted">The calendar is saved only once the server has answered.</p>
+    <p class="muted">{saved_note}</p>
   </div>
 </form>
 """
-    return page(body, title="Add a calendar", email=connection.get("email", ""), current="connectors")
+    return page(body, title=title, email=connection.get("email", ""), current="connectors")
 
 
 # ---------------------------------------------------------------------------

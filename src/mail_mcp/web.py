@@ -316,6 +316,7 @@ NOTICES = {
     "connector_deleted": "Connector deleted. Any agent using it has lost access.",
     "default_changed": "Default account changed.",
     "mailbox_updated": "Mailbox updated. The agent uses the new settings from its next call.",
+    "calendar_updated": "Calendar updated. The agent uses the new settings from its next call.",
     "passkey_removed": "Passkey removed.",
 }
 
@@ -1288,6 +1289,114 @@ async def calendar_add(request: Request) -> Response:
     return _redirect("/connectors", "calendar_added")
 
 
+def _owned_calendar(uid: str, connection_id: str, calendar_id: str):
+    """``(connection, calendar)`` when both exist and belong to this user."""
+    store = _store()
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return None, None
+    calendar = next((c for c in connection.calendars if c.account_id == calendar_id), None)
+    return connection, calendar
+
+
+def _calendar_values(calendar: CalendarAccount) -> dict[str, Any]:
+    """A stored calendar account as the form shows it (never its password)."""
+    return {
+        "address": calendar.address,
+        "url": calendar.url,
+        # A username equal to the address is the default: show the field empty.
+        "username": "" if calendar.username == calendar.address else calendar.username,
+        "timezone": calendar.timezone,
+        "default_calendar": calendar.default_calendar,
+        "read_only": calendar.read_only,
+    }
+
+
+def _keep_calendar_settings(calendar: CalendarAccount, current: CalendarAccount) -> None:
+    """What the form does not show stays as stored; an empty password too."""
+    if not calendar.secret:
+        calendar.secret = current.secret
+    calendar.verify_ssl = current.verify_ssl
+    calendar.timeout = current.timeout
+    # A label the form never set follows the address; any other one is kept.
+    if current.label != current.address:
+        calendar.label = current.label
+
+
+@mcp.custom_route("/calendars/edit", methods=["GET"])
+async def calendar_edit(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, calendar = _owned_calendar(
+        uid,
+        request.query_params.get("connection_id", ""),
+        request.query_params.get("calendar_id", ""),
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if calendar is None:
+        return await _dashboard(request, error="That calendar is no longer there.")
+    view = _connection_view(
+        connection, _base_url(request), email=request.session.get("email", "")
+    )
+    return HTMLResponse(
+        ui.calendar_form_page(
+            view, values=_calendar_values(calendar), editing=calendar.account_id
+        )
+    )
+
+
+@mcp.custom_route("/calendars/update", methods=["POST"])
+async def calendar_update(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection, current = _owned_calendar(
+        uid, str(form.get("connection_id", "")), str(form.get("calendar_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if current is None:
+        return await _dashboard(request, error="That calendar is no longer there.")
+
+    view = _connection_view(
+        connection, _base_url(request), email=request.session.get("email", "")
+    )
+    typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
+
+    def refused(message: str) -> HTMLResponse:
+        return HTMLResponse(
+            ui.calendar_form_page(
+                view, error=message, values=typed, editing=current.account_id
+            ),
+            status_code=400,
+        )
+
+    calendar = _calendar_from_form(form)
+    calendar.account_id = current.account_id
+    _keep_calendar_settings(calendar, current)
+    try:
+        calendar.validate()
+    except CalendarConfigError as e:
+        return refused(str(e))
+
+    probe = await _probe_calendar(calendar)
+    if not probe["ok"]:
+        return refused(f"{probe['message']} Nothing was changed.")
+
+    saved = await _store().update_calendar(connection.connection_id, calendar, owner_id=uid)
+    if saved is None:
+        return await _dashboard(request, error="That calendar is no longer there.")
+    logger.info(
+        "User %s updated calendar %s on %s", uid, calendar.address, connection.connection_id
+    )
+    return _redirect("/connectors", "calendar_updated")
+
+
 @mcp.custom_route("/calendars/remove", methods=["GET"])
 async def calendar_remove_confirm(request: Request) -> Response:
     uid = _uid(request)
@@ -1376,6 +1485,12 @@ async def test_calendar(request: Request) -> JSONResponse:
     payload = await request.json()
     try:
         calendar = _calendar_from_form(payload)
+        # Testing the edit form: an empty password means the stored one.
+        _, current = _owned_calendar(
+            uid, str(payload.get("connection_id", "")), str(payload.get("calendar_id", ""))
+        )
+        if current is not None:
+            _keep_calendar_settings(calendar, current)
         calendar.validate()
     except CalendarConfigError as e:
         return JSONResponse({"ok": False, "message": str(e)})

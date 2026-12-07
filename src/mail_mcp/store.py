@@ -715,6 +715,35 @@ class ConnectionStore:
             await self._save()
             return calendar
 
+    async def update_calendar(
+        self, connection_id: str, calendar: CalendarAccount, owner_id: str | None = None
+    ) -> CalendarAccount | None:
+        """Replace the settings of a calendar account already attached.
+
+        Same rules as :meth:`update_account`: the account keeps its id, its
+        creation date and whether it is the default, and an empty password
+        keeps the stored one. The revision changes, so the next tool call
+        uses the new settings.
+        """
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return None
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return None
+            current = record.get("calendars", {}).get(calendar.account_id)
+            if current is None:
+                return None
+            calendar.created_at = current.get("created_at") or calendar.created_at
+            stored = calendar.to_record()
+            stored["secret_enc"] = (
+                self._enc(calendar.secret) if calendar.secret else current.get("secret_enc", "")
+            )
+            record["calendars"][calendar.account_id] = stored
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return calendar
+
     async def remove_calendar(
         self, connection_id: str, calendar_id: str, owner_id: str | None = None
     ) -> bool:

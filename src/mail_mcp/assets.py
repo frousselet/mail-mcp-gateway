@@ -780,7 +780,8 @@ function onAuthChange() {
 }
 
 // --- calendar form ---------------------------------------------------------
-const CALENDAR_FIELDS = ['address', 'secret', 'url', 'username', 'timezone', 'default_calendar'];
+const CALENDAR_FIELDS = ['address', 'secret', 'url', 'username', 'timezone', 'default_calendar',
+  'connection_id', 'calendar_id'];
 
 async function testCalendar(button) {
   const restore = busy(button, 'Testing');
