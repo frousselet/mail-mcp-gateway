@@ -503,7 +503,10 @@ picks the one to act on.
 - In multi-user mode the gateway does not connect to loopback, private,
   link-local or shared addresses (IMAP, SMTP, CalDAV with every redirect hop,
   autoconfig), so a signed-in user cannot use it to reach what sits next to it.
-  `MAIL_ALLOW_PRIVATE_TARGETS=1` allows it, for a mail server on your LAN or a
+  The name is resolved once and the connection goes to the address that was
+  checked, so a name that answers a public address to the check and a private
+  one to the connection (DNS rebinding) gets nowhere; TLS still checks the
+  certificate against the name. `MAIL_ALLOW_PRIVATE_TARGETS=1` allows it, for a mail server on your LAN or a
   Proton Mail Bridge. Connection tests are limited to ten a minute per user.
 - Every form carries a per-session anti-forgery token, and state-changing
   requests a browser marks as cross-site or cross-origin are refused.

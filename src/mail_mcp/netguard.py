@@ -8,8 +8,12 @@ what those answer.
 
 The rule: a host that resolves to a loopback, private, link-local, shared,
 multicast or reserved address is refused. It is checked when the connection is
-made, not only when the form is saved, and on every redirect hop. An operator
-whose mail server really is on the local network sets
+made, not only when the form is saved, and on every redirect hop. And the
+connection goes to the very address that was checked: :func:`connect` and
+:func:`pinned_transport` resolve the name once, check what came back and
+connect to that, so a name that answers a public address to the check and a
+private one to the connection (DNS rebinding) gets nowhere. An operator whose
+mail server really is on the local network sets
 ``MAIL_ALLOW_PRIVATE_TARGETS=1``.
 
 Single-mailbox mode is not guarded: there the operator typed the host into the
@@ -25,6 +29,7 @@ import socket
 from urllib.parse import urlsplit
 
 ALLOW_ENV = "MAIL_ALLOW_PRIVATE_TARGETS"
+_DEFAULT = socket._GLOBAL_DEFAULT_TIMEOUT  # what socket.create_connection takes
 
 # Not all of these are flagged ``is_private`` by every Python version.
 _ALSO_FORBIDDEN = (
@@ -92,6 +97,113 @@ def check_host(host: str) -> None:
         address = str(info[4][0])
         if forbidden_address(address):
             raise TargetError(_refusal(host, address))
+
+
+def resolve_checked(host: str, port: int) -> list[str]:
+    """The addresses of ``host`` the gateway may connect to, from one lookup.
+
+    Raises :class:`TargetError` if any of them is forbidden (as
+    :func:`check_host` does), and ``OSError`` if the name does not resolve.
+    Blocking: call it from a worker thread.
+    """
+    name = host.strip().strip("[]").rstrip(".")
+    if name.lower() == "localhost" or name.lower().endswith(".localhost"):
+        raise TargetError(_refusal(host, "localhost"))
+    if forbidden_address(name):
+        raise TargetError(_refusal(host, name))
+    try:
+        infos = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
+    except UnicodeError as e:
+        raise OSError(f"{host} is not a valid host name") from e
+    addresses: list[str] = []
+    for info in infos:
+        address = str(info[4][0])
+        if forbidden_address(address):
+            raise TargetError(_refusal(host, address))
+        if address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise OSError(f"{host} has no address")
+    return addresses
+
+
+def connect(host: str, port: int, timeout=_DEFAULT, source_address=None) -> socket.socket:
+    """``socket.create_connection``, to an address this module checked.
+
+    With the guard off it is ``socket.create_connection`` itself. The caller
+    keeps ``host`` for TLS (SNI and the certificate check), so pinning the
+    address changes nothing there.
+    """
+    if not enforced():
+        return socket.create_connection((host, port), timeout, source_address)
+    last: OSError | None = None
+    for address in resolve_checked(host, port):
+        try:
+            return socket.create_connection((address, port), timeout, source_address)
+        except OSError as e:
+            last = e
+    raise last or OSError(f"Cannot connect to {host}:{port}")
+
+
+class _PinnedBackend:
+    """An httpcore network backend that connects only to checked addresses.
+
+    httpcore still uses the URL's host name for TLS, so the certificate is
+    checked against the name, not the address.
+    """
+
+    def __init__(self) -> None:
+        import httpcore
+
+        self._inner = httpcore.AnyIOBackend()
+
+    async def connect_tcp(
+        self, host, port, timeout=None, local_address=None, socket_options=None
+    ):
+        import asyncio
+
+        import httpcore
+
+        try:
+            addresses = await asyncio.to_thread(resolve_checked, host, port)
+        except OSError as e:  # does not resolve: httpx reports a ConnectError
+            raise httpcore.ConnectError(str(e)) from e
+        last: Exception | None = None
+        for address in addresses:
+            try:
+                return await self._inner.connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except Exception as e:  # httpcore.ConnectError, ConnectTimeout
+                last = e
+        raise last  # type: ignore[misc]
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise TargetError("The gateway does not connect to local sockets.")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def pinned_transport(*, verify=True):
+    """An httpx transport whose connections go to checked addresses only.
+
+    None when the guard is off, so the client keeps httpx's default transport
+    (and its proxy settings). Passing a transport turns httpx's environment
+    proxies off, which is what is wanted here: the check is about where the
+    gateway itself connects.
+    """
+    if not enforced():
+        return None
+    import httpx
+
+    transport = httpx.AsyncHTTPTransport(verify=verify)
+    transport._pool._network_backend = _PinnedBackend()
+    return transport
 
 
 async def acheck_host(host: str) -> None:

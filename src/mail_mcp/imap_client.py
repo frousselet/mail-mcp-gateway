@@ -177,6 +177,26 @@ def quote(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _guarded_socket(conn: imaplib.IMAP4, timeout: float | None):
+    """The socket imaplib would open, to an address the network guard checked."""
+    if timeout is None:
+        return netguard.connect(conn.host, conn.port)
+    return netguard.connect(conn.host, conn.port, timeout)
+
+
+class _GuardedIMAP4(imaplib.IMAP4):
+    def _create_socket(self, timeout):
+        return _guarded_socket(self, timeout)
+
+
+class _GuardedIMAP4_SSL(imaplib.IMAP4_SSL):
+    def _create_socket(self, timeout):
+        # The host name, not the address, goes to TLS: SNI and the certificate.
+        return self.ssl_context.wrap_socket(
+            _guarded_socket(self, timeout), server_hostname=self.host
+        )
+
+
 class ImapClient:
     """Async facade over one authenticated IMAP connection."""
 
@@ -195,23 +215,21 @@ class ImapClient:
         account = self.account
         context = ssl_context(account.verify_ssl)
         try:
-            netguard.check_host(account.imap_host)
-        except netguard.TargetError as e:
-            raise ImapError(str(e)) from e
-        try:
             if account.imap_security == SECURITY_SSL:
-                conn: imaplib.IMAP4 = imaplib.IMAP4_SSL(
+                conn: imaplib.IMAP4 = _GuardedIMAP4_SSL(
                     account.imap_host,
                     account.imap_port,
                     ssl_context=context,
                     timeout=account.timeout,
                 )
             else:
-                conn = imaplib.IMAP4(
+                conn = _GuardedIMAP4(
                     account.imap_host, account.imap_port, timeout=account.timeout
                 )
                 if account.imap_security != SECURITY_NONE:
                     conn.starttls(context)
+        except netguard.TargetError as e:
+            raise ImapError(str(e)) from e
         except (OSError, imaplib.IMAP4.error, ssl.SSLError) as e:
             raise ImapError(
                 f"Cannot reach the IMAP server {account.imap_host}:{account.imap_port}.",

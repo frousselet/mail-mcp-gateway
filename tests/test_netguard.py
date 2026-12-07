@@ -115,3 +115,141 @@ async def test_discovery_only_takes_a_domain_name(address, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "get", fail)
     assert await discovery.discover(address) is None
+
+
+# --- the connection goes to the address that was checked (no DNS rebinding) ------
+
+
+class _Resolver:
+    """A DNS that answers a public address first, then a private one."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self, host, port, *args, **kwargs):
+        self.calls += 1
+        address = self.answers[min(self.calls, len(self.answers)) - 1]
+        return [(2, 1, 6, "", (address, port or 0))]
+
+
+def test_connect_uses_the_address_it_checked(guarded, monkeypatch):
+    resolver = _Resolver("93.184.215.14", "10.0.0.7")
+    monkeypatch.setattr(netguard.socket, "getaddrinfo", resolver)
+    opened = []
+    monkeypatch.setattr(
+        netguard.socket,
+        "create_connection",
+        lambda address, *args: opened.append(address) or "socket",
+    )
+    assert netguard.connect("mail.rebind.test", 993, 5) == "socket"
+    assert opened == [("93.184.215.14", 993)]
+    assert resolver.calls == 1  # one lookup: nothing left to rebind
+
+
+def test_connect_refuses_a_private_answer(guarded, monkeypatch):
+    monkeypatch.setattr(netguard.socket, "getaddrinfo", _Resolver("10.0.0.7"))
+    monkeypatch.setattr(
+        netguard.socket, "create_connection", lambda *a: pytest.fail("connected")
+    )
+    with pytest.raises(netguard.TargetError):
+        netguard.connect("mail.rebind.test", 993, 5)
+
+
+def test_connect_is_plain_when_the_guard_is_off(monkeypatch):
+    monkeypatch.setenv(netguard.ALLOW_ENV, "1")
+    opened = []
+    monkeypatch.setattr(
+        netguard.socket,
+        "create_connection",
+        lambda address, *args: opened.append(address) or "socket",
+    )
+    netguard.connect("imap.example.test", 993)
+    assert opened == [("imap.example.test", 993)]
+    assert netguard.pinned_transport() is None
+
+
+def _bare(cls, **attributes):
+    """An instance without its constructor, which would talk to the server."""
+    obj = cls.__new__(cls)
+    for name, value in attributes.items():
+        setattr(obj, name, value)
+    return obj
+
+
+def test_imap_and_smtp_open_their_socket_through_the_guard(monkeypatch):
+    from mail_mcp import imap_client, smtp_client
+
+    asked = []
+    monkeypatch.setattr(
+        netguard, "connect", lambda host, port, *args: asked.append((host, port)) or "sock"
+    )
+    imap = _bare(imap_client._GuardedIMAP4, host="imap.pinned.test", port=143)
+    assert imap._create_socket(5) == "sock"
+    smtp = _bare(smtp_client._GuardedSMTP, source_address=None)
+    assert smtp._get_socket("smtp.pinned.test", 25, 5) == "sock"
+    assert asked == [("imap.pinned.test", 143), ("smtp.pinned.test", 25)]
+
+
+def test_tls_keeps_the_host_name_for_the_certificate(monkeypatch):
+    from mail_mcp import imap_client, smtp_client
+
+    class Context:
+        def __init__(self):
+            self.names = []
+
+        def wrap_socket(self, sock, server_hostname=None):
+            self.names.append(server_hostname)
+            return "tls"
+
+    monkeypatch.setattr(netguard, "connect", lambda host, port, *args: "sock")
+    context = Context()
+    imap = _bare(
+        imap_client._GuardedIMAP4_SSL,
+        host="imap.pinned.test",
+        port=993,
+        ssl_context=context,
+    )
+    assert imap._create_socket(5) == "tls"
+    smtp = _bare(
+        smtp_client._GuardedSMTP_SSL,
+        source_address=None,
+        context=context,
+        _host="smtp.pinned.test",
+        debuglevel=0,
+    )
+    assert smtp._get_socket("smtp.pinned.test", 465, 5) == "tls"
+    assert context.names == ["imap.pinned.test", "smtp.pinned.test"]
+
+
+async def test_http_clients_connect_to_the_checked_address(guarded, monkeypatch):
+    import asyncio
+
+    async def answer(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        await writer.drain()
+        writer.close()
+
+    listener = await asyncio.start_server(answer, "127.0.0.1", 0)
+    port = listener.sockets[0].getsockname()[1]
+    resolver = _Resolver("127.0.0.1", "10.0.0.7")
+    monkeypatch.setattr(netguard.socket, "getaddrinfo", resolver)
+    # Let this test's server through; every other private address stays refused.
+    real = netguard.forbidden_address
+    monkeypatch.setattr(
+        netguard, "forbidden_address", lambda a: a != "127.0.0.1" and real(a)
+    )
+    try:
+        async with httpx.AsyncClient(transport=netguard.pinned_transport()) as client:
+            response = await client.get(f"http://cal.rebind.test:{port}/")
+        assert response.text == "ok"
+        assert resolver.calls == 1
+
+        monkeypatch.setattr(netguard.socket, "getaddrinfo", _Resolver("10.0.0.7"))
+        async with httpx.AsyncClient(transport=netguard.pinned_transport()) as client:
+            with pytest.raises(netguard.TargetError):
+                await client.get(f"http://cal.rebind.test:{port}/")
+    finally:
+        listener.close()
+        await listener.wait_closed()

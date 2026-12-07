@@ -35,19 +35,33 @@ class SmtpError(RuntimeError):
         super().__init__(f"{message} {detail}".strip())
 
 
+class _GuardedSMTP(smtplib.SMTP):
+    def _get_socket(self, host, port, timeout):
+        # To an address the network guard checked, from a single lookup.
+        return netguard.connect(host, port, timeout, self.source_address)
+
+
+class _GuardedSMTP_SSL(smtplib.SMTP_SSL):
+    def _get_socket(self, host, port, timeout):
+        sock = netguard.connect(host, port, timeout, self.source_address)
+        # The host name, not the address, goes to TLS: SNI and the certificate.
+        return self.context.wrap_socket(sock, server_hostname=self._host)
+
+
 def _connect(account: MailAccount, context: ssl.SSLContext) -> smtplib.SMTP:
     try:
-        netguard.check_host(account.smtp_host)
+        if account.smtp_security == SECURITY_SSL:
+            return _GuardedSMTP_SSL(
+                account.smtp_host,
+                account.smtp_port,
+                timeout=account.timeout,
+                context=context,
+            )
+        server = _GuardedSMTP(
+            account.smtp_host, account.smtp_port, timeout=account.timeout
+        )
     except netguard.TargetError as e:
         raise SmtpError(str(e)) from e
-    if account.smtp_security == SECURITY_SSL:
-        return smtplib.SMTP_SSL(
-            account.smtp_host,
-            account.smtp_port,
-            timeout=account.timeout,
-            context=context,
-        )
-    server = smtplib.SMTP(account.smtp_host, account.smtp_port, timeout=account.timeout)
     server.ehlo()
     if account.smtp_security != SECURITY_NONE:
         server.starttls(context=context)

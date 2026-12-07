@@ -235,6 +235,7 @@ async def discover(email: str, timeout: float = 6.0) -> ServerSettings | None:
         follow_redirects=True,
         max_redirects=3,
         event_hooks={"request": [_guard]},
+        transport=netguard.pinned_transport(),
     ) as client:
         for url in urls:
             try:
