@@ -289,6 +289,7 @@ def _connection_view(
         "connection_id": connection.connection_id,
         "client_id": connection.client_id,
         "label": connection.label,
+        "can_send": connection.can_send,
         "mcp_url": connector_mcp_url(base_url, connection.connection_id),
         "redirect_uris": _redirect_uris(),
         "accounts": [
@@ -302,6 +303,7 @@ def _connection_view(
                 "auth": account.auth,
                 "sends_as": account.sending_identities(),
                 "read_only": account.read_only,
+                "drafts_only": account.drafts_only,
                 "index": _index_view(account),
                 "is_default": account.account_id == connection.default_account_id,
             }
@@ -329,6 +331,8 @@ NOTICES = {
     "connector_deleted": "Connector deleted. Any agent using it has lost access.",
     "connector_renamed": "Connector renamed. The agent keeps its access.",
     "default_changed": "Default account changed.",
+    "sending_allowed": "This connector may now send mail, within each mailbox's limits.",
+    "sending_stopped": "This connector may no longer send mail. Drafts still work.",
     "mailbox_updated": "Mailbox updated. The agent uses the new settings from its next call.",
     "calendar_updated": "Calendar updated. The agent uses the new settings from its next call.",
     "passkey_removed": "Passkey removed.",
@@ -551,7 +555,7 @@ def _registration_options(request: Request, store, email: str, owner: str | None
         exclude_credentials=known,
         authenticator_selection=AuthenticatorSelectionCriteria(
             resident_key=ResidentKeyRequirement.PREFERRED,
-            user_verification=UserVerificationRequirement.PREFERRED,
+            user_verification=UserVerificationRequirement.REQUIRED,
         ),
     )
     request.session["wa_challenge"] = bytes_to_base64url(options.challenge)
@@ -584,6 +588,9 @@ async def register_complete(request: Request) -> JSONResponse:
             expected_challenge=base64url_to_bytes(challenge),
             expected_rp_id=_rp_id(request),
             expected_origin=_base_url(request),
+            # The passkey must have checked the person (PIN, fingerprint,
+            # face), not only that a device was present.
+            require_user_verification=True,
         )
     except Exception as e:
         logger.warning("Passkey registration failed: %s", e)
@@ -627,7 +634,7 @@ async def login_begin(request: Request) -> JSONResponse:
     # Usernameless: let the authenticator offer any resident passkey for this RP.
     options = generate_authentication_options(
         rp_id=_rp_id(request),
-        user_verification=UserVerificationRequirement.PREFERRED,
+        user_verification=UserVerificationRequirement.REQUIRED,
     )
     request.session["wa_challenge"] = bytes_to_base64url(options.challenge)
     return JSONResponse(_json_options(options))
@@ -654,6 +661,7 @@ async def login_complete(request: Request) -> JSONResponse:
             expected_origin=_base_url(request),
             credential_public_key=base64url_to_bytes(record["public_key"]),
             credential_current_sign_count=record.get("sign_count", 0),
+            require_user_verification=True,
         )
     except Exception as e:
         logger.warning("Passkey login failed: %s", e)
@@ -789,6 +797,7 @@ async def connection_new(request: Request) -> Response:
 
     connection = await store.create_connection(owner_id=uid, label=label)
     logger.info("User %s created connector %s (%r)", uid, connection.connection_id, label)
+    request.session[_SHOW_SECRET] = connection.connection_id
     return RedirectResponse(
         f"/connections/{connection.connection_id}/credentials?fresh=1", status_code=303
     )
@@ -843,13 +852,28 @@ async def connection_rename(request: Request) -> Response:
     return _redirect("/connectors", "connector_renamed")
 
 
+# The client secret is shown once, right after it is made (a new connector, a
+# new secret), then only to someone who has just confirmed with a passkey: a
+# session left open on a shared computer is not enough to copy it.
+_SHOW_SECRET = "show_secret"
+_REAUTH_AT = "reauth_at"
+REAUTH_SECONDS = 300
+
+
+def _may_see_secret(request: Request, connection_id: str) -> bool:
+    if request.session.get(_SHOW_SECRET) == connection_id:
+        request.session.pop(_SHOW_SECRET, None)  # once
+        return True
+    confirmed = request.session.get(_REAUTH_AT, 0)
+    return 0 <= time.time() - confirmed < REAUTH_SECONDS
+
+
 @mcp.custom_route("/connections/{connection_id}/credentials", methods=["GET"])
 async def connection_credentials(request: Request) -> Response:
     """What to paste into the agent.
 
-    The secret is shown again on demand rather than once: it is stored
-    encrypted, not hashed, so pretending it was unrecoverable only cost people
-    a needless rotation and a reconnect.
+    The secret is stored encrypted, not hashed, so it can be shown again, but
+    only after a passkey confirmation (see :func:`_may_see_secret`).
     """
     uid = _uid(request)
     if not uid:
@@ -859,14 +883,66 @@ async def connection_credentials(request: Request) -> Response:
     if connection is None or connection.owner_id != uid:
         return await _dashboard(request, error="That connector no longer exists.")
     base_url = _base_url(request)
+    shown = _may_see_secret(request, connection.connection_id)
     return HTMLResponse(
         ui.credentials_page(
             base_url,
             _connection_view(connection, base_url, email=request.session.get("email", "")),
-            connection.client_secret,
+            connection.client_secret if shown else None,
             fresh=request.query_params.get("fresh") == "1",
         )
     )
+
+
+@mcp.custom_route("/webauthn/reauth/begin", methods=["POST"])
+async def reauth_begin(request: Request) -> JSONResponse:
+    """Ask the signed-in person to confirm with one of their own passkeys."""
+    uid = _uid(request)
+    store = _store()
+    if not uid or store is None:
+        return JSONResponse({"error": "sign in first"}, status_code=401)
+    options = generate_authentication_options(
+        rp_id=_rp_id(request),
+        allow_credentials=[
+            PublicKeyCredentialDescriptor(id=base64url_to_bytes(record["credential_id"]))
+            for record in store.list_credentials(uid)
+        ],
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    request.session["wa_reauth_challenge"] = bytes_to_base64url(options.challenge)
+    return JSONResponse(_json_options(options))
+
+
+@mcp.custom_route("/webauthn/reauth/complete", methods=["POST"])
+async def reauth_complete(request: Request) -> JSONResponse:
+    uid = _uid(request)
+    store = _store()
+    if not uid or store is None:
+        return JSONResponse({"error": "sign in first"}, status_code=401)
+    challenge = request.session.pop("wa_reauth_challenge", None)
+    if not challenge:
+        return JSONResponse({"error": "no confirmation in progress"}, status_code=400)
+    credential = (await request.json()).get("credential") or {}
+    record = store.get_credential(str(credential.get("id", "")))
+    # Only a passkey of the person signed in counts.
+    if record is None or record.get("user_id") != uid:
+        return JSONResponse({"error": "that passkey is not yours"}, status_code=400)
+    try:
+        verification = verify_authentication_response(
+            credential=credential,
+            expected_challenge=base64url_to_bytes(challenge),
+            expected_rp_id=_rp_id(request),
+            expected_origin=_base_url(request),
+            credential_public_key=base64url_to_bytes(record["public_key"]),
+            credential_current_sign_count=record.get("sign_count", 0),
+            require_user_verification=True,
+        )
+    except Exception as e:
+        logger.warning("Passkey confirmation failed for %s: %s", uid, e)
+        return JSONResponse({"error": "verification failed"}, status_code=400)
+    await store.update_sign_count(credential["id"], verification.new_sign_count)
+    request.session[_REAUTH_AT] = time.time()
+    return JSONResponse({"ok": True})
 
 
 @mcp.custom_route("/connections/remove", methods=["GET"])
@@ -967,6 +1043,7 @@ async def connection_rotate(request: Request) -> Response:
     existing = store.get_connection(connection_id)
     if existing is not None:
         _forget(existing.client_id)
+    request.session[_SHOW_SECRET] = connection_id
     return RedirectResponse(
         f"/connections/{connection_id}/credentials", status_code=303
     )
@@ -1008,6 +1085,12 @@ def _account_from_form(form: Any) -> MailAccount:
         except ValueError:
             return default
 
+    def count(name: str) -> int:
+        try:
+            return max(0, int(field(name) or 0))
+        except ValueError:
+            return 0
+
     return MailAccount(
         address=field("address"),
         from_name=field("from_name"),
@@ -1029,6 +1112,10 @@ def _account_from_form(form: Any) -> MailAccount:
         oauth_tenant=field("oauth_tenant", "common"),
         verify_ssl=bool(form.get("verify_ssl")),
         read_only=bool(form.get("read_only")),
+        drafts_only=bool(form.get("drafts_only")),
+        allowed_recipients=field("allowed_recipients"),
+        send_limit_day=count("send_limit_day"),
+        send_limit_minute=count("send_limit_minute"),
         index=bool(form.get("index")),
         index_attachments=bool(form.get("index_attachments")),
     )
@@ -1114,6 +1201,10 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "oauth_tenant": box.oauth_tenant or "common",
         "verify_ssl": box.verify_ssl,
         "read_only": box.read_only,
+        "drafts_only": box.drafts_only,
+        "allowed_recipients": ", ".join(box.allowed_recipients),
+        "send_limit_day": box.send_limit_day,
+        "send_limit_minute": box.send_limit_minute,
         "index": box.index,
         "index_attachments": box.index_attachments,
     }
@@ -1264,6 +1355,29 @@ async def mailbox_default(request: Request) -> Response:
     if store and connection_id and account_id:
         await store.set_default_account(connection_id, account_id, owner_id=uid)
     return _redirect("/connectors", "default_changed")
+
+
+@mcp.custom_route("/connections/{connection_id}/sending", methods=["POST"])
+async def connection_sending(request: Request) -> Response:
+    """Allow or stop sending for a whole connector."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection_id = request.path_params["connection_id"]
+    allowed = str(form.get("allow", "")) == "1"
+    if store is None or not await store.set_can_send(connection_id, allowed, owner_id=uid):
+        return await _dashboard(request, error="That connector no longer exists.")
+    logger.info(
+        "User %s %s sending for connector %s",
+        uid,
+        "allowed" if allowed else "stopped",
+        connection_id,
+    )
+    return _redirect("/connectors", "sending_allowed" if allowed else "sending_stopped")
 
 
 @mcp.custom_route("/calendars/default", methods=["POST"])
@@ -1698,6 +1812,30 @@ async def discover_settings(request: Request) -> JSONResponse:
     return JSONResponse({"found": True, "settings": settings.as_dict()})
 
 
+_ANSWER_LIMIT = 300
+
+
+def _failure(error: ImapError | SmtpError, account: MailAccount) -> str:
+    """The failure, with the server's answer when it refused the login.
+
+    That answer is what tells a wrong app password from an account that
+    refuses this kind of sign-in. Nothing else the server sent is shown: a
+    test pointed at something that is not a mail server would otherwise read
+    its responses back (an internal page, say); those stay in the log. The
+    answer is one line, cut short, with the password masked in case the
+    server repeats it.
+    """
+    answer = " ".join(error.answer.split())
+    if not answer:
+        return error.message
+    secret = account.secret
+    if secret and len(secret) >= 4:
+        answer = answer.replace(secret, "[password]")
+    if len(answer) > _ANSWER_LIMIT:
+        answer = answer[: _ANSWER_LIMIT - 1] + "…"
+    return f"{error.message} The server answered: {answer}"
+
+
 async def _probe(account: MailAccount) -> dict[str, Any]:
     """Try IMAP then SMTP with these settings; never raises."""
     client = ImapClient(account)
@@ -1705,7 +1843,7 @@ async def _probe(account: MailAccount) -> dict[str, Any]:
         report = await client.check()
     except ImapError as e:
         logger.info("IMAP probe for %s failed: %s %s", account.address, e.message, e.detail)
-        return {"ok": False, "message": f"IMAP: {e.message}"}
+        return {"ok": False, "message": f"IMAP: {_failure(e, account)}"}
     finally:
         await client.close()
 
@@ -1714,7 +1852,7 @@ async def _probe(account: MailAccount) -> dict[str, Any]:
         await smtp_client.check(account)
     except SmtpError as e:
         logger.info("SMTP probe for %s failed: %s %s", account.address, e.message, e.detail)
-        return {"ok": False, "message": f"{message} SMTP: {e.message}"}
+        return {"ok": False, "message": f"{message} SMTP: {_failure(e, account)}"}
     return {"ok": True, "message": f"{message} SMTP OK. These settings work."}
 
 

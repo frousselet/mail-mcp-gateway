@@ -710,33 +710,51 @@ async function doRegister(button) {
   }
 }
 
+async function passkeyAssertion(beginUrl, completeUrl) {
+  const options = await postJSON(beginUrl, {});
+  options.challenge = b64urlToBuf(options.challenge);
+  for (const credential of options.allowCredentials || []) credential.id = b64urlToBuf(credential.id);
+  const assertion = await navigator.credentials.get({ publicKey: options });
+  const response = assertion.response;
+  await postJSON(completeUrl, {
+    credential: {
+      id: assertion.id, rawId: bufToB64url(assertion.rawId), type: assertion.type,
+      clientExtensionResults: assertion.getClientExtensionResults ? assertion.getClientExtensionResults() : {},
+      response: {
+        clientDataJSON: bufToB64url(response.clientDataJSON),
+        authenticatorData: bufToB64url(response.authenticatorData),
+        signature: bufToB64url(response.signature),
+        userHandle: response.userHandle ? bufToB64url(response.userHandle) : null,
+      },
+    },
+  });
+}
+
 async function doLogin(button) {
   const unsupported = passkeySupport();
   if (unsupported) { setStatus('err', unsupported, 'error'); return; }
   setStatus('err', '');
   const restore = busy(button, 'Waiting for your passkey');
   try {
-    const options = await postJSON('/webauthn/login/begin', {});
-    options.challenge = b64urlToBuf(options.challenge);
-    for (const credential of options.allowCredentials || []) credential.id = b64urlToBuf(credential.id);
-    const assertion = await navigator.credentials.get({ publicKey: options });
-    const response = assertion.response;
-    await postJSON('/webauthn/login/complete', {
-      credential: {
-        id: assertion.id, rawId: bufToB64url(assertion.rawId), type: assertion.type,
-        clientExtensionResults: assertion.getClientExtensionResults ? assertion.getClientExtensionResults() : {},
-        response: {
-          clientDataJSON: bufToB64url(response.clientDataJSON),
-          authenticatorData: bufToB64url(response.authenticatorData),
-          signature: bufToB64url(response.signature),
-          userHandle: response.userHandle ? bufToB64url(response.userHandle) : null,
-        },
-      },
-    });
+    await passkeyAssertion('/webauthn/login/begin', '/webauthn/login/complete');
     location.href = '/';
   } catch (error) {
     restore();
     setStatus('err', passkeyError(error), 'error');
+  }
+}
+
+async function revealSecret(button) {
+  const unsupported = passkeySupport();
+  if (unsupported) { setStatus('copy-status', unsupported, 'error'); return; }
+  setStatus('copy-status', '');
+  const restore = busy(button, 'Waiting for your passkey');
+  try {
+    await passkeyAssertion('/webauthn/reauth/begin', '/webauthn/reauth/complete');
+    location.reload();
+  } catch (error) {
+    restore();
+    setStatus('copy-status', passkeyError(error), 'error');
   }
 }
 
@@ -886,6 +904,7 @@ const ACTIONS = {
   'test-mailbox': testMailbox,
   'test-calendar': testCalendar,
   copy: copyValue,
+  'reveal-secret': revealSecret,
 };
 
 document.addEventListener('click', function (event) {

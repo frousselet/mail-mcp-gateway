@@ -23,6 +23,33 @@ AUTH_XOAUTH2 = "xoauth2"
 AUTH_CHOICES = (AUTH_PASSWORD, AUTH_XOAUTH2)
 
 _ADDRESS_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _recipient_rules(value: Any) -> list[str]:
+    """Allowed recipients as typed (commas, semicolons, lines), normalised.
+
+    A bare domain becomes ``@domain``; everything is lower case.
+    """
+    if isinstance(value, str):
+        value = value.replace(";", ",").replace("\n", ",").split(",")
+    rules: list[str] = []
+    for item in value or []:
+        rule = str(item).strip().lower()
+        if not rule:
+            continue
+        if "@" not in rule:
+            rule = "@" + rule
+        if rule not in rules:
+            rules.append(rule)
+    return rules
+
+
+def _count(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 class AccountConfigError(ValueError):
@@ -71,6 +98,15 @@ class MailAccount:
 
     verify_ssl: bool = True
     read_only: bool = False
+    # Sending guardrails, checked before anything goes out.
+    # The agent may write drafts but not send them.
+    drafts_only: bool = False
+    # Who mail may go to: addresses, or whole domains written @example.com.
+    # Empty: anyone. Every recipient, Cc and Bcc included, must match.
+    allowed_recipients: list[str] = field(default_factory=list)
+    # How many messages may go out, per day and per minute (0: no limit).
+    send_limit_day: int = 0
+    send_limit_minute: int = 0
     # Keep a full-text index of this mailbox on the gateway (search_fulltext).
     index: bool = False
     # Read the attached text, PDF and office files into that index too.
@@ -99,6 +135,9 @@ class MailAccount:
                 for part in self.aliases.replace(";", ",").replace("\n", ",").split(",")
             ]
         self.aliases = [alias.strip() for alias in self.aliases if alias and alias.strip()]
+        self.allowed_recipients = _recipient_rules(self.allowed_recipients)
+        self.send_limit_day = _count(self.send_limit_day)
+        self.send_limit_minute = _count(self.send_limit_minute)
 
     # --- validation ---
 
@@ -120,6 +159,13 @@ class MailAccount:
         if not self.secret:
             what = "password" if self.auth == AUTH_PASSWORD else "refresh token"
             raise AccountConfigError(f"A {what} is required.")
+        for rule in self.allowed_recipients:
+            target = rule[1:] if rule.startswith("@") else rule
+            if not (_ADDRESS_RE.match(rule) or _DOMAIN_RE.match(target)):
+                raise AccountConfigError(
+                    f"{rule!r} is neither an address nor a domain (@example.com) "
+                    "for the allowed recipients."
+                )
         if self.auth == AUTH_XOAUTH2:
             if self.oauth_provider not in ("google", "microsoft"):
                 raise AccountConfigError(
@@ -174,6 +220,14 @@ class MailAccount:
             f"Allowed: {', '.join(identities)}. Add it to the mailbox's sending "
             "addresses in the web UI if it should be."
         )
+
+    def recipient_allowed(self, recipient: str) -> bool:
+        """Whether mail may go to ``recipient`` (a bare address)."""
+        if not self.allowed_recipients:
+            return True
+        address = recipient.strip().lower()
+        domain = "@" + address.rpartition("@")[2]
+        return address in self.allowed_recipients or domain in self.allowed_recipients
 
     def sender(self, from_address: str | None = None) -> str:
         """The ``From`` header value, with a display name when one is set."""

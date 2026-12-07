@@ -57,6 +57,26 @@ Outgoing mail is copied to the Sent folder, replies keep `In-Reply-To` and
 `References` so threads hold together, and a mailbox can be attached
 **read-only** so an agent can read it but never send, move or delete.
 
+### Sending guardrails
+
+Before anything goes out, four checks, in this order:
+
+1. **The connector may send.** A new connector starts with sending off
+   (*Allow sending* on its card turns it on); drafts still work. Connectors
+   made before this setting existed keep sending.
+2. **The mailbox is not drafts only.** A drafts-only mailbox lets the agent
+   write drafts, never send them.
+3. **Every recipient is allowed.** A mailbox can list the addresses and
+   domains (`@example.com`) mail may go to; To, Cc and Bcc must all match.
+   Empty means anyone.
+4. **The mailbox is under its limits**, per day and per minute (`0`: no
+   limit). A new mailbox's form proposes 50 a day and 5 a minute; mailboxes
+   added before keep no limit until you set one. Messages are counted in the
+   store, so a restart does not reset them.
+
+A refusal sends nothing and says what to change; `dry_run=true` goes through
+the same checks, so a preview never promises a message that would be refused.
+
 ### Sending as another address
 
 The address you sign in with is not always the address you write from. An
@@ -273,7 +293,9 @@ MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
 The compose file runs the web service alone (add as many mailboxes as you like
 in its web UI) from the published image,
 `ghcr.io/frousselet/mail-mcp-gateway:latest`, which GitHub Actions rebuilds at
-every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`). Update
+every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`), and
+every Monday from a freshly pulled base image, so system security fixes arrive
+even without a commit; the Python packages stay those of `uv.lock`. Update
 with `docker compose pull && docker compose up -d`. To run your own changes
 instead, build from a checkout with the development compose file, which keeps
 its data volume and its key (`./secrets-dev`) apart:
@@ -293,7 +315,8 @@ Open `http://localhost:8000/`, create your account with a passkey (the first
 account is the owner's; sign-up closes after it), then:
 
 1. **Create a connector** and give it a name. You get its own MCP URL
-   (`/mcp/con_…`), an OAuth client ID and a client secret.
+   (`/mcp/con_…`), an OAuth client ID and a client secret. The secret is
+   shown once; to see it again, confirm with your passkey.
 2. **Add a mailbox**: type the address, hit *Detect settings*, enter the
    password, hit *Test connection*. The mailbox is only saved once IMAP **and**
    SMTP actually answered.
@@ -423,6 +446,17 @@ picks the one to act on.
   key is written next to the store and a warning is logged on every start.
 - Access tokens, refresh tokens and authorization codes are stored as SHA-256
   hashes, never in usable form.
+- Passkeys must verify the person (PIN, fingerprint or face): a security key
+  that only proves it is present is refused, at sign-up and at sign-in.
+- A connector's client secret is shown once, when it is made or replaced.
+  After that the page shows it only within five minutes of a confirmation
+  with one of your own passkeys, so a session left open on a shared computer
+  is not enough to copy it.
+- Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`), so a client can let the fifteen reading
+  tools through and ask before the others. Sending, replying, forwarding and
+  calendar changes are marked open world: people outside the mailbox hear
+  about them.
 - Each user only sees and can only delete their own connectors and mailboxes;
   every write checks ownership.
 - Deleting a connector, or issuing it a new secret, immediately revokes the
@@ -441,7 +475,11 @@ picks the one to act on.
 - Signing out retires every session cookie already issued to that user, not just
   the one in the browser doing it.
 - Connection tests report why they failed without echoing the remote server's
-  response, which would otherwise make them a way to read internal pages.
+  response, which would otherwise make them a way to read internal pages. The
+  one exception is a refused login: the line the mail server answered (for
+  example Gmail's `[AUTHENTICATIONFAILED] Invalid credentials`) is shown, cut
+  to 300 characters and with the password masked, since only a server that
+  completed the IMAP greeting or the SMTP exchange gets that far.
 - Sign-up closes once the owner's account exists: `/register` then answers
   that it is closed, and a passkey ceremony started before cannot finish.
   `MAIL_OPEN_REGISTRATION=1` lets other people create accounts; the UI warns
@@ -462,7 +500,9 @@ picks the one to act on.
   become code execution. Destructive actions are confirmed on a server-rendered
   page rather than by a `confirm()` dialog.
 - A mailbox can be attached read-only, which is enforced before anything is
-  composed, sent or written.
+  composed, sent or written. Sending also needs the connector's permission,
+  a mailbox that is not drafts only, allowed recipients and room under the
+  limits (see *Sending guardrails*).
 - The full-text index (off by default, per mailbox) is the only place the
   gateway keeps mail content. It sits in memory; on disk there is only an
   AES-256-GCM snapshot under a key derived from the store's key, written with
@@ -490,7 +530,10 @@ picks the one to act on.
 - In multi-user mode the gateway does not connect to loopback, private,
   link-local or shared addresses (IMAP, SMTP, CalDAV with every redirect hop,
   autoconfig), so a signed-in user cannot use it to reach what sits next to it.
-  `MAIL_ALLOW_PRIVATE_TARGETS=1` allows it, for a mail server on your LAN or a
+  The name is resolved once and the connection goes to the address that was
+  checked, so a name that answers a public address to the check and a private
+  one to the connection (DNS rebinding) gets nowhere; TLS still checks the
+  certificate against the name. `MAIL_ALLOW_PRIVATE_TARGETS=1` allows it, for a mail server on your LAN or a
   Proton Mail Bridge. Connection tests are limited to ten a minute per user.
 - Every form carries a per-session anti-forgery token, and state-changing
   requests a browser marks as cross-site or cross-origin are refused.
