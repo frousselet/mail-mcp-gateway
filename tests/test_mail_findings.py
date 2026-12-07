@@ -295,18 +295,48 @@ async def test_dry_run_delete_lists_and_keeps(tools, imap_server):
 # --- attachments are bounded --------------------------------------------------
 
 
-async def test_get_attachment_cannot_be_raised_past_the_ceiling(tools, imap_server):
+def _with_attachment(imap_server, size: int) -> int:
     message = EmailMessage()
     message["From"] = "a@example.test"
     message["Subject"] = "Big"
     message.set_content("x")
-    message.add_attachment(b"\0" * (server.MAX_ATTACHMENT_BYTES + 1),
-                           maintype="application", subtype="octet-stream",
-                           filename="big.bin")
-    uid = imap_server.state.folders["INBOX"].add(message.as_bytes())
+    message.add_attachment(b"\0" * size, maintype="application",
+                           subtype="octet-stream", filename="big.bin")
+    return imap_server.state.folders["INBOX"].add(message.as_bytes())
+
+
+async def test_get_attachment_cannot_be_raised_past_the_ceiling(
+    tools, imap_server, monkeypatch
+):
+    monkeypatch.setattr(server, "MAX_ATTACHMENT_BYTES", 5_000)
+    uid = _with_attachment(imap_server, 5_001)
     out = await tools.get_attachment(uid=uid, part_id="2", max_bytes=10_000_000)
     assert out.startswith("Error:")
+    assert "5001 bytes, over the 5000 byte limit" in out
     assert "Raise max_bytes" not in out
+
+
+async def test_get_attachment_returns_up_to_the_ceiling(tools, imap_server, monkeypatch):
+    monkeypatch.setattr(server, "MAX_ATTACHMENT_BYTES", 5_000)
+    uid = _with_attachment(imap_server, 5_000)
+    out = await tools.get_attachment(uid=uid, part_id="2")
+    assert "big.bin (application/octet-stream, 5000 bytes), base64:" in out
+    lowered = await tools.get_attachment(uid=uid, part_id="2", max_bytes=4_000)
+    assert "over the 4000 byte limit" in lowered
+
+
+def test_the_default_ceiling_is_10_mb():
+    assert server.DEFAULT_ATTACHMENT_BYTES == 10_000_000
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", 10_000_000), ("25000000", 25_000_000), (" 300000 ", 300_000),
+     ("0", 10_000_000), ("-5", 10_000_000), ("10MB", 10_000_000)],
+)
+def test_mail_attachment_max_bytes(monkeypatch, value, expected):
+    monkeypatch.setenv("MAIL_ATTACHMENT_MAX_BYTES", value)
+    assert server._attachment_ceiling() == expected
 
 
 # --- the connection is never shared with an abandoned command ----------------
