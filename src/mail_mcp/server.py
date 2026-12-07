@@ -985,8 +985,29 @@ async def get_thread(
 
 # The most an attachment tool result may carry, whatever the agent asks for:
 # base64 grows it by a third, and every byte of it lands in the conversation.
-MAX_ATTACHMENT_BYTES = 256_000
+DEFAULT_ATTACHMENT_BYTES = 10_000_000
 MAX_ATTACHMENT_TEXT = 100_000
+
+
+def _attachment_ceiling() -> int:
+    """``MAIL_ATTACHMENT_MAX_BYTES``: the largest binary attachment returned."""
+    value = os.environ.get("MAIL_ATTACHMENT_MAX_BYTES", "").strip()
+    if not value:
+        return DEFAULT_ATTACHMENT_BYTES
+    try:
+        ceiling = int(value)
+    except ValueError:
+        ceiling = 0
+    if ceiling < 1:
+        logger.warning(
+            "MAIL_ATTACHMENT_MAX_BYTES must be a whole number of bytes above 0; using %d.",
+            DEFAULT_ATTACHMENT_BYTES,
+        )
+        return DEFAULT_ATTACHMENT_BYTES
+    return ceiling
+
+
+MAX_ATTACHMENT_BYTES = _attachment_ceiling()
 
 
 @mcp.tool()
@@ -994,7 +1015,7 @@ async def get_attachment(
     uid: int,
     part_id: str,
     folder: str = "INBOX",
-    max_bytes: int = MAX_ATTACHMENT_BYTES,
+    max_bytes: int | None = None,
     account: str | None = None,
 ) -> str:
     """Download one attachment, as text when it is text, base64 otherwise.
@@ -1004,7 +1025,8 @@ async def get_attachment(
         part_id: The part id shown in get_message's attachment list.
         folder: The folder that UID belongs to.
         max_bytes: Refuse binary attachments larger than this. It can only
-            lower the gateway's own ceiling of 256 kB, not raise it.
+            lower the gateway's own ceiling (MAIL_ATTACHMENT_MAX_BYTES, 10 MB
+            unless the administrator set another), not raise it.
         account: Which mailbox to read (address, label or id).
     """
     try:
@@ -1021,7 +1043,9 @@ async def get_attachment(
                 f"Available: {available or 'none'}."
             )
         payload = part.get_payload(decode=True) or b""
-        ceiling = max(0, min(max_bytes, MAX_ATTACHMENT_BYTES))
+        ceiling = MAX_ATTACHMENT_BYTES
+        if max_bytes is not None:
+            ceiling = max(0, min(max_bytes, ceiling))
         filename = next(
             (a.filename for a in parsed.attachments if a.part_id == str(part_id)),
             f"part-{part_id}",

@@ -35,7 +35,7 @@ them.
 | `search_fulltext`  | Search the gateway's own index: every folder, accents ignored   |
 | `get_message`      | Read one message in full, with its attachment list              |
 | `get_thread`       | The other messages of a conversation, here and in Sent          |
-| `get_attachment`   | Download one attachment (text inline, anything else base64)     |
+| `get_attachment`   | Download one attachment (text inline, anything else base64, up to `MAIL_ATTACHMENT_MAX_BYTES`, 10 MB by default) |
 
 ### Writing
 
