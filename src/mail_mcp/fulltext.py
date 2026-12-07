@@ -71,6 +71,8 @@ BATCH = 50  # messages per FETCH
 ROUND = 500  # messages per mailbox before the next mailbox gets its turn
 SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming
 DEFAULT_INTERVAL = 900
+DEFAULT_WORKERS = 1  # attached files read at the same time
+MAX_WORKERS = 16
 SKIPPED_ROLES = frozenset({"trash", "junk", "flagged", "all"})
 # bm25 weights, in column order: subject, sender, recipients, body, attachment
 # names, attachment text.
@@ -219,31 +221,37 @@ class Hit:
     excerpt_from: str = "text"  # or "attachment"
 
 
+def _attachment_files(item: dict[str, Any]) -> list[extract.File]:
+    """The files of a fetched message: from its parts, or from the whole."""
+    raw = item.get("raw") or b""
+    try:
+        if "parts" in item:
+            return [
+                (kind, part.filename, bodystructure.decode_transfer(payload, part.encoding),
+                 part.charset, part.content_type)
+                for kind, part, payload in item["parts"]
+            ]
+        if int(item.get("size") or 0) <= len(raw):
+            return extract.message_files(raw)[:MAX_FILES]
+    except Exception as e:
+        logger.debug("Indexing message %s without its files: %s", item.get("uid"), e)
+    return []
+
+
 def _attachment_text(item: dict[str, Any]) -> str:
-    """Text of the files of a fetched message: from its parts, or from the whole."""
-    raw = item.get("raw") or b""
-    if "parts" in item:
-        files = [
-            (kind, part.filename, bodystructure.decode_transfer(payload, part.encoding),
-             part.charset, part.content_type)
-            for kind, part, payload in item["parts"]
-        ]
-    elif int(item.get("size") or 0) <= len(raw):
-        files = extract.message_files(raw)[:MAX_FILES]
-    else:
-        return ""
-    return extract.files_text(files, ATTACHMENT_CHARS)
+    return extract.files_text(_attachment_files(item), ATTACHMENT_CHARS)
 
 
-def make_document(item: dict[str, Any], attachments: bool = False) -> Document:
-    """The text worth indexing in one fetched message (or what is left of it)."""
+def make_document(
+    item: dict[str, Any], attachments: bool = False, files: str | None = None
+) -> Document:
+    """The text worth indexing in one fetched message (or what is left of it).
+
+    ``files`` is the text already read from its attached files, if any.
+    """
     raw = item.get("raw") or b""
-    files = ""
-    if attachments:
-        try:
-            files = _attachment_text(item)
-        except Exception as e:
-            logger.debug("Indexing message %s without its files: %s", item.get("uid"), e)
+    if files is None:
+        files = _attachment_text(item) if attachments else ""
     try:
         parsed = parse_message(raw)
         body, _ = truncate(parsed.body, BODY_CHARS)
@@ -276,8 +284,15 @@ def make_document(item: dict[str, Any], attachments: bool = False) -> Document:
         )
 
 
-def _documents(items: list[dict[str, Any]], attachments: bool = False) -> list[Document]:
-    return [make_document(item, attachments) for item in items]
+def _documents(
+    items: list[dict[str, Any]], attachments: bool = False, workers: int = 1
+) -> list[Document]:
+    if not attachments:
+        return [make_document(item) for item in items]
+    texts = extract.read_many(
+        [_attachment_files(item) for item in items], ATTACHMENT_CHARS, workers
+    )
+    return [make_document(item, files=text) for item, text in zip(items, texts, strict=True)]
 
 
 # ---------------------------------------------------------------------------
@@ -749,11 +764,13 @@ class Indexer:
         accounts: Callable[[], list[MailAccount]],
         *,
         interval: float = DEFAULT_INTERVAL,
+        workers: int = DEFAULT_WORKERS,
         client_factory: Callable[[MailAccount], ImapClient] = ImapClient,
     ):
         self.index = index
         self._accounts = accounts
         self.interval = max(30.0, float(interval))
+        self.workers = max(1, min(MAX_WORKERS, int(workers)))
         self._client_factory = client_factory
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
@@ -857,7 +874,7 @@ class Indexer:
             items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
             if files:
                 await self._fetch_files(client, raw, items)
-            documents = await asyncio.to_thread(_documents, items, files)
+            documents = await asyncio.to_thread(_documents, items, files, self.workers)
             index.add(account_id, raw, documents)
         return len(todo), len(missing) - len(todo)
 

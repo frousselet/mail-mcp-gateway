@@ -302,7 +302,14 @@ def _record_refresh_reuse(client_id: str) -> None:
 
 def _build_index(store):
     """The full-text index, sealed with a key derived from the store's key."""
-    from mail_mcp.fulltext import DEFAULT_INTERVAL, KEY_PURPOSE, Indexer, MailIndex
+    from mail_mcp.fulltext import (
+        DEFAULT_INTERVAL,
+        DEFAULT_WORKERS,
+        KEY_PURPOSE,
+        MAX_WORKERS,
+        Indexer,
+        MailIndex,
+    )
 
     path = os.environ.get("MAIL_INDEX_PATH", "").strip() or str(
         store.path.with_name("mail_index.enc")
@@ -312,6 +319,7 @@ def _build_index(store):
     except ValueError:
         logger.warning("MAIL_INDEX_INTERVAL is not a number of seconds; using the default.")
         interval = DEFAULT_INTERVAL
+    workers = _index_workers(DEFAULT_WORKERS, MAX_WORKERS)
     index = MailIndex(path, store.derived_keys(KEY_PURPOSE))
 
     def accounts() -> list[MailAccount]:
@@ -321,7 +329,23 @@ def _build_index(store):
             for account in connection.accounts
         ]
 
-    return index, Indexer(index, accounts, interval=interval)
+    return index, Indexer(index, accounts, interval=interval, workers=workers)
+
+
+def _index_workers(default: int, highest: int) -> int:
+    """``MAIL_INDEX_WORKERS``: attached files read at the same time."""
+    value = os.environ.get("MAIL_INDEX_WORKERS", "").strip()
+    if not value:
+        return default
+    try:
+        workers = int(value)
+    except ValueError:
+        logger.warning("MAIL_INDEX_WORKERS is not a whole number; using %d.", default)
+        return default
+    if not 1 <= workers <= highest:
+        workers = max(1, min(highest, workers))
+        logger.warning("MAIL_INDEX_WORKERS must be between 1 and %d; using %d.", highest, workers)
+    return workers
 
 
 def _build_mcp() -> MCPServer:

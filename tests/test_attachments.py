@@ -405,3 +405,113 @@ async def test_the_tool_labels_an_excerpt_from_an_attachment(
     assert "Excerpt (attachment): <<<untrusted-content>>>" in out
     accounts = await server.list_accounts()
     assert "indexed (search_fulltext, attachments too)" in accounts
+
+
+# --- reading several files at once ----------------------------------------------------
+
+
+def _slow_reader(monkeypatch, delay: float = 0.05):
+    """Replace the reader process by a sleep, and count the readers running at once."""
+    import threading
+    import time
+
+    state = {"running": 0, "most": 0, "calls": 0}
+    lock = threading.Lock()
+
+    def fake(kind, data, max_chars):
+        with lock:
+            state["running"] += 1
+            state["calls"] += 1
+            state["most"] = max(state["most"], state["running"])
+        time.sleep(delay)
+        with lock:
+            state["running"] -= 1
+        return data.decode()[8:][:max_chars]
+
+    monkeypatch.setattr(extract, "_sandboxed", fake)
+    return state
+
+
+def _pdf_file(text: str) -> extract.File:
+    return ("pdf", f"{text}.pdf", b"%PDF-1.4" + text.encode(), "", "application/pdf")
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_at_most_the_allowed_number_of_files_are_read_at_once(monkeypatch, workers):
+    state = _slow_reader(monkeypatch)
+    messages = [[_pdf_file(f"m{i}f{j}") for j in range(3)] for i in range(4)]
+    texts = extract.read_many(messages, 50_000, workers)
+    assert state["most"] == workers
+    assert texts[2] == "m2f0\n\nm2f1\n\nm2f2"
+
+
+def test_one_worker_reads_one_file_at_a_time(monkeypatch):
+    state = _slow_reader(monkeypatch, delay=0.01)
+    extract.read_many([[_pdf_file(f"f{j}") for j in range(3)] for _ in range(2)], 50_000)
+    assert state["most"] == 1
+
+
+def test_reading_in_parallel_gives_the_same_text(monkeypatch):
+    messages = [
+        [(kind, f"f{n}", data, "", "") for n, (kind, data) in enumerate(files)]
+        for files in (
+            [("text", b"Versailles " * 10), ("docx", make_docx("Kilimandjaro"))],
+            [("pdf", make_pdf("Zanzibar")), ("text", b"MZ\x90\x00 programme")],
+            [("text", b"a" * 30), ("text", b"b" * 30), ("text", b"c" * 30)],
+        )
+    ]
+    alone = extract.read_many(messages, 40)
+    assert extract.read_many(messages, 40, workers=4) == alone
+    assert alone == [extract.files_text(files, 40) for files in messages]
+    assert alone[2] == "a" * 30 + "\n\n" + "b" * 8
+
+
+def test_files_past_the_budget_are_not_read_by_a_single_worker(monkeypatch):
+    state = _slow_reader(monkeypatch, delay=0)
+    texts = extract.read_many([[_pdf_file("x" * 40), _pdf_file("y" * 40)]], 30)
+    assert texts == ["x" * 30]
+    assert state["calls"] == 1
+
+
+def test_a_file_that_fails_does_not_lose_the_others(monkeypatch):
+    real = extract.file_text
+
+    def flaky(kind, data, **kw):
+        if b"boom" in data:
+            raise RuntimeError("parser crash")
+        return real(kind, data, **kw)
+
+    monkeypatch.setattr(extract, "file_text", flaky)
+    files = [("text", "a.txt", b"boom", "", ""), ("text", "b.txt", b"Versailles", "", "")]
+    assert extract.read_many([files], 1000, workers=2) == ["Versailles"]
+    assert extract.files_text(files, 1000) == "Versailles"
+
+
+async def test_the_indexer_reads_files_with_its_workers(index, box, imap_server, monkeypatch):
+    seen: list[int] = []
+    real = extract.read_many
+
+    def spy(messages, max_chars, workers=1):
+        seen.append(workers)
+        return real(messages, max_chars, workers)
+
+    monkeypatch.setattr(extract, "read_many", spy)
+    uid = imap_server.state.folders["INBOX"].add(_mail(FILES), set())
+    await Indexer(index, lambda: [box], workers=3).run_once()
+    assert seen == [3]
+    assert _found(index, box, "zanzibar") == [uid]
+    assert _found(index, box, "tombouctou") == []
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", 1), ("4", 4), ("0", 1), ("-2", 1), ("99", 16), ("deux", 1), (" 2 ", 2)],
+)
+def test_mail_index_workers(monkeypatch, value, expected):
+    monkeypatch.setenv("MAIL_INDEX_WORKERS", value)
+    assert server._index_workers(fulltext.DEFAULT_WORKERS, fulltext.MAX_WORKERS) == expected
+
+
+def test_the_indexer_keeps_its_workers_in_range(index):
+    assert Indexer(index, list, workers=0).workers == 1
+    assert Indexer(index, list, workers=64).workers == fulltext.MAX_WORKERS

@@ -12,10 +12,12 @@ payloads) are skipped rather than opened.
 How: text files are decoded here. PDF and office files are parsed in a child
 process (``python -I -m mail_mcp.extract``) started for each file, which sets
 its own CPU, memory, file-size and core limits, gives up root, and is killed
-after :data:`TIMEOUT` seconds. A file crafted to hang or exhaust a parser
-costs that child, never the gateway. Office XML is read with regular
-expressions, never with an XML parser, so entity tricks have nothing to
-expand, and every archive member is read through a size cap.
+after :data:`TIMEOUT` seconds. :func:`read_many` runs as many of them at once
+as the administrator allows (``MAIL_INDEX_WORKERS``, one by default). A file
+crafted to hang or exhaust a parser costs that child, never the gateway.
+Office XML is read with regular expressions, never with an XML parser, so
+entity tricks have nothing to expand, and every archive member is read
+through a size cap.
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from email import message_from_bytes, policy
 from email.message import Message
 
@@ -200,12 +204,15 @@ def _sandboxed(kind: str, data: bytes, max_chars: int) -> str:
     return done.stdout.decode("utf-8", errors="replace")[:max_chars]
 
 
-def message_files(raw: bytes) -> list[tuple[str, str, bytes, str, str]]:
+File = tuple[str, str, bytes, str, str]  # kind, filename, content, charset, content type
+
+
+def message_files(raw: bytes) -> list[File]:
     """``(kind, filename, content, charset, content type)`` of a whole message's files.
 
     An attached message (message/rfc822) is not looked into.
     """
-    out: list[tuple[str, str, bytes, str, str]] = []
+    out: list[File] = []
     try:
         root = message_from_bytes(raw, policy=policy.default)
     except Exception:
@@ -234,21 +241,63 @@ def message_files(raw: bytes) -> list[tuple[str, str, bytes, str, str]]:
     return out
 
 
-def files_text(files: list[tuple[str, str, bytes, str, str]], max_chars: int) -> str:
-    """The text of several files, in order, within ``max_chars`` in all."""
+def _gather(texts: list[str | None], max_chars: int) -> tuple[list[str], int]:
+    """The pieces kept from the files read so far, and the characters left."""
     pieces: list[str] = []
     left = max_chars
-    for kind, filename, data, charset, content_type in files:
-        if left <= 0:
+    for text in texts:
+        if left <= 0 or text is None:
             break
-        text = file_text(
-            kind, data, charset=charset, content_type=content_type, filename=filename,
-            max_chars=left,
-        ).strip()
+        text = text[:left].strip()
         if text:
             pieces.append(text)
             left -= len(text) + 2
-    return "\n\n".join(pieces)[:max_chars]
+    return pieces, left
+
+
+def files_text(files: list[File], max_chars: int) -> str:
+    """The text of several files, in order, within ``max_chars`` in all."""
+    return read_many([files], max_chars)[0]
+
+
+def read_many(messages: list[list[File]], max_chars: int, workers: int = 1) -> list[str]:
+    """:func:`files_text` for each message, reading up to ``workers`` files at a time.
+
+    Files are started in order, message after message, so at most ``workers``
+    reader processes run at once. A file is skipped when the files before it
+    in its message are all read and already fill ``max_chars``: with a single
+    worker that is always known, and nothing is read in vain.
+    """
+    texts: list[list[str | None]] = [[None] * len(files) for files in messages]
+    lock = threading.Lock()
+
+    def read(i: int, j: int) -> None:
+        with lock:
+            before = texts[i][:j]
+            known = None not in before
+            left = _gather(before, max_chars)[1] if known else max_chars
+        text = ""
+        if left > 0:
+            kind, filename, data, charset, content_type = messages[i][j]
+            try:
+                text = file_text(
+                    kind, data, charset=charset, content_type=content_type,
+                    filename=filename, max_chars=left,
+                )
+            except Exception as e:
+                logger.debug("Could not read the attached file %r: %s", filename, e)
+        with lock:
+            texts[i][j] = text
+
+    jobs = [(i, j) for i, files in enumerate(messages) for j in range(len(files))]
+    if workers <= 1 or len(jobs) <= 1:
+        for i, j in jobs:
+            read(i, j)
+    else:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="attachment") as pool:
+            for future in [pool.submit(read, i, j) for i, j in jobs]:
+                future.result()
+    return ["\n\n".join(_gather(found, max_chars)[0])[:max_chars] for found in texts]
 
 
 # ---------------------------------------------------------------------------

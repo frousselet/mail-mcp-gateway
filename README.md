@@ -137,7 +137,10 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
   and S/MIME) are skipped, and programs, scripts and documents with macros are
   refused by name, declared type and first bytes. In a large message,
   `BODYSTRUCTURE` says where those files are and only they are fetched.
-  Changing the option reads the mailbox again.
+  Changing the option reads the mailbox again. Files are read one at a time by
+  default; `MAIL_INDEX_WORKERS` (1 to 16) sets how many are read at once, each
+  in its own reader process with its own limits (see Security), so the worst
+  case is that many times 1 GiB.
 - **Where it lives**: in memory, in a SQLite FTS5 database. The disk only ever
   holds a snapshot sealed with AES-256-GCM, under a key derived with HKDF from
   the store's key, which lives off the data volume. SQLite writes nothing to
@@ -403,7 +406,9 @@ picks the one to act on.
   file (`python -I -m mail_mcp.extract`), which caps its own CPU time (20 s),
   memory (1 GiB) and file writes (none), drops root for `nobody` before reading
   the file, and is killed after 30 seconds: a file built to hang or exhaust the
-  parser costs that child, not the gateway. Office XML is read by pattern, never
+  parser costs that child, not the gateway. These limits apply to each file;
+  `MAIL_INDEX_WORKERS` (1 by default) says how many such processes may run at
+  once. Office XML is read by pattern, never
   by an XML parser, so entities are never expanded, and archive members are
   read through a 32 MB cap. Nothing attached is ever run.
 - Mail and invitations are written by other people, sometimes to steer the
