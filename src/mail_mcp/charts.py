@@ -61,18 +61,25 @@ class DayPoint:
 
 
 def daily_activity_chart(
-    days: Sequence[DayPoint], *, title: str, unit: str = "day"
+    days: Sequence[DayPoint],
+    *,
+    title: str,
+    unit: str = "day",
+    names: tuple[str, str] = ("Succeeded", "Failed or refused"),
+    empty: str = "",
 ) -> str:
     """Calls per day (or hour, week, month), successes and failures stacked.
 
     Two series, so the legend is always there and both are named; colour only
-    reinforces what the words already say.
+    reinforces what the words already say. ``names`` renames them (mail
+    received and spam use the same chart), the second being the alert one.
     """
     if not days or not any(day.total for day in days):
-        return (
+        return f'<p class="muted">{_esc(empty)}</p>' if empty else (
             '<p class="muted">No activity in this period yet. Once an agent starts '
             "using a connector, its volume shows up here.</p>"
         )
+    ok_name, alert_name = names
 
     top = _nice_ceiling(max(day.total for day in days))
     peak = max(range(len(days)), key=lambda index: days[index].total)
@@ -105,13 +112,13 @@ def daily_activity_chart(
                 f'<span class="seg seg-ok v{share}{"" if day.failed else " capped"}"></span>'
             )
         value = (
-            f'<span class="col-value">{day.total}</span>'
+            f'<span class="col-value">{day.total:,}</span>'
             if index == peak and day.total
             else ""
         )
         columns.append(
-            f'<div class="slot" title="{_esc(day.full)}: {day.ok} succeeded, '
-            f'{day.failed} failed or refused">'
+            f'<div class="slot" title="{_esc(day.full)}: {day.ok:,} {_esc(ok_name.lower())}, '
+            f'{day.failed:,} {_esc(alert_name.lower())}">'
             f'<span class="col v{column_height}">{value}{"".join(segments)}</span></div>'
         )
 
@@ -120,7 +127,7 @@ def daily_activity_chart(
         for index, day in enumerate(days)
     )
     rows = "".join(
-        f'<tr><th scope="row">{_esc(day.full)}</th><td>{day.ok}</td><td>{day.failed}</td></tr>'
+        f'<tr><th scope="row">{_esc(day.full)}</th><td>{day.ok:,}</td><td>{day.failed:,}</td></tr>'
         for day in days
     )
     total_ok = sum(day.ok for day in days)
@@ -130,12 +137,12 @@ def daily_activity_chart(
 <figure class="chart">
   <figcaption>{_esc(title)}</figcaption>
   <p class="legend">
-    <span><span class="key key-ok"></span>Succeeded</span>
-    <span><span class="key key-alert"></span>Failed or refused</span>
+    <span><span class="key key-ok"></span>{_esc(ok_name)}</span>
+    <span><span class="key key-alert"></span>{_esc(alert_name)}</span>
   </p>
-  <div class="plot" role="img" aria-label="{_esc(title)}: {total_ok} succeeded and
-    {total_failed} failed or refused over {len(days)} {_esc(unit)}s, peaking at
-    {days[peak].total} on {_esc(days[peak].full)}.">
+  <div class="plot" role="img" aria-label="{_esc(title)}: {total_ok:,} {_esc(ok_name.lower())}
+    and {total_failed:,} {_esc(alert_name.lower())} over {len(days)} {_esc(unit)}s, peaking at
+    {days[peak].total:,} on {_esc(days[peak].full)}.">
     <div class="scale" aria-hidden="true">{scale}</div>
     <div class="cols">{"".join(columns)}</div>
     <div class="axis" aria-hidden="true">{axis}</div>
@@ -144,8 +151,9 @@ def daily_activity_chart(
     <summary>See the numbers</summary>
     <div class="table-wrap"><table>
       <caption class="sr-only">{_esc(title)}</caption>
-      <thead><tr><th scope="col">{_esc(unit.capitalize())}</th><th scope="col">Succeeded</th>
-        <th scope="col">Failed or refused</th></tr></thead>
+      <thead><tr><th scope="col">{_esc(unit.capitalize())}</th>
+        <th scope="col">{_esc(ok_name)}</th>
+        <th scope="col">{_esc(alert_name)}</th></tr></thead>
       <tbody>{rows}</tbody>
     </table></div>
   </details>
@@ -159,12 +167,16 @@ def tool_usage_chart(
     column: str = "Tool",
     value_name: str = "Calls",
     unit: str = "call(s)",
+    wide_labels: bool = False,
 ) -> str:
-    """Ranked horizontal bars (tools, mailboxes...). One series, so no legend."""
+    """Ranked horizontal bars (tools, mailboxes...). One series, so no legend.
+
+    ``wide_labels`` gives the labels more room, for addresses and domains.
+    """
     if not counts:
         return ""
     top = max(count for _, count in counts)
-    wide = " wide-values" if top >= 1000 else ""
+    wide = (" wide-values" if top >= 1000 else "") + (" wide-labels" if wide_labels else "")
     rows = "".join(
         f'<div class="bar-row">'
         f'<span class="bar-label">{_esc(tool)}</span>'
@@ -182,7 +194,7 @@ def tool_usage_chart(
 <figure class="chart">
   <figcaption>{_esc(title)}</figcaption>
   <div class="bars{wide}" role="img" aria-label="{_esc(title)}: {_esc(counts[0][0])} leads
-    with {counts[0][1]} calls, out of {len(counts)} shown.">{rows}</div>
+    with {counts[0][1]:,} {_esc(unit)}, out of {len(counts)} shown.">{rows}</div>
   <details class="chart-data">
     <summary>See the numbers</summary>
     <div class="table-wrap"><table>

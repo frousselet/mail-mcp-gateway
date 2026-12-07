@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mail_mcp import mailstats
 from mail_mcp.accounts import MailAccount
 from mail_mcp.imap_client import ImapClient
 
@@ -37,6 +38,7 @@ logger = logging.getLogger("mail-mcp.admin")
 UNCOUNTED_ROLES = frozenset({"all", "flagged"})
 COUNT_MAX_AGE = 3600.0  # a count older than this is run again on the next visit
 COUNT_TIMEOUT = 120.0  # per mailbox
+RECENT_TIMEOUT = 300.0  # per mailbox, for its last 30 days
 COUNT_CONCURRENCY = 3  # mailboxes counted at the same time
 SAMPLE_EVERY = 6 * 3600.0  # every mailbox is counted this often, page visits or not
 HISTORY_DAYS = 3 * 366  # points kept per mailbox, one a day
@@ -54,6 +56,14 @@ class MailCount:
     limit_kb: int | None = None
     counted_at: float = 0.0
     error: str = ""
+    # The special folders, when the mailbox has them (None when it has not).
+    junk: int | None = None
+    junk_unseen: int | None = None
+    sent: int | None = None
+    trash: int | None = None
+    # The last 30 days, read from the server (see mail_mcp.mailstats).
+    recent: mailstats.RecentMail | None = None
+    recent_error: str = ""
 
 
 def _identity(account: MailAccount) -> str:
@@ -69,6 +79,7 @@ class HistoryPoint:
     inbox: int
     unseen: int
     used_kb: int | None
+    junk: int | None = None
 
 
 class MailHistory:
@@ -122,7 +133,7 @@ class MailHistory:
             kept = {"identity": identity, "points": []}
             data[account_id] = kept
         day = datetime.date.fromtimestamp(count.counted_at).isoformat()
-        point = [day, count.total, count.inbox, count.unseen, count.used_kb]
+        point = [day, count.total, count.inbox, count.unseen, count.used_kb, count.junk]
         points = kept["points"]
         if points and points[-1][0] == day:
             points[-1] = point
@@ -137,9 +148,11 @@ class MailHistory:
             return []
         out = []
         for raw in kept.get("points", []):
-            with contextlib.suppress(TypeError, ValueError):
+            with contextlib.suppress(TypeError, ValueError, IndexError):
+                junk = raw[5] if len(raw) > 5 else None  # absent from older points
                 out.append(HistoryPoint(str(raw[0]), int(raw[1]), int(raw[2]), int(raw[3]),
-                                        int(raw[4]) if raw[4] is not None else None))
+                                        int(raw[4]) if raw[4] is not None else None,
+                                        int(junk) if junk is not None else None))
         return out
 
     def keep_only(self, account_ids: set[str]) -> int:
@@ -170,11 +183,15 @@ class MailCounter:
         timeout: float = COUNT_TIMEOUT,
         concurrency: int = COUNT_CONCURRENCY,
         history: MailHistory | None = None,
+        recent: bool = True,
+        recent_timeout: float = RECENT_TIMEOUT,
     ):
         self._factory = client_factory
         self.history = history
         self.max_age = max_age
         self.timeout = timeout
+        self.recent = recent
+        self.recent_timeout = recent_timeout
         self.concurrency = max(1, concurrency)
         self._results: dict[str, tuple[str, MailCount]] = {}
         self._tasks: dict[str, asyncio.Task] = {}
@@ -184,9 +201,13 @@ class MailCounter:
     def result(self, account: MailAccount) -> MailCount | None:
         """The last count of this mailbox, unless its server or login changed since."""
         kept = self._results.get(account.account_id)
-        if kept is None or kept[0] != _identity(account):
+        if kept is None or kept[0] != self.identity(account):
             return None
         return kept[1]
+
+    @staticmethod
+    def identity(account: Any) -> str:
+        return _identity(account)
 
     def pending(self, account_id: str) -> bool:
         return account_id in self._tasks
@@ -237,30 +258,50 @@ class MailCounter:
             self._semaphore, self._loop = asyncio.Semaphore(self.concurrency), loop
         return self._semaphore
 
-    async def _run(self, account: MailAccount) -> None:
+    async def _run(self, account: Any) -> None:
         async with self._limit():
             result = await self.count(account)
-        self._results[account.account_id] = (_identity(account), result)
+        self._results[account.account_id] = (self.identity(account), result)
         if self.history is not None:
-            self.history.record(account.account_id, _identity(account), result)
+            self.history.record(account.account_id, self.identity(account), result)
 
     async def count(self, account: MailAccount) -> MailCount:
         """Ask the server; never raises (a failure is kept as the result's error)."""
         factory = self._factory or ImapClient
         client = factory(account)
         try:
-            return await asyncio.wait_for(self._ask(client), timeout=self.timeout)
-        except asyncio.CancelledError:
-            raise
-        except TimeoutError:
-            reason = f"the server took more than {self.timeout:.0f} seconds to answer"
-        except Exception as e:  # a count must never take the page down
-            reason = getattr(e, "message", "") or str(e) or type(e).__name__
-            logger.info("Counting the mail of %s failed: %s", account.address, e)
+            try:
+                result = await asyncio.wait_for(self._ask(client), timeout=self.timeout)
+            except asyncio.CancelledError:
+                raise
+            except TimeoutError:
+                reason = f"the server took more than {self.timeout:.0f} seconds to answer"
+                return MailCount(counted_at=time.time(), error=reason)
+            except Exception as e:  # a count must never take the page down
+                reason = getattr(e, "message", "") or str(e) or type(e).__name__
+                logger.info("Counting the mail of %s failed: %s", account.address, e)
+                return MailCount(counted_at=time.time(), error=reason)
+            if self.recent:
+                # The counts stand even when the last 30 days cannot be read.
+                try:
+                    result.recent = await asyncio.wait_for(
+                        mailstats.collect(client, await client.list_folders()),
+                        timeout=self.recent_timeout,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except TimeoutError:
+                    result.recent_error = (
+                        f"reading the last 30 days took more than {self.recent_timeout:.0f} "
+                        "seconds"
+                    )
+                except Exception as e:
+                    result.recent_error = getattr(e, "message", "") or str(e) or type(e).__name__
+                    logger.info("Reading the last 30 days of %s failed: %s", account.address, e)
+            return result
         finally:
             with contextlib.suppress(Exception):
                 await client.close()
-        return MailCount(counted_at=time.time(), error=reason)
 
     @staticmethod
     async def _ask(client: ImapClient) -> MailCount:
@@ -274,6 +315,12 @@ class MailCounter:
         inbox = next(
             (counts[raw] for raw in counts if raw.upper() == "INBOX"), (0, 0)
         )
+
+        def role(name: str) -> tuple[int, int] | None:
+            raw = next((folder.raw_name for folder in folders if folder.role == name), None)
+            return counts.get(raw) if raw is not None else None
+
+        junk, sent, trash = role("junk"), role("sent"), role("trash")
         return MailCount(
             total=sum(messages for messages, _ in counts.values()),
             inbox=inbox[0],
@@ -282,6 +329,10 @@ class MailCounter:
             used_kb=quota["used_kb"] if quota else None,
             limit_kb=quota["limit_kb"] if quota else None,
             counted_at=time.time(),
+            junk=junk[0] if junk else None,
+            junk_unseen=junk[1] if junk else None,
+            sent=sent[0] if sent else None,
+            trash=trash[0] if trash else None,
         )
 
 
@@ -457,15 +508,23 @@ def mailbox_stats(
     counter: MailCounter,
     history: MailHistory | None,
     index: Any,
+    people: bool = False,
 ) -> dict[str, Any]:
-    """Everything the mailbox page shows about one mailbox."""
+    """Everything the mailbox page shows about one mailbox.
+
+    ``people`` adds who writes to it, read from the index: only for the
+    mailbox's own user, never for an administrator looking at someone else's.
+    """
     points = history.points(account) if history is not None else []
     status = detail = figures = None
+    senders = None
     if account.index and index is not None and index.available:
         status = index.status(account.account_id)
         if status is not None:
             detail = index.detail(account.account_id)
             figures = index.mailbox_figures(account.account_id)
+            if people:
+                senders = index.senders([account.account_id])
     return {
         **mailbox_view(account, connection, counter, index),
         "owner": owner_email,
@@ -476,6 +535,8 @@ def mailbox_stats(
         "index_status": status,
         "index_detail": detail,
         "figures": figures,
+        "people": people,
+        "indexed_senders": senders,
     }
 
 
@@ -541,4 +602,65 @@ def system_view(
         "mailboxes": sum(len(connection.accounts) for connection in connections),
         "calendars": sum(len(connection.calendars) for connection in connections),
         "tools": tools,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Several mailboxes as one, for a user's dashboard
+# ---------------------------------------------------------------------------
+
+
+def combine_history(curves: list[list[HistoryPoint]]) -> list[HistoryPoint]:
+    """The sum of several curves, day by day.
+
+    A mailbox counts with its last known point on the days it was not counted,
+    and from its first point on: a mailbox added later shows as a step up.
+    """
+    curves = [curve for curve in curves if curve]
+    days = sorted({point.day for curve in curves for point in curve})
+    out: list[HistoryPoint] = []
+    positions = [0] * len(curves)
+    for day in days:
+        total = inbox = unseen = 0
+        junk: int | None = None
+        for index, curve in enumerate(curves):
+            while positions[index] + 1 < len(curve) and curve[positions[index] + 1].day <= day:
+                positions[index] += 1
+            point = curve[positions[index]]
+            if point.day > day:
+                continue
+            total += point.total
+            inbox += point.inbox
+            unseen += point.unseen
+            if point.junk is not None:
+                junk = (junk or 0) + point.junk
+        out.append(HistoryPoint(day, total, inbox, unseen, None, junk))
+    return out
+
+
+def combine_figures(figures: list[dict[str, Any] | None]) -> dict[str, Any] | None:
+    """The index figures of several mailboxes as one (see MailIndex.mailbox_figures).
+
+    A median cannot be added up, so the combined figures leave it out.
+    """
+    present = [item for item in figures if item]
+    if not present:
+        return None
+    months: dict[str, int] = {}
+    roles: dict[str, int] = {}
+    grid = [[0] * 24 for _ in range(7)]
+    for item in present:
+        for month, count in item["months"]:
+            months[month] = months.get(month, 0) + count
+        for role, count in item["roles"]:
+            roles[role] = roles.get(role, 0) + count
+        for day in range(7):
+            for hour in range(24):
+                grid[day][hour] += item["week_grid"][day][hour]
+    return {
+        "months": sorted(months.items()),
+        "week_grid": grid,
+        "roles": sorted(roles.items(), key=lambda entry: (-entry[1], entry[0])),
+        "median_size": None,
+        "largest_size": max(item["largest_size"] for item in present),
     }

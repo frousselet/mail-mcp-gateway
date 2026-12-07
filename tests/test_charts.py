@@ -247,3 +247,15 @@ def test_the_week_grid_shades_by_count_and_names_the_busiest_hour():
     assert "Busiest: Wed 14:00" in html and "Hours in CET" in html
     assert html.count("<tr>") == 8  # the hours, then a row per weekday
     assert charts.week_heatmap([[0] * 24] * 7, title="x", unit="y", zone="z") == ""
+
+
+def test_the_stacked_chart_names_its_two_series():
+    days = [charts.DayPoint("1", "2026-12-01", 1200, 30), charts.DayPoint("2", "2026-12-02", 4, 0)]
+    html = charts.daily_activity_chart(days, title="Mail received per day",
+                                       names=("Received", "Spam"))
+    assert "Received</span>" in html and "Spam</span>" in html
+    assert "1,200 received, 30 spam" in html
+    assert "Succeeded" not in html
+    assert charts.daily_activity_chart([], title="t", empty="Nothing arrived.") == (
+        '<p class="muted">Nothing arrived.</p>'
+    )

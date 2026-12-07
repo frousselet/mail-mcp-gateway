@@ -687,3 +687,171 @@ async def test_each_user_sees_the_page_of_their_own_mailboxes(
             "/mailboxes/stats", params={"connection_id": connection_id, "account_id": account_id}
         )
         assert "boss@example.test" not in other.text
+
+
+# --- the last 30 days, the calendars and the dashboard ------------------------------
+
+
+def _fresh_mail(imap_server, sender="Carol <carol@example.test>"):
+    import datetime
+
+    imap_server.state.folders["INBOX"].add(
+        _message(7, "Fresh", sender, "ada@example.test", "Mon, 21 Sep 2026 12:00:00 +0000",
+                 "Arrived today"),
+        set(), received=datetime.datetime.now().astimezone(),
+    )
+
+
+@pytest.fixture
+def calendars(monkeypatch):
+    """A fake CalDAV server, read by the gateway's calendar counter."""
+    import datetime
+
+    from fake_caldav import HOME, FakeCalDAVState, build_app
+
+    from mail_mcp import calstats
+    from mail_mcp.caldav_client import CalDavClient
+
+    state = FakeCalDAVState()
+    for name, offset in (("review", -3), ("lunch", 2)):
+        day = (datetime.date.today() + datetime.timedelta(days=offset)).strftime("%Y%m%d")
+        state.seed(f"{HOME}work/", (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\n"
+            f"UID:{name}\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:{day}T100000Z\r\n"
+            f"DTEND:{day}T113000Z\r\nSUMMARY:{name}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        ).encode(), name)
+    app = build_app(state)
+    counter = calstats.CalendarCounter(
+        lambda account: CalDavClient(account, transport=httpx.ASGITransport(app=app))
+    )
+    monkeypatch.setattr(web, "CAL_COUNTER", counter)
+    return state
+
+
+async def _calendar(store, connection_id, state):
+    from mail_mcp.calendars import CalendarAccount
+
+    calendar = CalendarAccount(address=state.username, url="https://caldav.test",
+                               secret=state.password, timezone="Europe/Paris")
+    await store.add_calendar(connection_id, calendar)
+    return calendar.account_id
+
+
+async def test_your_mailbox_page_shows_the_month_and_who_writes(
+    client, gateway, account, imap_server
+):
+    _fresh_mail(imap_server)
+    connection_id, account_id = await _mailbox(gateway.store, gateway.bob, account)
+    gateway.signed_in["uid"] = gateway.bob
+    params = {"connection_id": connection_id, "account_id": account_id}
+
+    first = await client.get("/mailboxes/stats", params=params)
+    assert 'data-poll="/stats/pending"' in first.text
+    await web.COUNTER.wait()
+    assert (await client.get("/stats/pending")).json() == {"pending": 0}
+
+    page = await client.get("/mailboxes/stats", params=params)
+    assert "data-poll" not in page.text
+    assert "Last 30 days" in page.text and "Mail received per day" in page.text
+    assert "Received, last 30 days" in page.text
+    assert "Attachments, last 30 days" in page.text
+    assert "No Junk folder was found" in page.text
+    assert "Top senders" in page.text and "carol@example.test" in page.text
+    assert "When mail arrives" in page.text  # not indexed: the month gives the hours
+
+
+async def test_an_administrator_does_not_see_who_writes_to_someone_else(
+    client, gateway, account, imap_server
+):
+    from fake_imap import Mailbox
+
+    _fresh_mail(imap_server)
+    junk = imap_server.state.folders["Junk"] = Mailbox("Junk", "\\HasNoChildren \\Junk")
+    junk.add(_message(8, "WIN", "prize@spam.test", "ada@example.test",
+                      "Mon, 21 Sep 2026 12:00:00 +0000", "x"), set())
+    _, account_id = await _mailbox(gateway.store, gateway.bob, account)
+    await client.get(f"/admin/mailboxes/{account_id}")
+    await web.COUNTER.wait()
+    page = await client.get(f"/admin/mailboxes/{account_id}")
+    assert "Spam, last 30 days" in page.text and "In Junk now" in page.text
+    assert "Top senders" not in page.text and "Top spam senders" not in page.text
+    assert "carol@example.test" not in page.text
+    assert "shown only to the mailbox's own user" in page.text
+
+
+async def test_your_calendar_page(client, gateway, calendars):
+    connection = await gateway.store.create_connection(owner_id=gateway.owner, label="Cal")
+    calendar_id = await _calendar(gateway.store, connection.connection_id, calendars)
+    listed = await client.get("/connectors")
+    link = (f"/calendars/stats?connection_id={connection.connection_id}"
+            f"&amp;calendar_id={calendar_id}")
+    assert f'href="{link}">Statistics</a>' in listed.text
+
+    params = {"connection_id": connection.connection_id, "calendar_id": calendar_id}
+    first = await client.get("/calendars/stats", params=params)
+    assert first.status_code == 200
+    assert 'data-poll="/stats/pending"' in first.text
+    await web.CAL_COUNTER.wait()
+    page = await client.get("/calendars/stats", params=params)
+    assert "Events per month" in page.text and "Hours booked per week" in page.text
+    assert "Invitations waiting for your answer" in page.text
+    assert "Europe/Paris" in page.text
+
+    gateway.signed_in["uid"] = gateway.bob  # somebody else's calendar: not shown
+    other = await client.get("/calendars/stats", params=params)
+    assert "Events per month" not in other.text
+
+
+async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
+    client, gateway, account, imap_server, calendars
+):
+    _fresh_mail(imap_server)
+    connection_id, _ = await _mailbox(gateway.store, gateway.owner, account)
+    await _mailbox(gateway.store, gateway.owner,
+                   dataclasses.replace(account, address="second@example.test"), label="Two")
+    await _calendar(gateway.store, connection_id, calendars)
+
+    first = await client.get("/")
+    assert 'data-poll="/stats/pending"' in first.text
+    await web.COUNTER.wait()
+    await web.CAL_COUNTER.wait()
+    page = await client.get("/")
+    assert "data-poll" not in page.text
+    assert '<h2 id="mail">Your mail</h2>' in page.text
+    assert "2 mailboxes added up" in page.text
+    # The same server twice: its 4 messages count for each mailbox.
+    assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in page.text
+    assert "Top senders" in page.text and "carol@example.test" in page.text
+    assert '<h2 id="calendars">Your calendars</h2>' in page.text
+    assert "Hours booked per week" in page.text
+
+
+async def test_reading_progress_is_for_signed_in_users(client, gateway):
+    gateway.signed_in["uid"] = None
+    response = await client.get("/stats/pending")
+    assert response.status_code == 401
+
+
+async def test_your_indexed_mailbox_shows_who_wrote_all_of_it(client, gateway, account):
+    connection_id, account_id = await _mailbox(gateway.store, gateway.bob, account, index=True)
+    server.INDEXER.wake()
+    for _ in range(100):
+        status = server.INDEX.status(account_id)
+        if status and status["messages"] == 3:
+            break
+        await asyncio.sleep(0.05)
+    assert server.INDEX.senders([account_id]) == (
+        {"billing@acme.test": 2, "bob@example.test": 1},
+        {"acme.test": 2, "example.test": 1},
+    )
+    gateway.signed_in["uid"] = gateway.bob
+    page = await client.get(
+        "/mailboxes/stats", params={"connection_id": connection_id, "account_id": account_id}
+    )
+    assert "Top senders, all indexed mail" in page.text
+    assert "billing@acme.test" in page.text
+
+    gateway.signed_in["uid"] = gateway.owner  # the administrator: no names
+    admin_page = await client.get(f"/admin/mailboxes/{account_id}")
+    assert "Top senders, all indexed mail" not in admin_page.text
+    assert "billing@acme.test" not in admin_page.text

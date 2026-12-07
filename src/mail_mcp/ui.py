@@ -476,6 +476,9 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         + "</td>"
         f'<td><span class="label">Access</span>{access_badge(calendar["read_only"])}</td>'
         '<td><div class="actions">'
+        f'<a class="btn small secondary" href="/calendars/stats?connection_id='
+        f'{esc(connection["connection_id"])}&amp;calendar_id={esc(calendar["account_id"])}">'
+        "Statistics</a>"
         f'<a class="btn small secondary" href="/calendars/edit?connection_id='
         f'{esc(connection["connection_id"])}&amp;calendar_id={esc(calendar["account_id"])}">'
         "Edit</a>"
@@ -696,8 +699,13 @@ def home_page(
     now: float,
     open_registration: bool = False,
     notice: str = "",
+    figures: dict[str, Any] | None = None,
+    zone: str = "the server's time zone",
 ) -> str:
-    """The answer to "is everything fine, and what have the agents been doing?"."""
+    """The answer to "is everything fine, and what have the agents been doing?".
+
+    ``figures`` adds up the user's mailboxes and calendars below that.
+    """
     from mail_mcp.activity import humanise_age
 
     if not connections:
@@ -927,8 +935,107 @@ within the limits you set, and keeps a record of everything it does.</p>
   <section class="sheet" aria-label="Most used tools">{tools}</section>
   <section class="sheet" aria-label="Busiest accounts">{accounts}</section>
 </div>
+{_personal_sections(figures, now=now, zone=zone) if figures else ""}
 """
     return page(body, title="Dashboard", wide=True, email=email, current="home")
+
+
+def _personal_sections(figures: dict[str, Any], *, now: float, zone: str) -> str:
+    """Every mailbox and calendar of the user, added up."""
+    poll = (
+        '<p class="status status-busy" role="status" data-poll="/stats/pending">'
+        "Reading your mailboxes and calendars on their servers. This page reloads when "
+        "they are in.</p>"
+        if figures["pending"]
+        else ""
+    )
+    out = [poll]
+    if figures["mailboxes"]:
+        recent = figures["recent"]
+        counted = figures["counted"]
+        if figures["total"] is None:
+            state = (
+                "Counting your mailboxes on their servers."
+                if figures["reading"]
+                else "Your mailboxes could not be read. Each mailbox page says why."
+            )
+            kpis = _kpi("Messages", "Counting" if figures["reading"] else "Failed", state)
+        else:
+            kpis = "".join([
+                _kpi("Messages", _number(figures["total"]),
+                     f"in {_plural(counted, 'mailbox', 'mailboxes')}"
+                     + (f", {figures['failed']} not read" if figures["failed"] else "")),
+                _kpi("Unread in the inboxes", _number(figures["unseen"]),
+                     f"of {_number(figures['inbox'])}"),
+                _kpi("Received, last 30 days",
+                     _number(recent.total_received) if recent else "Not read yet",
+                     f"{_number(recent.total_sent)} sent" if recent and recent.has_sent else ""),
+                _kpi("Spam, last 30 days",
+                     f"{recent.spam_share * 100:.0f}%"
+                     if recent and recent.spam_share is not None else "None",
+                     f"{_number(recent.total_spam)} caught, {_number(figures['junk'])} in Junk now"
+                     if recent and recent.has_junk and figures["junk"] is not None else
+                     "of arriving mail"),
+                _kpi("Files received, last 30 days",
+                     _number(recent.files_in.files) if recent else "Not read yet",
+                     _size(recent.files_in.bytes) if recent else ""),
+            ])
+        points = [charts.Point(point.day, point.day, point.total) for point in figures["history"]]
+        curve = charts.line_chart(
+            points, title="Messages in your mailboxes", value_name="Messages", unit="messages"
+        ) or (
+            '<figure class="chart"><figcaption>Messages in your mailboxes</figcaption>'
+            '<p class="muted">The curve needs two days of counts. Every mailbox is counted '
+            "every 6 hours, one point a day.</p></figure>"
+        )
+        index = figures["index"]
+        indexed = (
+            '<section class="sheet" aria-labelledby="indexed">'
+            '<div class="sheet-head"><h3 id="indexed">From the full-text index</h3></div>'
+            f"{_index_charts(index, zone)}"
+            '<p class="muted small-text">Only the mailboxes whose index is on. Dates are those '
+            f"the messages carry, in {esc(zone)}.</p></section>"
+            + indexed_senders_section(figures["senders"], level=3)
+            if index
+            else ""
+        )
+        recent_html = recent_mail_sections(
+            recent, junk=figures["junk"], junk_unseen=figures["junk_unseen"], people=True,
+            heat=not index, zone=zone, level=3,
+            state="Reading the last 30 days of your mailboxes." if figures["reading"]
+            else "The last 30 days of your mailboxes could not be read.",
+        )
+        count_line = _plural(figures["mailboxes"], "mailbox", "mailboxes")
+        out.append(f"""
+<section aria-labelledby="mail">
+  <div class="section-head"><h2 id="mail">Your mail</h2>
+    <span class="muted small-text">{esc(count_line)} added up. Each one has its own
+    page: Connectors, then Statistics.</span></div>
+  <dl class="figures" aria-label="Your mail in figures">{kpis}</dl>
+  <div class="sheet charts">{curve}</div>
+  {recent_html}
+  {indexed}
+</section>""")
+    if figures["calendars"]:
+        failed = figures["calendars_failed"]
+        state = (
+            "Reading your calendars on their servers." if figures["reading"]
+            else "Your calendars could not be read: " + ", ".join(failed) + "."
+            if failed else "Your calendars have not been read yet."
+        )
+        warning = (
+            f'<p class="muted small-text">Could not be read: {esc(", ".join(failed))}.</p>'
+            if failed and figures["calendar"] is not None else ""
+        )
+        calendar_line = _plural(figures["calendars"], "calendar account")
+        out.append(f"""
+<section aria-labelledby="calendars">
+  <div class="section-head"><h2 id="calendars">Your calendars</h2>
+    <span class="muted small-text">{esc(calendar_line)} added up.</span></div>
+  {warning}
+  {calendar_sections(figures["calendar"], now=now, level=3, state=state)}
+</section>""")
+    return "".join(out)
 
 
 def _attached(connection: dict[str, Any]) -> str:
@@ -2522,6 +2629,317 @@ def _signed(value: int | None) -> str:
     return "None yet" if value is None else f"{value:+,}".replace("-", "\u2212")
 
 
+# ---------------------------------------------------------------------------
+# Statistics shared by the mailbox, calendar and dashboard pages
+# ---------------------------------------------------------------------------
+
+
+def _share(part: int, whole: int) -> str:
+    return f"{part * 100 / whole:.0f}%" if whole else "None"
+
+
+def _facts(pairs: list[tuple[str, str]]) -> str:
+    items = "".join(f"<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>"
+                    for label, value in pairs)
+    return f'<dl class="facts">{items}</dl>'
+
+
+def _ranked(
+    items: list[tuple[str, int]], *, title: str, column: str, unit: str, empty: str,
+    value_name: str = "Messages",
+) -> str:
+    chart = charts.tool_usage_chart(
+        items, title=title, column=column, value_name=value_name, unit=unit, wide_labels=True
+    )
+    if chart:
+        return chart
+    return (f'<figure class="chart"><figcaption>{esc(title)}</figcaption>'
+            f'<p class="muted">{esc(empty)}</p></figure>')
+
+
+def _block(level: int, ident: str, title: str, inner: str) -> str:
+    return (
+        f'<section class="sheet" aria-labelledby="{esc(ident)}">'
+        f'<div class="sheet-head"><h{level} id="{esc(ident)}">{esc(title)}</h{level}></div>'
+        f"{inner}</section>"
+    )
+
+
+def recent_mail_sections(
+    recent: Any,
+    *,
+    junk: int | None,
+    junk_unseen: int | None,
+    people: bool,
+    heat: bool,
+    zone: str,
+    level: int = 2,
+    state: str = "",
+) -> str:
+    """The last 30 days of one mailbox or of several: arrivals, spam, files, tops.
+
+    ``people`` shows who writes and who is written to: only on the pages of
+    the mailbox's own user. ``state`` explains a missing reading.
+    """
+    from mail_mcp import mailstats
+
+    if recent is None:
+        return (f'<section class="sheet"><p class="muted">{esc(state or "Not read yet.")}'
+                "</p></section>")
+
+    received = recent.total_received
+    days = [
+        charts.DayPoint(label=str(int(day[8:])), full=day, ok=recent.received[index],
+                        failed=recent.spam[index])
+        for index, day in enumerate(recent.days)
+    ]
+    arrivals = charts.daily_activity_chart(
+        days, title="Mail received per day", names=("Received", "Spam"),
+        empty="No mail arrived in the last 30 days.",
+    )
+    sent_points = [
+        charts.Point(str(int(day[8:])), day, recent.sent[index])
+        for index, day in enumerate(recent.days)
+    ]
+    sent_chart = charts.column_chart(
+        sent_points, title="Mail sent per day", value_name="Messages", unit="messages",
+        column="Day",
+    ) if recent.has_sent else ""
+    heatmap = charts.week_heatmap(
+        recent.grid, title="When mail arrives", unit="messages", zone=zone
+    ) if heat else ""
+    notes = []
+    if recent.capped:
+        notes.append(f"A folder received more than {mailstats.FOLDER_LIMIT:,} messages in "
+                     f"30 days: only its newest {mailstats.FOLDER_LIMIT:,} were read.")
+    if recent.folders_skipped:
+        notes.append(f"{_plural(recent.folders_skipped, 'folder')} past the first "
+                     f"{mailstats.MAX_FOLDERS} of a mailbox {'was' if recent.folders_skipped == 1 else 'were'} "
+                     "not read.")
+    notes.append(f"Days and hours are those the server received the mail on, in {zone}. "
+                 "Mail sitting in Trash is not counted.")
+    note_html = "".join(f'<p class="muted small-text">{esc(note)}</p>' for note in notes)
+    arrivals_html = _block(level, "last30", "Last 30 days", (
+        _facts([
+            ("Received", _number(received)),
+            ("Read", _share(recent.read, received)),
+            ("Answered", _share(recent.answered, received)),
+            ("Starred", _number(recent.flagged)),
+            ("Sent", _number(recent.total_sent) if recent.has_sent else "No Sent folder"),
+            ("Size of mail received", _size(recent.bytes_received)),
+            ("Median message", _size(recent.median_size)),
+        ])
+        + f'<div class="charts">{arrivals}{sent_chart}{heatmap}</div>{note_html}'
+    ))
+
+    # --- spam
+    if recent.has_junk:
+        share = recent.spam_share
+        spam_facts = _facts([
+            ("Spam caught", _number(recent.total_spam)),
+            ("Share of arriving mail", f"{share * 100:.0f}%" if share is not None else "None"),
+            ("In Junk now", _number(junk) if junk is not None else "Unknown"),
+            ("Unread in Junk", _number(junk_unseen) if junk_unseen is not None else "Unknown"),
+        ])
+        if people:
+            tops = (
+                '<div class="dash-grid even">'
+                + _ranked(mailstats.top(recent.spam_senders), title="Top spam senders",
+                          column="Sender", unit="messages", empty="No spam in 30 days.")
+                + _ranked(mailstats.top(recent.spam_domains), title="Top spam domains",
+                          column="Domain", unit="messages", empty="No spam in 30 days.")
+                + "</div>"
+            )
+        else:
+            tops = ('<p class="muted small-text">Who sends the spam is shown only to the '
+                    "mailbox's own user.</p>")
+        spam_inner = (spam_facts + tops
+                      + '<p class="muted small-text">Spam is what the server filed in the Junk '
+                      "folder. Its own rules may empty that folder after a few weeks.</p>")
+    else:
+        spam_inner = ('<p class="muted">No Junk folder was found, so spam cannot be counted. '
+                      "A server that rejects spam before delivery has none to show.</p>")
+    spam_html = _block(level, "spam", "Spam, last 30 days", spam_inner)
+
+    # --- attachments
+    files_in, files_out = recent.files_in, recent.files_out
+    kinds = [(f"{kind}, {_size(size)}", files) for kind, files, size in files_in.by_kind()]
+    kinds_out = [(f"{kind}, {_size(size)}", files) for kind, files, size in files_out.by_kind()]
+    files_html = _block(level, "files", "Attachments, last 30 days", (
+        _facts([
+            ("Files received", _number(files_in.files)),
+            ("Messages with files", f"{_number(files_in.messages)} ({_share(files_in.messages, received)})"),
+            ("Size of files received", _size(files_in.bytes)),
+            ("Largest file received", _size(files_in.largest) if files_in.files else "None"),
+            ("Files sent", _number(files_out.files) if recent.has_sent else "No Sent folder"),
+            ("Size of files sent", _size(files_out.bytes) if recent.has_sent else "No Sent folder"),
+        ])
+        + '<div class="dash-grid even">'
+        + _ranked(kinds, title="Files received, by type", column="Type", unit="files",
+                  empty="No file received in 30 days.", value_name="Files")
+        + (_ranked(kinds_out, title="Files sent, by type", column="Type", unit="files",
+                   empty="No file sent in 30 days.", value_name="Files")
+           if recent.has_sent else "")
+        + "</div>"
+        + '<p class="muted small-text">A file is a part of a message with a name or marked as '
+        "an attachment, logos in signatures included. Sizes are worked out from the encoded "
+        "size the server reports.</p>"
+    ))
+
+    # --- people
+    if people:
+        people_html = _block(level, "tops", "Top senders and recipients, last 30 days", (
+            '<div class="dash-grid even">'
+            + _ranked(mailstats.top(recent.senders), title="Top senders", column="Sender",
+                      unit="messages", empty="No mail received in 30 days.")
+            + _ranked(mailstats.top(recent.domains), title="Top sender domains",
+                      column="Domain", unit="messages", empty="No mail received in 30 days.")
+            + _ranked(mailstats.top(recent.recipients), title="People you write to most",
+                      column="Recipient", unit="messages", empty="No mail sent in 30 days.")
+            + _ranked(mailstats.top(recent.recipient_domains), title="Domains you write to most",
+                      column="Domain", unit="messages", empty="No mail sent in 30 days.")
+            + "</div>"
+            + '<p class="muted small-text">Shown only to you. These names are kept in memory, '
+            "never written to disk.</p>"
+        ))
+    else:
+        people_html = ""
+    return arrivals_html + spam_html + files_html + people_html
+
+
+def indexed_senders_section(senders: Any, *, level: int = 2) -> str:
+    """Who wrote all the indexed mail, for its own user only."""
+    from mail_mcp import mailstats
+
+    if not senders or not senders[0]:
+        return ""
+    by_address, by_domain = senders
+    return _block(level, "alltime", "Top senders, all indexed mail", (
+        '<div class="dash-grid even">'
+        + _ranked(mailstats.top(by_address), title="Top senders", column="Sender",
+                  unit="messages", empty="")
+        + _ranked(mailstats.top(by_domain), title="Top sender domains", column="Domain",
+                  unit="messages", empty="")
+        + "</div>"
+        + '<p class="muted small-text">From the full-text index: every message it holds, '
+        "outside Sent, Drafts, Junk and Trash. Shown only to you.</p>"
+    ))
+
+
+def _hours(value: float) -> str:
+    return f"{value:,.0f} h" if value >= 10 else f"{value:,.1f} h"
+
+
+def _minutes(value: int) -> str:
+    if value < 60:
+        return f"{value} min"
+    hours, minutes = divmod(value, 60)
+    return f"{hours} h {minutes:02d}" if minutes else f"{hours} h"
+
+
+def calendar_sections(
+    stats: Any, *, now: float, people: bool = True, level: int = 2, state: str = ""
+) -> str:
+    """Events of one calendar account or of several: the past year, the next 90 days."""
+    import calendar as _calendar
+    import datetime as _dt
+
+    from mail_mcp import mailstats
+
+    if stats is None:
+        return (f'<section class="sheet"><p class="muted">{esc(state or "Not read yet.")}'
+                "</p></section>")
+    today = _dt.date.fromtimestamp(now)
+    # Twelve months back, this one, three ahead.
+    months = []
+    year, month = today.year, today.month
+    for _ in range(12):
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+    for _ in range(16):
+        key = f"{year:04d}-{month:02d}"
+        # A label each quarter, with the year at January, as on the mailbox page.
+        label = str(year) if month == 1 else (
+            _calendar.month_abbr[month] if month in (4, 7, 10) else ""
+        )
+        months.append(charts.Point(label, key, stats.months.get(key, 0)))
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    monday = today - _dt.timedelta(days=today.weekday())
+    weeks = []
+    for offset in range(-11, 5):
+        start = monday + _dt.timedelta(weeks=offset)
+        weeks.append(charts.Point(
+            f"{start.day} {start:%b}", f"Week of {start.isoformat()}",
+            round(stats.weeks.get(start.isoformat(), 0.0)),
+        ))
+    per_month = charts.column_chart(
+        months, title="Events per month, past year and next 3 months", value_name="Events",
+        unit="events", column="Month", label_every=1,
+    ) or '<p class="muted">No event in this period.</p>'
+    per_week = charts.column_chart(
+        weeks, title="Hours booked per week, past 12 weeks and next 4", value_name="Hours",
+        unit="hours", column="Week", label_every=2,
+    )
+    heat = charts.week_heatmap(
+        stats.grid, title="When your events start, past year", unit="events",
+        zone=stats.zone,
+    )
+    by_calendar = charts.tool_usage_chart(
+        mailstats.top(stats.by_calendar), title="Events by calendar", column="Calendar",
+        value_name="Events", unit="events", wide_labels=True,
+    )
+    met = (
+        _ranked(mailstats.top(stats.people), title="People you meet most, past year",
+                column="Attendee", unit="events", value_name="Events",
+                empty="No event with other attendees in the past year.")
+        if people else ""
+    )
+    busiest = stats.busiest_day
+    unreadable = (
+        f'<p class="muted small-text">Could not be read: {esc(", ".join(stats.unreadable))}.</p>'
+        if stats.unreadable else ""
+    )
+    return _block(level, "events", "Events", (
+        _facts([
+            ("Next 7 days", f"{_number(stats.next_7)} ({_hours(stats.hours_next_7)} booked)"),
+            ("Next 30 days", _number(stats.next_30)),
+            ("Past 30 days", f"{_number(stats.past_30)} ({_hours(stats.hours_past_30)} booked)"),
+            ("Invitations waiting for your answer", _number(stats.invitations)),
+            ("Recurring", _share(stats.recurring, stats.events)),
+            ("Median length", _minutes(stats.median_minutes) if stats.durations else "None"),
+            ("All-day events", _number(stats.all_day)),
+            ("Cancelled", _number(stats.cancelled)),
+            ("Busiest day, past year",
+             f"{busiest[0]}, {_plural(busiest[1], 'event')}" if busiest else "None"),
+            ("Calendars", _number(stats.calendars)),
+        ])
+        + f'<div class="charts">{per_month}{per_week}{heat}</div>'
+        + f'<div class="dash-grid even">{by_calendar}{met}</div>'
+        + unreadable
+        + f'<p class="muted small-text">Past year and next 90 days, recurring events counted '
+        f"once per occurrence, in {esc(stats.zone)}. Hours booked count timed events, up to "
+        "24 hours each.</p>"
+    ))
+
+
+def _index_charts(figures: dict[str, Any], zone: str) -> str:
+    """Mail received per month, when it arrives, where it sits: from the index."""
+    column, month_points = _month_points(figures["months"])
+    received = charts.column_chart(
+        month_points, title=f"Mail received per {column.lower()}",
+        value_name="Messages", unit="messages", column=column,
+        label_every=1 if column == "Month" else None,
+    )
+    heat = charts.week_heatmap(
+        figures["week_grid"], title="When mail arrives", unit="messages", zone=zone
+    )
+    roles = charts.tool_usage_chart(
+        [(ROLE_NAMES.get(role, role), value) for role, value in figures["roles"]],
+        title="Where the indexed mail is", column="Folder",
+        value_name="Messages", unit="messages",
+    )
+    return f'<div class="charts">{received}{heat}{roles}</div>'
+
+
 def admin_mailbox_page(
     email: str, box: dict[str, Any], *, owner_id: str, now: float, zone: str
 ) -> str:
@@ -2544,26 +2962,52 @@ def mailbox_stats_page(
                         f"{_plain_ago(count.counted_at, now)}")
         unread = _kpi("Unread in the inbox", _number(count.unseen),
                       f"of {_number(count.inbox)} in the inbox")
+        quota = (
+            f"{count.used_kb * 100 / count.limit_kb:.0f}% of {_size(count.limit_kb * 1024)}"
+            if count.used_kb is not None and count.limit_kb
+            else "no quota reported"
+        )
         average = (
-            _kpi("Average message", _size(count.used_kb * 1024 // count.total),
-                 "storage used divided by messages")
+            f", {_size(count.used_kb * 1024 // count.total)} a message on average"
             if count.used_kb and count.total
             else ""
         )
         storage = _kpi(
             "Storage",
             _size(count.used_kb * 1024) if count.used_kb is not None else "Not reported",
-            f"{count.used_kb * 100 / count.limit_kb:.0f}% of {_size(count.limit_kb * 1024)}"
-            if count.used_kb is not None and count.limit_kb
-            else "no quota reported",
+            quota + average,
         )
     else:
         state = "Counting" if box["counting"] else ("Failed" if count else "Not counted")
         messages = _kpi("Messages", state, count.error if count else "on the mail server")
-        unread = average = storage = ""
+        unread = storage = ""
     change = _kpi("Change, last 7 days", _signed(box["change_7d"]),
                   f"last 30 days: {_signed(box['change_30d'])}")
-    kpis = messages + change + unread + storage + average
+    recent = count.recent if count is not None and not count.error else None
+    junk = (
+        _kpi("Junk", _number(count.junk), f"{_number(count.junk_unseen)} unread")
+        if count is not None and not count.error and count.junk is not None
+        else ""
+    )
+    arrived = (
+        _kpi("Received, last 30 days", _number(recent.total_received),
+             f"spam: {recent.spam_share * 100:.0f}% of arriving mail"
+             if recent.spam_share is not None else "no Junk folder")
+        if recent is not None
+        else ""
+    )
+    kpis = messages + change + arrived + unread + junk + storage
+    if recent is None:
+        if box["counting"]:
+            reading = "Reading the last 30 days from the mail server. Reload in a minute."
+        elif count is not None and count.error:
+            reading = f"The mail server could not be read: {count.error}"
+        elif count is not None and count.recent_error:
+            reading = f"The last 30 days could not be read: {count.recent_error}"
+        else:
+            reading = "The last 30 days have not been read yet."
+    else:
+        reading = ""
 
     points = [
         charts.Point(point.day, point.day, point.total)
@@ -2583,20 +3027,6 @@ def mailbox_stats_page(
     figures = box["figures"]
     detail = box["index_detail"]
     if figures and detail:
-        column, month_points = _month_points(figures["months"])
-        received = charts.column_chart(
-            month_points, title=f"Mail received per {column.lower()}",
-            value_name="Messages", unit="messages", column=column,
-            label_every=1 if column == "Month" else None,
-        )
-        heat = charts.week_heatmap(
-            figures["week_grid"], title="When mail arrives", unit="messages", zone=zone
-        )
-        roles = charts.tool_usage_chart(
-            [(ROLE_NAMES.get(role, role), value) for role, value in figures["roles"]],
-            title="Where the indexed mail is", column="Folder",
-            value_name="Messages", unit="messages",
-        )
         facts = [
             ("Messages indexed", esc(_number(detail["messages"]))),
             ("Size of indexed mail", esc(_size(detail["bytes"]))),
@@ -2612,7 +3042,7 @@ def mailbox_stats_page(
 <section class="sheet" aria-labelledby="indexed">
   <div class="sheet-head"><h2 id="indexed">From the full-text index</h2></div>
   <dl class="facts">{facts_html}</dl>
-  <div class="charts">{received}{heat}{roles}</div>
+  {_index_charts(figures, zone)}
   <p class="muted small-text">Dates are those the messages carry, in {esc(zone)}.
   Arrivals, sizes and dates leave Trash and Junk out.</p>
 </section>"""
@@ -2635,12 +3065,60 @@ def mailbox_stats_page(
             "</section>"
         )
 
+    recent_html = recent_mail_sections(
+        recent,
+        junk=count.junk if count is not None else None,
+        junk_unseen=count.junk_unseen if count is not None else None,
+        people=bool(box.get("people")), heat=not (figures and detail), zone=zone,
+        state=reading,
+    )
+    alltime = (
+        indexed_senders_section(box.get("indexed_senders"))
+        if box.get("people") and figures and detail
+        else ""
+    )
+    poll = (
+        f'<p class="status status-busy" role="status" '
+        f'data-poll="{"/admin/counts" if current == "admin" else "/stats/pending"}">'
+        "Reading this mailbox on its server. This page reloads when it is done.</p>"
+        if box["counting"] and recent is None
+        else ""
+    )
     body = f"""
 {_header(box["address"], back)}
 <p class="lead">{access_badge(box["read_only"])} Connector {esc(box["connector"])},
   server <span class="mono">{esc(box["imap_host"])}</span>.</p>
+{poll}
 <dl class="figures" aria-label="Key figures">{kpis}</dl>
 <div class="sheet charts">{curve}</div>
+{recent_html}
 {indexed}
+{alltime}
 """
     return page(body, title=box["address"], wide=True, email=email, current=current)
+
+
+def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
+    """One calendar account in detail: what is coming, how busy the year was."""
+    stats = view["stats"]
+    if stats is not None and stats.error:
+        state, stats = f"The calendar server could not be read: {stats.error}", None
+    elif stats is None and view["counting"]:
+        state = "Reading the calendars from the server."
+    else:
+        state = "The calendars have not been read yet."
+    poll = (
+        '<p class="status status-busy" role="status" data-poll="/stats/pending">'
+        "Reading the calendars. This page reloads when they are in.</p>"
+        if stats is None and view["counting"]
+        else ""
+    )
+    back = '<a class="btn secondary" href="/connectors">Connectors</a>'
+    body = f"""
+{_header(view["address"], back)}
+<p class="lead">{access_badge(view["read_only"])} Connector {esc(view["connector"])},
+  server <span class="mono">{esc(view["url"])}</span>, time zone {esc(view["timezone"])}.</p>
+{poll}
+{calendar_sections(stats, now=now, state=state)}
+"""
+    return page(body, title=view["address"], wide=True, email=email, current="connectors")
