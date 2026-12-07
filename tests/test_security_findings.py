@@ -298,7 +298,10 @@ def test_single_mailbox_http_checks_the_host_header(monkeypatch):
 
 
 def test_the_compose_single_profile_stays_on_loopback():
-    compose = (Path(__file__).parent.parent / "docker-compose.yml").read_text()
+    root = Path(__file__).parent.parent
+    # The deployment file holds the authenticated web service alone.
+    assert "mail-mcp-single" not in (root / "docker-compose.yml").read_text()
+    compose = (root / "docker-compose.dev.yml").read_text()
     single = compose.split("mail-mcp-single:")[1].split("mail-mcp-stdio:")[0]
     assert '"127.0.0.1:${MCP_PORT:-8000}:8000"' in single
     assert "NO authentication" in compose

@@ -3,8 +3,12 @@
 #
 #   push to main      -> latest, main, sha-<commit>
 #   tag vX.Y.Z        -> X.Y.Z, X.Y, sha-<commit>
-#   pull request      -> built to check the Dockerfile, never pushed
+#   pull request      -> built and started, never pushed
 #   run by hand       -> <branch>, sha-<commit>
+#
+# Every run first passes the test suite on the versions in uv.lock, then
+# starts the image and asks the web service for its OAuth metadata, before
+# anything is pushed.
 name: Docker image
 
 on:
@@ -24,7 +28,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The test suite, on the versions in uv.lock: the very ones the image installs.
+  tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+
+      - name: Install the locked versions
+        run: uv sync --frozen --extra dev
+
+      - name: Tests
+        run: uv run --frozen python -m pytest -q -p no:cacheprovider
+
+      - name: Lint
+        run: uv run --frozen ruff check src tests
+
   image:
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - name: Check out
@@ -46,6 +74,39 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
+
+      - name: Build for the start-up test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: mail-mcp-gateway:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The image must start and answer before it is published: a dependency
+      # that breaks the start-up (as cryptography 51 once did) stops here.
+      - name: Start-up test
+        run: |
+          mkdir -p "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
+          docker run -d --name start-up -p 127.0.0.1:8000:8000 \
+            -e MAIL_PUBLIC_URL=http://localhost:8000 \
+            -e MAIL_SECRET_KEY_FILE=/run/mail-mcp-key/secret.key \
+            -e MAIL_STORE=/data/mail_connections.json \
+            -v "$RUNNER_TEMP/key:/run/mail-mcp-key" \
+            -v "$RUNNER_TEMP/data:/data" \
+            --entrypoint mail-mcp-web mail-mcp-gateway:test
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/.well-known/oauth-protected-resource; then
+              echo
+              docker rm -f start-up
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs start-up
+          exit 1
 
       - name: Log in to ghcr.io
         if: github.event_name != 'pull_request'
