@@ -548,6 +548,72 @@ def _ensure_writable(account: MailAccount, action: str) -> None:
         raise error
 
 
+_SEND_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _denied(message: str) -> ToolError:
+    error = ToolError(message)
+    error.activity_status = "denied"
+    return error
+
+
+def _ensure_may_send(account: MailAccount, recipients: list[str]) -> None:
+    """The sending guardrails, in order: connector, mailbox, recipients, limits.
+
+    Each refusal says what to change in the web UI; nothing is sent.
+    """
+    if _MULTITENANT and STORE is not None:
+        token = get_access_token()
+        connection = STORE.get_connection_by_client_id(token.client_id) if token else None
+        if connection is not None and not connection.can_send:
+            raise _denied(
+                f"The connector {connection.label!r} is not allowed to send mail, so "
+                "nothing was sent. save_draft still works; the owner can allow "
+                "sending on the connector's page in the web UI."
+            )
+    if account.drafts_only:
+        raise _denied(
+            f"{account.address} is set to drafts only, so nothing was sent. Save "
+            "the message with save_draft for the owner to send."
+        )
+    refused = [r for r in recipients if not account.recipient_allowed(r)]
+    if refused:
+        raise _denied(
+            f"{account.address} may only send to "
+            f"{', '.join(account.allowed_recipients)}; not to {', '.join(refused)}. "
+            "Nothing was sent."
+        )
+    if STORE is None:
+        return
+    now = time.time()
+    for limit, window, what in (
+        (account.send_limit_minute, 60, "a minute"),
+        (account.send_limit_day, 86400, "a day"),
+    ):
+        if limit and STORE.sends_since(account.account_id, now - window) >= limit:
+            raise _denied(
+                f"{account.address} has reached its limit of {limit} message(s) "
+                f"{what}, so nothing was sent. Try again later, or raise the limit "
+                "in the web UI."
+            )
+
+
+async def _send(
+    account: MailAccount, payload: bytes, recipients: list[str], *, sender: str
+) -> Any:
+    """Check the guardrails, send, and count the message, one at a time per mailbox."""
+    lock = _SEND_LOCKS.setdefault(account.account_id, asyncio.Lock())
+    async with lock:
+        _ensure_may_send(account, recipients)
+        result = await smtp_client.send(account, payload, recipients, sender=sender)
+        if STORE is not None:
+            try:
+                await STORE.record_send(account.account_id)
+            except Exception:  # the message is gone: never report it as failed
+                logger.exception("Could not count a sent message")
+        return result
+
+
 def _limit(limit: int) -> int:
     """A result count: 0 means none, a negative one is a mistake worth saying."""
     if limit < 0:
@@ -1184,6 +1250,7 @@ async def send_message(
             attachments=attachments,
             from_address=from_address,
         )
+        _ensure_may_send(mail_account, outgoing.recipients)
         if dry_run:
             return _send_preview(
                 mail_account,
@@ -1194,7 +1261,7 @@ async def send_message(
                 body=body,
                 attachments=len(attachments or []),
             )
-        result = await smtp_client.send(
+        result = await _send(
             mail_account,
             outgoing.as_bytes(),
             outgoing.recipients,
@@ -1260,6 +1327,7 @@ async def reply_message(
             quote_original=quote_original,
             from_address=from_address,
         )
+        _ensure_may_send(mail_account, outgoing.recipients)
         if dry_run:
             return _send_preview(
                 mail_account,
@@ -1270,7 +1338,7 @@ async def reply_message(
                 body=body,
                 attachments=len(attachments or []),
             )
-        result = await smtp_client.send(
+        result = await _send(
             mail_account,
             outgoing.as_bytes(),
             outgoing.recipients,
@@ -1337,6 +1405,7 @@ async def forward_message(
             attach_original=attach_original,
             from_address=from_address,
         )
+        _ensure_may_send(mail_account, outgoing.recipients)
         if dry_run:
             return _send_preview(
                 mail_account,
@@ -1347,7 +1416,7 @@ async def forward_message(
                 body=body,
                 attachments=1 if attach_original else 0,
             )
-        result = await smtp_client.send(
+        result = await _send(
             mail_account,
             outgoing.as_bytes(),
             outgoing.recipients,
@@ -1738,6 +1807,7 @@ async def send_draft(
         original = parse_message(await client.fetch_raw(folder, uid))
         payload, recipients, envelope_from = prepare_for_sending(original)
         sender = mail_account.resolve_sender(envelope_from or None)
+        _ensure_may_send(mail_account, recipients)
         if dry_run:
             return _send_preview(
                 mail_account,
@@ -1753,7 +1823,7 @@ async def send_draft(
                 body=original.body,
                 attachments=len(original.attachments),
             )
-        result = await smtp_client.send(mail_account, payload, recipients, sender=sender)
+        result = await _send(mail_account, payload, recipients, sender=sender)
         # From here on the message is sent: nothing below may turn that into an
         # error, or the agent would send it a second time.
         saved, save_problem = "", ""

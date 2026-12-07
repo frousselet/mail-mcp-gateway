@@ -289,6 +289,7 @@ def _connection_view(
         "connection_id": connection.connection_id,
         "client_id": connection.client_id,
         "label": connection.label,
+        "can_send": connection.can_send,
         "mcp_url": connector_mcp_url(base_url, connection.connection_id),
         "redirect_uris": _redirect_uris(),
         "accounts": [
@@ -302,6 +303,7 @@ def _connection_view(
                 "auth": account.auth,
                 "sends_as": account.sending_identities(),
                 "read_only": account.read_only,
+                "drafts_only": account.drafts_only,
                 "index": _index_view(account),
                 "is_default": account.account_id == connection.default_account_id,
             }
@@ -329,6 +331,8 @@ NOTICES = {
     "connector_deleted": "Connector deleted. Any agent using it has lost access.",
     "connector_renamed": "Connector renamed. The agent keeps its access.",
     "default_changed": "Default account changed.",
+    "sending_allowed": "This connector may now send mail, within each mailbox's limits.",
+    "sending_stopped": "This connector may no longer send mail. Drafts still work.",
     "mailbox_updated": "Mailbox updated. The agent uses the new settings from its next call.",
     "calendar_updated": "Calendar updated. The agent uses the new settings from its next call.",
     "passkey_removed": "Passkey removed.",
@@ -1081,6 +1085,12 @@ def _account_from_form(form: Any) -> MailAccount:
         except ValueError:
             return default
 
+    def count(name: str) -> int:
+        try:
+            return max(0, int(field(name) or 0))
+        except ValueError:
+            return 0
+
     return MailAccount(
         address=field("address"),
         from_name=field("from_name"),
@@ -1102,6 +1112,10 @@ def _account_from_form(form: Any) -> MailAccount:
         oauth_tenant=field("oauth_tenant", "common"),
         verify_ssl=bool(form.get("verify_ssl")),
         read_only=bool(form.get("read_only")),
+        drafts_only=bool(form.get("drafts_only")),
+        allowed_recipients=field("allowed_recipients"),
+        send_limit_day=count("send_limit_day"),
+        send_limit_minute=count("send_limit_minute"),
         index=bool(form.get("index")),
         index_attachments=bool(form.get("index_attachments")),
     )
@@ -1187,6 +1201,10 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "oauth_tenant": box.oauth_tenant or "common",
         "verify_ssl": box.verify_ssl,
         "read_only": box.read_only,
+        "drafts_only": box.drafts_only,
+        "allowed_recipients": ", ".join(box.allowed_recipients),
+        "send_limit_day": box.send_limit_day,
+        "send_limit_minute": box.send_limit_minute,
         "index": box.index,
         "index_attachments": box.index_attachments,
     }
@@ -1337,6 +1355,29 @@ async def mailbox_default(request: Request) -> Response:
     if store and connection_id and account_id:
         await store.set_default_account(connection_id, account_id, owner_id=uid)
     return _redirect("/connectors", "default_changed")
+
+
+@mcp.custom_route("/connections/{connection_id}/sending", methods=["POST"])
+async def connection_sending(request: Request) -> Response:
+    """Allow or stop sending for a whole connector."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection_id = request.path_params["connection_id"]
+    allowed = str(form.get("allow", "")) == "1"
+    if store is None or not await store.set_can_send(connection_id, allowed, owner_id=uid):
+        return await _dashboard(request, error="That connector no longer exists.")
+    logger.info(
+        "User %s %s sending for connector %s",
+        uid,
+        "allowed" if allowed else "stopped",
+        connection_id,
+    )
+    return _redirect("/connectors", "sending_allowed" if allowed else "sending_stopped")
 
 
 @mcp.custom_route("/calendars/default", methods=["POST"])

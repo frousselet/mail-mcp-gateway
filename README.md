@@ -57,6 +57,26 @@ Outgoing mail is copied to the Sent folder, replies keep `In-Reply-To` and
 `References` so threads hold together, and a mailbox can be attached
 **read-only** so an agent can read it but never send, move or delete.
 
+### Sending guardrails
+
+Before anything goes out, four checks, in this order:
+
+1. **The connector may send.** A new connector starts with sending off
+   (*Allow sending* on its card turns it on); drafts still work. Connectors
+   made before this setting existed keep sending.
+2. **The mailbox is not drafts only.** A drafts-only mailbox lets the agent
+   write drafts, never send them.
+3. **Every recipient is allowed.** A mailbox can list the addresses and
+   domains (`@example.com`) mail may go to; To, Cc and Bcc must all match.
+   Empty means anyone.
+4. **The mailbox is under its limits**, per day and per minute (`0`: no
+   limit). A new mailbox's form proposes 50 a day and 5 a minute; mailboxes
+   added before keep no limit until you set one. Messages are counted in the
+   store, so a restart does not reset them.
+
+A refusal sends nothing and says what to change; `dry_run=true` goes through
+the same checks, so a preview never promises a message that would be refused.
+
 ### Sending as another address
 
 The address you sign in with is not always the address you write from. An
@@ -480,7 +500,9 @@ picks the one to act on.
   become code execution. Destructive actions are confirmed on a server-rendered
   page rather than by a `confirm()` dialog.
 - A mailbox can be attached read-only, which is enforced before anything is
-  composed, sent or written.
+  composed, sent or written. Sending also needs the connector's permission,
+  a mailbox that is not drafts only, allowed recipients and room under the
+  limits (see *Sending guardrails*).
 - The full-text index (off by default, per mailbox) is the only place the
   gateway keeps mail content. It sits in memory; on disk there is only an
   AES-256-GCM snapshot under a key derived from the store's key, written with

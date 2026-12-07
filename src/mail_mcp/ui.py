@@ -177,10 +177,12 @@ def _badge(text: str, kind: str) -> str:
     return f'<span class="badge badge-{esc(kind)}">{esc(text)}</span>'
 
 
-def access_badge(read_only: bool) -> str:
+def access_badge(read_only: bool, drafts_only: bool = False) -> str:
     """Say in words what the agent may do; never colour alone."""
     if read_only:
         return _badge("Read only", "read")
+    if drafts_only:
+        return _badge("Drafts only", "read")
     return _badge("Can send and delete", "write")
 
 
@@ -434,7 +436,8 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             + _meta([("IMAP", box["imap"]), ("SMTP", box["smtp"]), ("Sign-in", box["auth"])])
             + (f'<p class="note">{esc(box["index"])}</p>' if box.get("index") else "")
             + "</td>"
-            f'<td><span class="label">Access</span>{access_badge(box["read_only"])}</td>'
+            f'<td><span class="label">Access</span>'
+            f'{access_badge(box["read_only"], box.get("drafts_only", False))}</td>'
             f'<td><span class="label">Default</span>{default}</td>'
             '<td><div class="actions">'
             f'<a class="btn small secondary" href="/mailboxes/edit?connection_id='
@@ -522,12 +525,22 @@ def _connector_card(connection: dict[str, Any]) -> str:
         else ""
     )
     connection_id = esc(connection["connection_id"])
+    can_send = connection.get("can_send", True)
+    sending = (
+        _badge("Can send mail", "write") if can_send else _badge("Sending off", "read")
+    )
+    sending_toggle = (
+        f'<form method="post" action="/connections/{connection_id}/sending">'
+        f'{_hidden({"allow": "0" if can_send else "1"})}'
+        f'<button class="small secondary" data-busy="Saving">'
+        f'{"Stop sending" if can_send else "Allow sending"}</button></form>'
+    )
 
     return f"""
 <section class="sheet connector" aria-labelledby="c-{connection_id}">
   <div class="sheet-head">
     <h2 id="c-{connection_id}">{esc(connection['label'] or 'Connector')}</h2>
-    <div class="vitals">{spark}<span>{esc(summary)}</span>{used}</div>
+    <div class="vitals">{spark}<span>{esc(summary)}</span>{used}{sending}</div>
   </div>
   <div class="connector-body">
     {unfinished}
@@ -539,6 +552,7 @@ def _connector_card(connection: dict[str, Any]) -> str:
     <a class="btn small secondary" href="/connections/{connection_id}/calendar">Add a calendar</a>
     <a class="btn small secondary" href="/connections/{connection_id}/credentials">Connection details</a>
     <a class="btn small secondary" href="/connections/{connection_id}/rename">Rename</a>
+    {sending_toggle}
     <form method="get" action="/connections/remove" class="push">
       {_hidden({"connection_id": connection["connection_id"]})}
       <button class="small danger">Delete connector</button>
@@ -1199,6 +1213,29 @@ def mailbox_form_page(
       <span><strong>Read only.</strong> The agent can read and search this mailbox,
       but never send, move or delete. Leave this off and it can do all of that.</span>
     </label>
+    <label class="check" for="drafts_only">
+      <input type="checkbox" id="drafts_only" name="drafts_only" value="1"{_checked(values, "drafts_only")}>
+      <span><strong>Drafts only.</strong> The agent can write drafts but never send
+      them: you send them yourself.</span>
+    </label>
+  </fieldset>
+
+  <fieldset class="scope">
+    <legend>Sending limits</legend>
+    <label class="field" for="allowed_recipients">Allowed recipients<span class="hint">Optional.
+      Addresses or domains (@example.com), comma-separated. Every recipient, Cc and
+      Bcc included, must match one. Empty: anyone.</span>
+      <input id="allowed_recipients" name="allowed_recipients" autocomplete="off"
+      placeholder="@your-domain.com, friend@example.com"
+      value="{_value(values, 'allowed_recipients')}"></label>
+    <div class="grid">
+      <label class="field" for="send_limit_day">Messages a day<span class="hint">0: no
+        limit.</span><input id="send_limit_day" name="send_limit_day" type="number"
+        min="0" inputmode="numeric" value="{_value(values, 'send_limit_day', '50')}"></label>
+      <label class="field" for="send_limit_minute">Messages a minute<span class="hint">0: no
+        limit.</span><input id="send_limit_minute" name="send_limit_minute" type="number"
+        min="0" inputmode="numeric" value="{_value(values, 'send_limit_minute', '5')}"></label>
+    </div>
   </fieldset>
 
   <fieldset class="scope">

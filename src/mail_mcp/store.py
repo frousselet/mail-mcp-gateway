@@ -146,6 +146,9 @@ class Connection:
     default_calendar_id: str = ""
     created_at: int = 0
     revision: int = 0
+    # Whether the agent may send mail through this connector at all. New
+    # connectors start without it; those made before it existed keep sending.
+    can_send: bool = True
 
     def account_set(self) -> AccountSet:
         return AccountSet(
@@ -498,6 +501,7 @@ class ConnectionStore:
                 "default_calendar_id": "",
                 "created_at": int(time.time()),
                 "revision": 0,
+                "can_send": False,
             }
             self._data["connections"][connection_id] = record
             await self._save()
@@ -531,6 +535,7 @@ class ConnectionStore:
             default_calendar_id=record.get("default_calendar_id", ""),
             created_at=record.get("created_at", 0),
             revision=record.get("revision", 0),
+            can_send=bool(record.get("can_send", True)),
         )
 
     def get_connection(self, connection_id: str) -> Connection | None:
@@ -601,6 +606,36 @@ class ConnectionStore:
             record["label"] = label
             await self._save()
             return True
+
+    async def set_can_send(
+        self, connection_id: str, allowed: bool, owner_id: str | None = None
+    ) -> bool:
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return False
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return False
+            record["can_send"] = bool(allowed)
+            await self._save()
+            return True
+
+    # --- messages sent, for the sending limits ---
+
+    def sends_since(self, account_id: str, since: float) -> int:
+        """How many messages this mailbox sent since ``since`` (a timestamp)."""
+        stamps = self._data.get("sends", {}).get(account_id, [])
+        return sum(1 for stamp in stamps if stamp >= since)
+
+    async def record_send(self, account_id: str, at: float | None = None) -> None:
+        """Note one message sent; only the last day is kept."""
+        now = time.time() if at is None else at
+        async with self._lock:
+            sends = self._data.setdefault("sends", {})
+            stamps = [stamp for stamp in sends.get(account_id, []) if stamp > now - 86400]
+            stamps.append(now)
+            sends[account_id] = stamps
+            await self._save()
 
     # --- mailboxes inside a connection ---
 
