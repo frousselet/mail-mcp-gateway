@@ -94,7 +94,7 @@ async def test_tool_calls_show_up_in_the_view(
     assert "Logged connector" in body
     assert "ada@example.test" in body
     assert "Succeeded" in body and "Failed" in body
-    assert "<b>3</b><span>recorded calls</span>" in body
+    assert '<dt>Recorded calls</dt><dd class="figure-value">3</dd>' in body
 
 
 async def test_filters_narrow_the_view(client, connection, activity_log, monkeypatch):

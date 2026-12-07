@@ -168,7 +168,9 @@ index holds, what is left to read and when it last ran.
 ## Dashboard
 
 The home page answers two questions: is everything working, and what have the
-agents been doing? It opens on a one-line verdict, then five figures (calls in
+agents been doing? It opens on a one-line verdict, stamped with a postmark that
+carries the date and time it was drawn (violet when all is well, red when
+something failed), then five figures (calls in
 the last 24 hours against the day before, calls over the fortnight, success
 rate, typical response time, accounts reachable), the calls per day with
 failures stacked on top, and side by side what needs attention (an unfinished
@@ -181,6 +183,14 @@ it was last used. The most used tools and the busiest accounts close the page.
 Managing connectors (credentials, mailboxes, calendars, deletion) lives on
 `/connectors`. A first visit, with nothing created yet, gets a three-step guide
 and the form to create the first connector instead.
+
+The interface follows the system's light or dark setting and works down to a
+phone's width. Its typeface is
+[Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next),
+with its Mono companion for hosts, tool names and credentials: it keeps 0 and O,
+1, l and I apart, which matters on a page of client IDs and secrets you copy by
+eye. Both are served by the gateway itself (`src/mail_mcp/fonts/`, SIL Open
+Font License), so the strict Content-Security-Policy needs no outside origin.
 
 ## Activity log
 

@@ -12,6 +12,7 @@
 - ``/account``                    the signed-in user's passkeys
 - ``/discover`` / ``/test``       look up provider settings, probe IMAP+SMTP
 - ``/assets/app.css`` ``.js``     the stylesheet and script, so no HTML is inline
+- ``/assets/fonts/<name>``        the two typefaces the stylesheet loads
 - ``/mcp``                        the shared, OAuth-protected MCP endpoint
 - ``/authorize`` ``/token`` ``/.well-known/oauth-*``   the OAuth 2.1 server
 
@@ -1561,7 +1562,9 @@ async def oauth_protected_resource_metadata(request: Request) -> JSONResponse:
 # ---------------------------------------------------------------------------
 
 
-def _asset(content: str, media_type: str, version: str, request: Request) -> Response:
+def _asset(
+    content: str | bytes, media_type: str, version: str, request: Request
+) -> Response:
     """Serve an asset with a long cache, keyed by the hash in its URL."""
     if request.headers.get("if-none-match") == f'"{version}"':
         return Response(status_code=304)
@@ -1585,6 +1588,16 @@ async def app_js(request: Request) -> Response:
     return _asset(
         assets.APP_JS, "text/javascript; charset=utf-8", assets.JS_VERSION, request
     )
+
+
+@mcp.custom_route("/assets/fonts/{name}", methods=["GET"])
+async def app_font(request: Request) -> Response:
+    """The typefaces, looked up by exact name: the path never reaches the disk."""
+    name = request.path_params["name"]
+    font = assets.FONTS.get(name)
+    if font is None:
+        return Response(status_code=404)
+    return _asset(font, "font/woff2", assets.FONT_VERSIONS[name], request)
 
 
 # ---------------------------------------------------------------------------

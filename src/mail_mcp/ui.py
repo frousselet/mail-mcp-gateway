@@ -63,12 +63,17 @@ def page(
     nav: str = "",
     after: str = "",
     wide: bool = False,
+    email: str = "",
+    current: str = "",
 ) -> str:
     """Wrap a body in the document shell.
 
     ``title`` names the page: seven tabs called "Mail MCP Gateway" are no help
-    to anyone halfway through setup.
+    to anyone halfway through setup. ``email`` is the signed-in user: with it
+    the masthead carries the navigation, without it the page is drawn as the
+    outside of the envelope (sign-in, sign-up, a refused request).
     """
+    outside = not email
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -77,8 +82,9 @@ def page(
 <link rel="stylesheet" href="/assets/app.css?v={CSS_VERSION}">
 <script src="/assets/app.js?v={JS_VERSION}" defer></script>
 </head>
-<body{f' data-after="{esc(after)}"' if after else ""}>
+<body class="{'outside' if outside else 'inside'}"{f' data-after="{esc(after)}"' if after else ""}>
 <a class="skip" href="#main">Skip to content</a>
+{_with_csrf(_masthead(email, current))}
 <div class="shell{' shell-wide' if wide else ''}">
 {_with_csrf(nav)}
 <main id="main">
@@ -88,30 +94,72 @@ def page(
 </body></html>"""
 
 
-def _header(title: str, email: str = "", current: str = "") -> str:
-    """The page heading, plus the signed-in navigation when there is a session."""
+def _mark() -> str:
+    """The product mark: a postmark ring and its cancellation lines."""
+    return (
+        '<svg class="mark" viewBox="0 0 48 28" aria-hidden="true" focusable="false">'
+        '<circle cx="14" cy="14" r="12.5" fill="none" stroke="currentColor" stroke-width="2.2"/>'
+        '<circle cx="14" cy="14" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/>'
+        '<path d="M23 8.5q4-3 8 0t8 0t8 0M23 14q4-3 8 0t8 0t8 0M23 19.5q4-3 8 0t8 0t8 0" '
+        'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+        "</svg>"
+    )
+
+
+def _masthead(email: str = "", current: str = "") -> str:
+    """The product name, and the navigation once someone is signed in."""
+    brand = f'<a class="brand" href="/">{_mark()}<span>{PRODUCT}</span></a>'
     if not email:
-        return f'<header class="top"><h1>{esc(title)}</h1></header>'
+        return f'<header class="masthead"><div class="masthead-in">{brand}</div></header>'
 
     def link(href: str, text: str, key: str) -> str:
         mark = ' aria-current="page"' if key == current else ""
         return f'<a href="{esc(href)}"{mark}>{esc(text)}</a>'
 
-    return f"""<header class="top">
-  <h1>{esc(title)}</h1>
+    return f"""<header class="masthead"><div class="masthead-in">
+  {brand}
+  <nav class="main" aria-label="Main">
+    {link("/", "Dashboard", "home")}
+    {link("/connectors", "Connectors", "connectors")}
+    {link("/logs", "Activity", "logs")}
+    {link("/account", "Passkeys", "account")}
+  </nav>
   <div class="who">
-    <nav class="main" aria-label="Main">
-      {link("/", "Dashboard", "home")}
-      {link("/connectors", "Connectors", "connectors")}
-      {link("/logs", "Activity", "logs")}
-      {link("/account", "Passkeys", "account")}
-      <form method="post" action="/logout" class="inline">
-        <button type="submit" class="linklike">Sign out</button>
-      </form>
-    </nav>
-    {esc(email)}
+    <span class="who-email">{esc(email)}</span>
+    <form method="post" action="/logout" class="inline">
+      <button type="submit" class="linklike">Sign out</button>
+    </form>
   </div>
-</header>"""
+</div></header>"""
+
+
+def _header(title: str, aside: str = "") -> str:
+    """The page heading, with an optional action beside it."""
+    return f'<div class="page-head"><h1>{esc(title)}</h1>{aside}</div>'
+
+
+def _postmark(now: float) -> str:
+    """The dashboard's stamp: the day, the month and the time it was drawn.
+
+    Printed in the server's clock, then rewritten in the reader's own by the
+    script (``data-ts-part``), the same way the activity log localises times.
+    """
+    import time as _time
+
+    moment = _time.localtime(now)
+    stamp = esc(f"{now:.0f}")
+    return f"""<svg class="postmark" viewBox="0 0 140 140" aria-hidden="true" focusable="false">
+  <defs>
+    <path id="pm-top" d="M 23 70 A 47 47 0 0 1 117 70"/>
+    <path id="pm-bottom" d="M 13 70 A 57 57 0 0 0 127 70"/>
+  </defs>
+  <circle cx="70" cy="70" r="66" fill="none" stroke="currentColor" stroke-width="3.2"/>
+  <circle cx="70" cy="70" r="40" fill="none" stroke="currentColor" stroke-width="1.6"/>
+  <text class="pm-ring" text-anchor="middle"><textPath href="#pm-top" startOffset="50%">{PRODUCT}</textPath></text>
+  <text class="pm-ring" text-anchor="middle"><textPath href="#pm-bottom" startOffset="50%" data-ts="{stamp}" data-ts-part="time">{_time.strftime("%H:%M", moment)}</textPath></text>
+  <text class="pm-day" x="70" y="76" text-anchor="middle" data-ts="{stamp}" data-ts-part="day">{_time.strftime("%d", moment)}</text>
+  <text class="pm-month" x="70" y="95" text-anchor="middle" data-ts="{stamp}" data-ts-part="month">{_time.strftime("%b %Y", moment)}</text>
+</svg>"""
 
 
 def _notice(message: str, kind: str = "info") -> str:
@@ -158,7 +206,7 @@ SECURITY_CHOICES = [("ssl", "SSL/TLS"), ("starttls", "STARTTLS"), ("none", "None
 def register_page(*, invite_required: bool = False, signed_in: bool = False) -> str:
     """Create the first account, or add a passkey to the one you have."""
     code_field = (
-        '<label for="code">Invite code<span class="hint">This gateway asks for one '
+        '<label class="field" for="code">Invite code<span class="hint">This gateway asks for one '
         'before it will create an account.</span>'
         '<input id="code" name="code" autocomplete="off" required></label>'
         if invite_required
@@ -171,7 +219,7 @@ def register_page(*, invite_required: bool = False, signed_in: bool = False) -> 
         )
         button = "Add a passkey"
         email_field = (
-            '<label for="email">Email<span class="hint">The account this passkey '
+            '<label class="field" for="email">Email<span class="hint">The account this passkey '
             "signs in to.</span>"
             '<input id="email" name="email" type="email" autocomplete="username webauthn" '
             'required></label>'
@@ -183,7 +231,7 @@ def register_page(*, invite_required: bool = False, signed_in: bool = False) -> 
         )
         button = "Create my passkey"
         email_field = (
-            '<label for="email">Email<span class="hint">Only used to tell your '
+            '<label class="field" for="email">Email<span class="hint">Only used to tell your '
             "accounts apart. It is never contacted.</span>"
             '<input id="email" type="email" name="email" required '
             'autocomplete="username webauthn" placeholder="you@example.com"></label>'
@@ -192,11 +240,11 @@ def register_page(*, invite_required: bool = False, signed_in: bool = False) -> 
     body = f"""
 {_header("Add a passkey" if signed_in else "Create your account")}
 {intro}
-<p id="err" class="status" role="alert"></p>
-<div class="card">
+<div class="sheet">
   {email_field}
   {code_field}
-  <p><button type="button" data-action="register">{esc(button)}</button></p>
+  <p id="err" class="status" role="alert"></p>
+  <div class="form-foot"><button type="button" data-action="register">{esc(button)}</button></div>
 </div>
 {"" if signed_in else '<p class="muted">Already set up? <a href="/login">Sign in</a>.</p>'}
 """
@@ -216,9 +264,9 @@ def login_page(*, signup_open: bool = True) -> str:
     body = f"""
 {_header("Sign in")}
 <p class="muted">Use the passkey you created when you set this gateway up.</p>
-<p id="err" class="status" role="alert"></p>
-<div class="card">
-  <p><button type="button" data-action="login">Sign in with a passkey</button></p>
+<div class="sheet">
+  <p id="err" class="status" role="alert"></p>
+  <div class="form-foot"><button type="button" data-action="login">Sign in with a passkey</button></div>
 </div>
 {signup}
 """
@@ -231,7 +279,7 @@ def signup_closed_page() -> str:
 {_header("Sign-up is closed")}
 <p>This gateway already has its account, and it does not take new ones.</p>
 <p class="muted">The operator can open sign-up with <code>MAIL_OPEN_REGISTRATION=1</code>.</p>
-<p><a href="/login">Sign in</a></p>
+<div class="form-foot"><a class="btn" href="/login">Sign in</a></div>
 """
     return page(body, title="Sign-up is closed")
 
@@ -245,17 +293,17 @@ def account_page(
             f"<tr>"
             f'<td><span class="label">Added</span>'
             f'<span data-ts="{esc(credential["created_at"])}">{esc(credential["added"])}</span></td>'
-            f'<td><span class="label">Identifier</span><code>{esc(credential["short_id"])}</code></td>'
-            f'<td><span class="label">Last used</span>{esc(credential["last_used"])}</td>'
+            f'<td><span class="label">Identifier</span><span class="mono">{esc(credential["short_id"])}</span></td>'
+            f'<td><span class="label">Last used</span>{esc(credential["last_used"] or "Never")}</td>'
             f"<td>"
             + (
                 '<span class="muted small-text">Your only passkey</span>'
                 if len(credentials) == 1
                 else (
-                    '<form method="post" action="/account/passkeys/delete">'
+                    '<div class="actions"><form method="post" action="/account/passkeys/delete">'
                     f'<input type="hidden" name="credential_id" value="{esc(credential["credential_id"])}">'
                     '<button class="small danger" data-busy="Removing">Remove</button>'
-                    "</form>"
+                    "</form></div>"
                 )
             )
             + "</td></tr>"
@@ -293,15 +341,14 @@ def account_page(
     )
 
     body = f"""
-{_header("Passkeys", email, "account")}
+{_header("Passkeys", '<a class="btn" href="/register">Add a passkey</a>')}
 {warning}
-<div class="card">
-  <div class="card-head"><h2>Your passkeys</h2>
-    <a class="btn small" href="/register">Add a passkey</a></div>
+<section class="sheet" aria-labelledby="keys">
+  <div class="sheet-head"><h2 id="keys">Your passkeys</h2></div>
   {table}
-</div>
-<h2>This account</h2>
-<div class="card">
+</section>
+<div class="section-head"><h2>This account</h2></div>
+<div class="sheet">
   <dl class="kv">
     <dt>Email</dt><dd>{esc(email)}</dd>
   </dl>
@@ -310,7 +357,7 @@ def account_page(
   working, because they hold their own OAuth credentials.</p>
 </div>
 """
-    return page(body, title="Passkeys", nav="")
+    return page(body, title="Passkeys", email=email, current="account")
 
 
 # ---------------------------------------------------------------------------
@@ -318,12 +365,22 @@ def account_page(
 # ---------------------------------------------------------------------------
 
 
+def _meta(pairs: list[tuple[str, str]]) -> str:
+    """Short facts about one row, each with its name, instead of a dotted string."""
+    items = "".join(
+        f'<div><dt>{esc(name)}</dt><dd class="mono">{esc(value)}</dd></div>'
+        for name, value in pairs
+        if value
+    )
+    return f'<dl class="meta">{items}</dl>' if items else ""
+
+
 def _mailbox_rows(connection: dict[str, Any]) -> str:
     rows = []
     for box in connection["accounts"]:
         sends_as = box.get("sends_as") or [box["address"]]
         identity = (
-            f'<div class="muted small-text">Sends as {esc(", ".join(sends_as))}</div>'
+            f'<p class="note">Sends as {esc(", ".join(sends_as))}</p>'
             if len(sends_as) > 1 or sends_as[0] != box["address"]
             else ""
         )
@@ -340,13 +397,8 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             "<tr>"
             f'<td><span class="label">Mailbox</span><strong>{esc(box["address"])}</strong>'
             f"{identity}"
-            f'<div class="muted small-text">{esc(box["imap"])} &middot; {esc(box["smtp"])}'
-            f' &middot; {esc(box["auth"])}</div>'
-            + (
-                f'<div class="muted small-text">{esc(box["index"])}</div>'
-                if box.get("index")
-                else ""
-            )
+            + _meta([("IMAP", box["imap"]), ("SMTP", box["smtp"]), ("Sign-in", box["auth"])])
+            + (f'<p class="note">{esc(box["index"])}</p>' if box.get("index") else "")
             + "</td>"
             f'<td><span class="label">Access</span>{access_badge(box["read_only"])}</td>'
             f'<td><span class="label">Default</span>{default}</td>'
@@ -380,12 +432,12 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
     rows = "".join(
         "<tr>"
         f'<td><span class="label">Calendar account</span><strong>{esc(calendar["address"])}</strong>'
-        f'<div class="muted small-text">{esc(calendar["url"])} &middot; '
-        f'{esc(calendar["timezone"])}</div></td>'
+        + _meta([("CalDAV", calendar["url"]), ("Timezone", calendar["timezone"])])
+        + "</td>"
         f'<td><span class="label">Access</span>{access_badge(calendar["read_only"])}</td>'
-        f'<td><form method="get" action="/calendars/remove">'
+        f'<td><div class="actions"><form method="get" action="/calendars/remove">'
         f'{_hidden({"connection_id": connection["connection_id"], "calendar_id": calendar["account_id"]})}'
-        '<button class="small danger">Remove</button></form></td>'
+        '<button class="small danger">Remove</button></form></div></td>'
         "</tr>"
         for calendar in calendars
     )
@@ -401,7 +453,7 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
 def _connector_card(connection: dict[str, Any]) -> str:
     activity = connection.get("activity") or {}
     if activity.get("last_used"):
-        used = f'<span class="muted small-text">Last used {esc(activity["last_used"])}</span>'
+        used = f'<span>Last used {esc(activity["last_used"])}</span>'
     else:
         used = _badge("Never used", "idle")
     series = activity.get("series") or []
@@ -420,7 +472,7 @@ def _connector_card(connection: dict[str, Any]) -> str:
         counts.append(f"{mailboxes} mailbox" + ("es" if mailboxes > 1 else ""))
     if calendars:
         counts.append(f"{calendars} calendar" + ("s" if calendars > 1 else ""))
-    summary = ", ".join(counts) or "nothing attached yet"
+    summary = ", ".join(counts) or "Nothing attached yet"
 
     unfinished = (
         _notice(
@@ -431,21 +483,24 @@ def _connector_card(connection: dict[str, Any]) -> str:
         if not connection["accounts"] and not connection.get("calendars")
         else ""
     )
+    connection_id = esc(connection["connection_id"])
 
     return f"""
-<section class="card" aria-labelledby="c-{esc(connection['connection_id'])}">
-  <div class="card-head">
-    <h2 id="c-{esc(connection['connection_id'])}">{esc(connection['label'] or 'Connector')}</h2>
-    <span class="muted small-text">{spark} {esc(summary)} &middot; {used}</span>
+<section class="sheet connector" aria-labelledby="c-{connection_id}">
+  <div class="sheet-head">
+    <h2 id="c-{connection_id}">{esc(connection['label'] or 'Connector')}</h2>
+    <div class="vitals">{spark}<span>{esc(summary)}</span>{used}</div>
   </div>
-  {unfinished}
-  {_mailbox_rows(connection)}
-  {_calendar_rows(connection)}
-  <div class="actions">
-    <a class="btn small" href="/connections/{esc(connection['connection_id'])}">Add a mailbox</a>
-    <a class="btn small secondary" href="/connections/{esc(connection['connection_id'])}/calendar">Add a calendar</a>
-    <a class="btn small secondary" href="/connections/{esc(connection['connection_id'])}/credentials">Connection details</a>
-    <form method="get" action="/connections/remove">
+  <div class="connector-body">
+    {unfinished}
+    {_mailbox_rows(connection)}
+    {_calendar_rows(connection)}
+  </div>
+  <div class="connector-foot actions">
+    <a class="btn small" href="/connections/{connection_id}">Add a mailbox</a>
+    <a class="btn small secondary" href="/connections/{connection_id}/calendar">Add a calendar</a>
+    <a class="btn small secondary" href="/connections/{connection_id}/credentials">Connection details</a>
+    <form method="get" action="/connections/remove" class="push">
       {_hidden({"connection_id": connection["connection_id"]})}
       <button class="small danger">Delete connector</button>
     </form>
@@ -455,7 +510,7 @@ def _connector_card(connection: dict[str, Any]) -> str:
 
 def _new_connector_form() -> str:
     gate = (
-        '<label for="onboard_code">Invite code<input id="onboard_code" '
+        '<label class="field" for="onboard_code">Invite code<input id="onboard_code" '
         'name="onboard_code" required autocomplete="off"></label>'
         if _invite_required()
         else ""
@@ -463,9 +518,11 @@ def _new_connector_form() -> str:
     return f"""
   <form method="post" action="/connections/new">
     {gate}
-    <label for="label">Name<input id="label" name="label" required
-      autocomplete="off" placeholder="Claude on my laptop"></label>
-    <p><button type="submit" data-busy="Creating">Create connector</button></p>
+    <div class="row">
+      <label class="field" for="label">Name<input id="label" name="label" required
+        autocomplete="off" placeholder="Claude on my laptop"></label>
+      <button type="submit" data-busy="Creating">Create connector</button>
+    </div>
   </form>"""
 
 
@@ -481,7 +538,7 @@ def connectors_page(
         "".join(_connector_card(connection) for connection in connections)
         if connections
         else """
-<div class="card">
+<div class="sheet">
   <p><strong>No connector yet.</strong></p>
   <p class="muted">A connector is one connection for one agent. It carries the
   mailboxes and calendars that agent may use, and its own credentials, so you
@@ -490,18 +547,18 @@ def connectors_page(
     )
 
     body = f"""
-{_header("Connectors", email, "connectors")}
+{_header("Connectors", '<a class="btn secondary" href="#new">New connector</a>' if connections else "")}
 {_notice(error, "error")}{_notice(notice, "ok")}
 {cards}
 
-<h2>New connector</h2>
-<div class="card">
+<div class="section-head"><h2 id="new">New connector</h2></div>
+<div class="sheet">
   <p class="muted">Give it a name you will recognise later. One connector per
   agent, or per purpose, keeps revoking simple.</p>
   {_new_connector_form()}
 </div>
 """
-    return page(body, title="Connectors")
+    return page(body, title="Connectors", email=email, current="connectors")
 
 
 # ---------------------------------------------------------------------------
@@ -534,10 +591,11 @@ def connector_health(connection: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def _kpi(label: str, value: str, note: str = "") -> str:
-    note_html = f'<span class="kpi-note">{esc(note)}</span>' if note else ""
+    """One box of the figures strip: caption, figure, and what it compares to."""
+    note_html = f'<dd class="figure-note">{esc(note)}</dd>' if note else ""
     return (
-        f'<div class="kpi"><span class="kpi-label">{esc(label)}</span>'
-        f'<span class="kpi-value">{esc(value)}</span>'
+        f'<div class="figure"><dt>{esc(label)}</dt>'
+        f'<dd class="figure-value">{esc(value)}</dd>'
         f"{note_html}</div>"
     )
 
@@ -577,17 +635,17 @@ def home_page(
   custom connector). Every call it makes then shows up here.</li>
 </ol>"""
         body = f"""
-{_header("Dashboard", email, "home")}
+{_header("Get started")}
 {_notice(notice, "ok")}
-<section class="card" aria-labelledby="start">
-  <h2 id="start">Get started</h2>
-  <p class="muted">This gateway gives an AI agent access to email and calendars,
-  within the limits you set, and keeps a record of everything it does.</p>
+<p class="lead">This gateway gives an AI agent access to email and calendars,
+within the limits you set, and keeps a record of everything it does.</p>
+<section class="sheet" aria-labelledby="start">
+  <h2 id="start">Three steps</h2>
   {steps}
   <h3>Your first connector</h3>
   {_new_connector_form()}
 </section>"""
-        return page(body, title="Dashboard", wide=True)
+        return page(body, title="Dashboard", wide=True, email=email, current="home")
 
     o = overview
     mailboxes = sum(len(c["accounts"]) for c in connections)
@@ -601,21 +659,30 @@ def home_page(
     healths = [(c, *connector_health(c)) for c in connections]
     troubled = [item for item in healths if item[2] in ("attn", "bad")]
 
-    # --- the one-line answer
+    # --- the one-line answer, stamped
     if o.failed_24h:
-        headline = _notice(
+        verdict, tone = (
             f"{_plural(o.failed_24h, 'call')} failed or {'was' if o.failed_24h == 1 else 'were'} "
-            "refused in the last 24 hours. The details are below.",
-            "warn",
-        )
+            "refused in the last 24 hours."
+        ), "attn"
+        follow = "The details are below, under Needs attention."
     elif troubled:
-        headline = _notice(
+        verdict, tone = (
             f"{_plural(len(troubled), 'connector')} need{'s' if len(troubled) == 1 else ''} "
-            "your attention.",
-            "warn",
-        )
+            "your attention."
+        ), "attn"
+        follow = "The details are below, under Needs attention."
     else:
-        headline = _notice("Everything is working.", "ok")
+        verdict, tone = "Everything is working.", "ok"
+        follow = f"{_plural(o.last_24h, 'call')} in the last 24 hours, none failed or refused."
+    headline = f"""<section class="verdict verdict-{tone}" aria-label="Status">
+  {_postmark(now)}
+  <div>
+    <h1>{esc(verdict)}</h1>
+    <div class="waves" aria-hidden="true"></div>
+    <p class="verdict-note">{esc(follow)}</p>
+  </div>
+</section>"""
 
     # --- key figures
     rate = o.success_rate
@@ -703,86 +770,89 @@ def home_page(
             else f"/logs?connection_id={connection['connection_id']}&status=error"
         )
         attention.append(
-            f'<li>{_badge(label, kind)} <a href="{esc(target)}">'
-            f"{esc(connection['label'] or 'Connector')}</a>: {esc(hint)}</li>"
+            f'<li><span class="feed-main">{_badge(label, kind)} <a href="{esc(target)}">'
+            f"{esc(connection['label'] or 'Connector')}</a></span>"
+            f'<span class="feed-sub"><span>{esc(hint)}</span></span></li>'
         )
     shown_failures = o.recent_failures[:3]
     for entry in shown_failures:
         detail = (entry.detail or "").strip()
         if len(detail) > 160:
             detail = detail[:159] + "…"
-        where = f" on {esc(entry.account)}" if entry.account else ""
-        more = f'<span class="muted small-text block">{esc(detail)}</span>' if detail else ""
+        more = f'<span class="block small-text">{esc(detail)}</span>' if detail else ""
         attention.append(
-            f"<li>{_outcome_badge(entry.status)} <code>{esc(entry.tool)}</code>"
-            f"{where}, {esc(humanise_age(entry.ts, now))}{more}</li>"
-        )
-    if o.window_failed > len(shown_failures):
-        attention.append(
-            '<li><a href="/logs?status=error">See every failed call</a> '
-            f"({o.window_failed} in the last {len(o.days)} days)</li>"
+            f'<li><span class="feed-main">{_outcome_badge(entry.status)} '
+            f"<code>{esc(entry.tool)}</code></span>"
+            f'<span class="feed-sub"><span>{esc(entry.account or entry.connection_label or "")}</span>'
+            f'<time title="{esc(_utc(entry.ts))}">{esc(humanise_age(entry.ts, now))}</time></span>'
+            f"{more}</li>"
         )
     if open_registration:
         attention.append(
-            f"<li>{_badge('Open sign-up', 'attn')} Anyone who can reach this gateway "
-            "can create an account on it (<code>MAIL_OPEN_REGISTRATION</code> is on). "
-            "Set <code>MAIL_ONBOARD_CODE</code> to require an invite code, or turn "
-            "<code>MAIL_OPEN_REGISTRATION</code> off.</li>"
+            f'<li><span class="feed-main">{_badge("Open sign-up", "attn")}</span> Anyone who '
+            "can reach this gateway can create an account on it "
+            "(<code>MAIL_OPEN_REGISTRATION</code> is on). Set <code>MAIL_ONBOARD_CODE</code> "
+            "to require an invite code, or turn <code>MAIL_OPEN_REGISTRATION</code> off.</li>"
         )
+    more_failures = (
+        '<p class="feed-more"><a href="/logs?status=error">See every failed call</a> '
+        f"({o.window_failed} in the last {len(o.days)} days)</p>"
+        if o.window_failed > len(shown_failures)
+        else ""
+    )
     attention_html = (
-        f'<ul class="feed">{"".join(attention)}</ul>'
+        f'<ul class="feed">{"".join(attention)}</ul>{more_failures}'
         if attention
-        else '<p class="muted">Nothing needs your attention.</p>'
+        else f'<p class="muted">Nothing needs your attention.</p>{more_failures}'
     )
 
     # --- latest calls
     feed = "".join(
         f"""<li><span class="feed-main"><code>{esc(entry.tool)}</code> {_outcome_badge(entry.status)}</span>
-  <span class="muted small-text block">{esc(entry.account or entry.connection_label or '')}
-  &middot; <time title="{esc(_utc(entry.ts))}">{esc(humanise_age(entry.ts, now))}</time></span></li>"""
+  <span class="feed-sub"><span>{esc(entry.account or entry.connection_label or '')}</span>
+  <time title="{esc(_utc(entry.ts))}">{esc(humanise_age(entry.ts, now))}</time></span></li>"""
         for entry in o.recent[:6]
     )
     recent_html = (
         f'<ul class="feed">{feed}</ul>'
-        '<p><a href="/logs">See all activity</a></p>'
+        '<p class="feed-more"><a href="/logs">See all activity</a></p>'
         if feed
         else '<p class="muted">No call yet. Once an agent uses a connector, its '
         "calls appear here.</p>"
     )
 
     body = f"""
-{_header("Dashboard", email, "home")}
 {_notice(notice, "ok")}
 {headline}
-<section aria-label="Key figures" class="kpis">{kpis}</section>
+<dl class="figures" aria-label="Key figures">{kpis}</dl>
 
-<section class="card" aria-label="Activity over time">{trend}</section>
+<section class="sheet" aria-label="Activity over time">{trend}</section>
 
 <div class="dash-grid even">
-  <section class="card" aria-labelledby="attention">
-    <h2 id="attention" class="card-title">Needs attention</h2>
-    {attention_html}
+  <section aria-labelledby="attention">
+    <div class="section-head"><h2 id="attention">Needs attention</h2></div>
+    <div class="sheet">{attention_html}</div>
   </section>
-  <section class="card" aria-labelledby="recent">
-    <h2 id="recent" class="card-title">Latest calls</h2>
-    {recent_html}
+  <section aria-labelledby="recent">
+    <div class="section-head"><h2 id="recent">Latest calls</h2></div>
+    <div class="sheet">{recent_html}</div>
   </section>
 </div>
 
-<section class="card" aria-labelledby="health">
-  <div class="card-head">
+<section aria-labelledby="health">
+  <div class="section-head">
     <h2 id="health">Connectors</h2>
     <a class="btn small secondary" href="/connectors">Manage connectors</a>
   </div>
-  {health_table}
+  <div class="sheet">{health_table}</div>
 </section>
 
 <div class="dash-grid even">
-  <section class="card" aria-label="Most used tools">{tools}</section>
-  <section class="card" aria-label="Busiest accounts">{accounts}</section>
+  <section class="sheet" aria-label="Most used tools">{tools}</section>
+  <section class="sheet" aria-label="Busiest accounts">{accounts}</section>
 </div>
 """
-    return page(body, title="Dashboard", wide=True)
+    return page(body, title="Dashboard", wide=True, email=email, current="home")
 
 
 def _attached(connection: dict[str, Any]) -> str:
@@ -823,35 +893,38 @@ def credentials_page(
         else "<p>Paste these into the agent's custom-connector dialog.</p>"
     )
     body = f"""
-{_header(connection['label'] or 'Connector', connection.get('email', ''), 'connectors')}
+{_header(connection['label'] or 'Connector')}
 {intro}
-<div class="card">
-  <dl class="kv">
-    <dt><label for="mcp-url">MCP server URL</label></dt>
-    <dd><div class="secret"><code id="mcp-url">{esc(base_url)}/mcp</code>
-      <button class="small secondary" type="button" data-action="copy" data-copy="mcp-url">Copy</button></div></dd>
-    <dt><label for="client-id">OAuth client ID</label></dt>
-    <dd><div class="secret"><code id="client-id">{esc(connection['client_id'])}</code>
-      <button class="small secondary" type="button" data-action="copy" data-copy="client-id">Copy</button></div></dd>
-    <dt><label for="client-secret">OAuth client secret</label></dt>
-    <dd><div class="secret"><code id="client-secret">{esc(client_secret)}</code>
-      <button class="small secondary" type="button" data-action="copy" data-copy="client-secret">Copy</button></div></dd>
-  </dl>
-  <p id="copy-status" class="status" role="status" aria-live="polite"></p>
-  <p class="muted">You can come back to this page whenever you need it. If the
-  secret has leaked, issue a new one below: the agent will have to reconnect.</p>
-  <div class="actions">
-    <a class="btn secondary" href="/connectors">Back to connectors</a>
-    <a class="btn small" href="/connections/{esc(connection['connection_id'])}">Add a mailbox</a>
-    <form method="get" action="/connections/rotate">
-      {_hidden({"connection_id": connection["connection_id"]})}
-      <button class="small danger">Issue a new secret</button>
-    </form>
-  </div>
+<dl class="slip">
+  <div><dt>MCP server URL</dt>
+    <dd><code id="mcp-url">{esc(base_url)}/mcp</code>
+      <button class="small secondary" type="button" data-action="copy" data-copy="mcp-url">Copy</button></dd></div>
+  <div><dt>OAuth client ID</dt>
+    <dd><code id="client-id">{esc(connection['client_id'])}</code>
+      <button class="small secondary" type="button" data-action="copy" data-copy="client-id">Copy</button></dd></div>
+  <div><dt>OAuth client secret</dt>
+    <dd><code id="client-secret">{esc(client_secret)}</code>
+      <button class="small secondary" type="button" data-action="copy" data-copy="client-secret">Copy</button></dd></div>
+</dl>
+<p id="copy-status" class="status" role="status" aria-live="polite"></p>
+<p class="muted">You can come back to this page whenever you need it. If the
+secret has leaked, issue a new one: the agent will have to reconnect.</p>
+<div class="actions">
+  <a class="btn" href="/connections/{esc(connection['connection_id'])}">Add a mailbox</a>
+  <a class="btn secondary" href="/connectors">Back to connectors</a>
+  <form method="get" action="/connections/rotate" class="push">
+    {_hidden({"connection_id": connection["connection_id"]})}
+    <button class="danger">Issue a new secret</button>
+  </form>
 </div>
-<p class="muted">Authorized redirect URLs: {redirects or "(none configured)"}.</p>
+<p class="muted small-text">Authorized redirect URLs: {redirects or "(none configured)"}.</p>
 """
-    return page(body, title=f"{connection['label'] or 'Connector'} details")
+    return page(
+        body,
+        title=f"{connection['label'] or 'Connector'} details",
+        email=connection.get("email", ""),
+        current="connectors",
+    )
 
 
 def confirm_page(
@@ -873,51 +946,51 @@ def confirm_page(
     in a script context.
     """
     body = f"""
-{_header(title, email)}
-<div class="card">
+{_header(title)}
+<div class="sheet">
   <p><strong>{esc(question)}</strong></p>
   <p class="muted">{esc(detail)}</p>
   <form method="post" action="{esc(action)}">
     {_hidden({**fields, "confirm": "yes"})}
-    <div class="actions">
+    <div class="actions form-foot">
       <button class="danger" type="submit" data-busy="Working">{esc(confirm_label)}</button>
       <a class="btn secondary" href="{esc(cancel)}">Cancel, keep it</a>
     </div>
   </form>
 </div>
 """
-    return page(body, title=title)
+    return page(body, title=title, email=email)
 
 
 def logout_page(email: str) -> str:
     """Signing out is a POST: this is where a plain link to it lands."""
     body = f"""
-{_header("Sign out", email)}
-<div class="card">
+{_header("Sign out")}
+<div class="sheet">
   <p>Sign out of {esc(email) or "this browser"}? Every other browser signed in to
   this account is signed out too.</p>
   <form method="post" action="/logout">
-    <div class="actions">
+    <div class="actions form-foot">
       <button type="submit">Sign out</button>
       <a class="btn secondary" href="/">Stay signed in</a>
     </div>
   </form>
 </div>
 """
-    return page(body, title="Sign out")
+    return page(body, title="Sign out", email=email)
 
 
 def expired_page(reason: str) -> str:
     """A refused form post, with the way back."""
     body = f"""
 {_header("That did not go through")}
-<div class="card">
+<div class="sheet">
   <p><strong>Nothing was changed.</strong> The request was refused because
   {esc(reason)}.</p>
   <p class="muted">This happens when a page stayed open across a sign-in, or when
   another site tried to act on your behalf. Go back, reload the page and try
   again.</p>
-  <div class="actions"><a class="btn" href="/">Back to the dashboard</a></div>
+  <div class="actions form-foot"><a class="btn" href="/">Back to the dashboard</a></div>
 </div>
 """
     return page(body, title="Request refused")
@@ -991,58 +1064,61 @@ def mailbox_form_page(
             "a wrong password cannot be stored silently."
         )
     body = f"""
-{_header(title, connection.get("email", ""), "connectors")}
-<p class="muted">Connector: <strong>{esc(connection['label'])}</strong></p>
+{_header(title)}
+<p class="lead">Connector: <strong>{esc(connection['label'])}</strong></p>
 {_notice(error, "error")}{lost_password}
 <form method="post" action="{esc(action)}">
   {ids}
-  <div class="card">
-    <label for="address">Email address<span class="hint">The mailbox the agent
-      will read and send from.</span></label>
+  <div class="sheet">
+    <h2>Account</h2>
     <div class="row">
-      <input id="address" name="address" type="email" required autocomplete="email"
-        placeholder="you@example.com" value="{_value(values, 'address')}">
+      <label class="field" for="address">Email address<span class="hint">The mailbox the agent
+        will read and send from.</span>
+        <input id="address" name="address" type="email" required autocomplete="email"
+          placeholder="you@example.com" value="{_value(values, 'address')}"></label>
       <button type="button" class="secondary" data-action="detect">Detect settings</button>
     </div>
 
-    <label for="secret" id="secret_label"><span id="secret_label_text">Password or app
-      password</span>{secret_hint}</label>
-    <input id="secret" name="secret" type="password"{secret_required} autocomplete="off">
+    <div class="field">
+      <label for="secret" id="secret_label"><span id="secret_label_text">Password or app
+        password</span>{secret_hint}</label>
+      <input id="secret" name="secret" type="password"{secret_required} autocomplete="off">
+    </div>
     <p id="provider_note" class="status" role="status"{"" if values and values.get("provider_note") else " hidden"}>
       {_value(values, "provider_note")}</p>
-    <p class="muted">Most providers refuse your normal password here and want an
+    <p class="note">Most providers refuse your normal password here and want an
       app password: Gmail, iCloud, Fastmail and Yahoo all do.</p>
     <p id="probe" class="status" role="status" aria-live="polite"></p>
   </div>
 
-  <div class="card">
+  <div class="sheet">
     <h2>Servers</h2>
     <div class="grid">
-      <label for="imap_host">IMAP server<input id="imap_host" name="imap_host" required
+      <label class="field" for="imap_host">IMAP server<input id="imap_host" name="imap_host" required
         placeholder="imap.example.com" value="{_value(values, 'imap_host')}"></label>
-      <label for="imap_port">IMAP port<input id="imap_port" name="imap_port" type="number"
+      <label class="field" for="imap_port">IMAP port<input id="imap_port" name="imap_port" type="number"
         min="1" max="65535" value="{_value(values, 'imap_port', '993')}"></label>
-      <label for="imap_security">IMAP security<select id="imap_security" name="imap_security">
+      <label class="field" for="imap_security">IMAP security<select id="imap_security" name="imap_security">
         {_option_list(SECURITY_CHOICES, (values or {}).get("imap_security", "ssl"))}</select></label>
-      <label for="smtp_host">SMTP server<input id="smtp_host" name="smtp_host" required
+      <label class="field" for="smtp_host">SMTP server<input id="smtp_host" name="smtp_host" required
         placeholder="smtp.example.com" value="{_value(values, 'smtp_host')}"></label>
-      <label for="smtp_port">SMTP port<input id="smtp_port" name="smtp_port" type="number"
+      <label class="field" for="smtp_port">SMTP port<input id="smtp_port" name="smtp_port" type="number"
         min="1" max="65535" value="{_value(values, 'smtp_port', '587')}"></label>
-      <label for="smtp_security">SMTP security<select id="smtp_security" name="smtp_security">
+      <label class="field" for="smtp_security">SMTP security<select id="smtp_security" name="smtp_security">
         {_option_list(SECURITY_CHOICES, (values or {}).get("smtp_security", "starttls"))}</select></label>
     </div>
   </div>
 
-  <div class="card">
+  <div class="sheet">
     <h2>Identity</h2>
-    <label for="from_name">Display name<span class="hint">Optional, shown in the
+    <label class="field" for="from_name">Display name<span class="hint">Optional, shown in the
       From header.</span><input id="from_name" name="from_name" autocomplete="off"
       placeholder="Ada Lovelace" value="{_value(values, 'from_name')}"></label>
-    <label for="from_address">Send from<span class="hint">Optional. Set this when mail
+    <label class="field" for="from_address">Send from<span class="hint">Optional. Set this when mail
       should go out as another address, such as an iCloud+ custom domain.</span>
       <input id="from_address" name="from_address" type="email" autocomplete="off"
       placeholder="you@your-domain.com" value="{_value(values, 'from_address')}"></label>
-    <label for="aliases">Other sending addresses<span class="hint">Optional,
+    <label class="field" for="aliases">Other sending addresses<span class="hint">Optional,
       comma-separated. The agent may only send as one of these.</span>
       <input id="aliases" name="aliases" autocomplete="off"
       placeholder="contact@your-domain.com, billing@your-domain.com"
@@ -1080,32 +1156,32 @@ def mailbox_form_page(
   <details id="advanced">
     <summary>Advanced</summary>
     <div class="grid">
-      <label for="imap_username">IMAP username<span class="hint">Defaults to the
+      <label class="field" for="imap_username">IMAP username<span class="hint">Defaults to the
         address.</span><input id="imap_username" name="imap_username" autocomplete="off"
         value="{_value(values, 'imap_username')}"></label>
-      <label for="smtp_username">SMTP username<span class="hint">Defaults to the
+      <label class="field" for="smtp_username">SMTP username<span class="hint">Defaults to the
         address.</span><input id="smtp_username" name="smtp_username" autocomplete="off"
         value="{_value(values, 'smtp_username')}"></label>
     </div>
-    <label for="auth">Authentication<select id="auth" name="auth">
+    <label class="field" for="auth">Authentication<select id="auth" name="auth">
       <option value="password"{" selected" if (values or {}).get("auth") != "xoauth2" else ""}>
         Password or app password</option>
       <option value="xoauth2"{" selected" if (values or {}).get("auth") == "xoauth2" else ""}>
         OAuth 2 (XOAUTH2)</option>
     </select></label>
     <div id="oauth_fields" data-js-hidden="1">
-      <label for="oauth_provider">OAuth provider<select id="oauth_provider" name="oauth_provider">
+      <label class="field" for="oauth_provider">OAuth provider<select id="oauth_provider" name="oauth_provider">
         {_option_list([("google", "Google"), ("microsoft", "Microsoft")],
                       (values or {}).get("oauth_provider", "google"))}</select></label>
       <div class="grid">
-        <label for="oauth_client_id">OAuth client ID<input id="oauth_client_id"
+        <label class="field" for="oauth_client_id">OAuth client ID<input id="oauth_client_id"
           name="oauth_client_id" autocomplete="off"
           value="{_value(values, 'oauth_client_id')}"></label>
-        <label for="oauth_client_secret">OAuth client secret{secret_hint}<input
+        <label class="field" for="oauth_client_secret">OAuth client secret{secret_hint}<input
           id="oauth_client_secret" name="oauth_client_secret" type="password"
           autocomplete="off"></label>
       </div>
-      <label for="oauth_tenant">Microsoft tenant<span class="hint">Defaults to
+      <label class="field" for="oauth_tenant">Microsoft tenant<span class="hint">Defaults to
         common.</span><input id="oauth_tenant" name="oauth_tenant"
         value="{_value(values, 'oauth_tenant', 'common')}"></label>
     </div>
@@ -1116,15 +1192,17 @@ def mailbox_form_page(
     </label>
   </details>
 
-  <div class="actions">
-    <button type="button" class="secondary" data-action="test-mailbox">Test connection</button>
-    <button type="submit" data-busy="Checking and saving">{submit}</button>
-    {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" data-busy="Checking and saving">{submit}</button>
+      <button type="button" class="secondary" data-action="test-mailbox">Test connection</button>
+      {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
+    </div>
+    <p class="muted">{saved_note}</p>
   </div>
-  <p class="muted">{saved_note}</p>
 </form>
 """
-    return page(body, title=title)
+    return page(body, title=title, email=connection.get("email", ""), current="connectors")
 
 
 def calendar_form_page(
@@ -1137,43 +1215,44 @@ def calendar_form_page(
         else ""
     )
     body = f"""
-{_header("Add a calendar", connection.get("email", ""), "connectors")}
-<p class="muted">Connector: <strong>{esc(connection['label'])}</strong></p>
+{_header("Add a calendar")}
+<p class="lead">Connector: <strong>{esc(connection['label'])}</strong></p>
 {_notice(error, "error")}{lost_password}
 <form method="post" action="/connections/{esc(connection['connection_id'])}/calendars">
-  <div class="card">
-    <label for="address">Account address<span class="hint">The account the
+  <div class="sheet">
+    <h2>Account</h2>
+    <label class="field" for="address">Account address<span class="hint">The account the
       calendars belong to.</span>
       <input id="address" name="address" type="email" required autocomplete="email"
         placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
-    <label for="secret">Password<input id="secret" name="secret" type="password"
+    <label class="field" for="secret">Password<input id="secret" name="secret" type="password"
       required autocomplete="off"></label>
-    <p class="muted">Apple iCloud needs an <strong>app-specific password</strong>
+    <p class="note">Apple iCloud needs an <strong>app-specific password</strong>
       (appleid.apple.com &rarr; Sign-In and Security), not your Apple ID password.
       The server address is known for iCloud, Fastmail and Google.</p>
     <p id="probe" class="status" role="status" aria-live="polite"></p>
   </div>
 
-  <div class="card">
+  <div class="sheet">
     <h2>Server</h2>
     <div class="grid">
-      <label for="url">CalDAV URL<span class="hint">Optional for known
+      <label class="field" for="url">CalDAV URL<span class="hint">Optional for known
         providers. Must start with https://.</span><input id="url" name="url"
         type="url" autocomplete="off"
         placeholder="https://caldav.example.com" value="{_value(values, 'url')}"></label>
-      <label for="username">Username<span class="hint">Defaults to the
+      <label class="field" for="username">Username<span class="hint">Defaults to the
         address.</span><input id="username" name="username" autocomplete="off"
         value="{_value(values, 'username')}"></label>
-      <label for="timezone">Timezone<span class="hint">How times written without an
+      <label class="field" for="timezone">Timezone<span class="hint">How times written without an
         offset are read. Use your own, e.g. Europe/Paris or America/Chicago.</span>
         <input id="timezone" name="timezone" required placeholder="Europe/Paris"
         value="{_value(values, 'timezone')}"></label>
-      <label for="default_calendar">Default calendar<span class="hint">Optional; the
+      <label class="field" for="default_calendar">Default calendar<span class="hint">Optional; the
         first one is used otherwise.</span>
         <input id="default_calendar" name="default_calendar" autocomplete="off"
         placeholder="Personal" value="{_value(values, 'default_calendar')}"></label>
     </div>
-    <label for="default_calendar_pick" id="default_calendar_pick_label" data-js-hidden="1">
+    <label class="field" for="default_calendar_pick" id="default_calendar_pick_label" data-js-hidden="1">
       Calendars found<span class="hint">Pick one to use as the default.</span>
       <select id="default_calendar_pick"></select></label>
   </div>
@@ -1187,14 +1266,16 @@ def calendar_form_page(
     </label>
   </fieldset>
 
-  <div class="actions">
-    <button type="button" class="secondary" data-action="test-calendar">Test connection</button>
-    <button type="submit" data-busy="Checking and saving">Add calendar</button>
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" data-busy="Checking and saving">Add calendar</button>
+      <button type="button" class="secondary" data-action="test-calendar">Test connection</button>
+    </div>
+    <p class="muted">The calendar is saved only once the server has answered.</p>
   </div>
-  <p class="muted">The calendar is saved only once the server has answered.</p>
 </form>
 """
-    return page(body, title="Add a calendar")
+    return page(body, title="Add a calendar", email=connection.get("email", ""), current="connectors")
 
 
 # ---------------------------------------------------------------------------
@@ -1236,18 +1317,13 @@ def logs_page(
                 if entry["detail"]
                 else ""
             )
-            outcome = {
-                "ok": ("Succeeded", "read"),
-                "error": ("Failed", "write"),
-                "denied": ("Refused", "idle"),
-            }.get(entry["status"], ("Failed", "write"))
             rows.append(
                 "<tr>"
                 f'<td><span class="label">When</span>'
                 f'<span data-ts="{esc(entry["ts"])}">{esc(entry["when"])}</span></td>'
                 f'<td><span class="label">Action</span><code>{esc(entry["tool"])}</code>'
                 + (
-                    f'<div class="muted small-text">{esc(arguments)}</div>'
+                    f'<div class="muted small-text mono">{esc(arguments)}</div>'
                     if arguments
                     else ""
                 )
@@ -1256,8 +1332,8 @@ def logs_page(
                 f'<td><span class="label">Account</span>{esc(entry["account"] or "-")}'
                 f'<div class="muted small-text">'
                 f'{esc(entry["connection_label"] or entry["connection_id"])}</div></td>'
-                f'<td><span class="label">Outcome</span>{_badge(outcome[0], outcome[1])}</td>'
-                f'<td><span class="label">Took</span>{esc(entry["duration_ms"])} ms</td>'
+                f'<td><span class="label">Outcome</span>{_outcome_badge(entry["status"])}</td>'
+                f'<td class="num"><span class="label">Took</span>{esc(entry["duration_ms"])} ms</td>'
                 "</tr>"
             )
         table = (
@@ -1265,7 +1341,7 @@ def logs_page(
             '<caption class="sr-only">Tool calls, most recent first</caption>'
             '<thead><tr><th scope="col">When</th><th scope="col">Action</th>'
             '<th scope="col">Account</th><th scope="col">Outcome</th>'
-            '<th scope="col">Took</th></tr></thead>'
+            '<th scope="col" class="num">Took</th></tr></thead>'
             f"<tbody>{''.join(rows)}</tbody></table></div>"
         )
         note = (
@@ -1298,7 +1374,7 @@ def logs_page(
             for day in overview.days
         ]
         plots = f"""
-<div class="card charts">
+<div class="sheet charts">
   {charts.daily_activity_chart(days, title=f"Calls per day, last {len(days)} days")}
   {charts.tool_usage_chart(overview.tools[:6], title="Most used tools")}
 </div>"""
@@ -1306,35 +1382,36 @@ def logs_page(
         plots = ""
 
     body = f"""
-{_header("Activity", email, "logs")}
-<div class="card">
-  <div class="stats">
-    <div><b>{esc(stats.get('total', 0))}</b><span>recorded calls</span></div>
-    <div><b>{esc(stats.get('last_24h', 0))}</b><span>in the last 24 hours</span></div>
-    <div><b>{esc(stats.get('errors', 0))}</b><span>failed or refused</span></div>
-  </div>
-</div>
+{_header("Activity")}
+<dl class="figures" aria-label="Key figures">
+  {_kpi("Recorded calls", str(stats.get('total', 0)))}
+  {_kpi("Last 24 hours", str(stats.get('last_24h', 0)))}
+  {_kpi("Failed or refused", str(stats.get('errors', 0)))}
+</dl>
 {plots}
 
-<form method="get" action="/logs" class="card filters">
-  <label for="f_connection">Connector<select id="f_connection" name="connection_id">
+<div class="section-head"><h2 id="register">Every call</h2></div>
+<form method="get" action="/logs" class="sheet filters" aria-label="Filter the calls">
+  <label class="field" for="f_connection">Connector<select id="f_connection" name="connection_id">
     {_option_list(connection_options, filters.get("connection_id", ""))}</select></label>
-  <label for="f_account">Account<select id="f_account" name="account">
+  <label class="field" for="f_account">Account<select id="f_account" name="account">
     {_option_list(account_options, filters.get("account", ""))}</select></label>
-  <label for="f_tool">Tool<select id="f_tool" name="tool">
+  <label class="field" for="f_tool">Tool<select id="f_tool" name="tool">
     {_option_list(tool_options, filters.get("tool", ""))}</select></label>
-  <label for="f_status">Outcome<select id="f_status" name="status">
+  <label class="field" for="f_status">Outcome<select id="f_status" name="status">
     {_option_list(status_options, filters.get("status", ""))}</select></label>
-  <label for="f_limit">Limit<input id="f_limit" type="number" name="limit"
+  <label class="field field-narrow" for="f_limit">Limit<input id="f_limit" type="number" name="limit"
     value="{esc(limit)}" min="1" max="1000"></label>
-  <button type="submit">Apply</button>
-  <a class="btn secondary" href="/logs">Reset</a>
+  <div class="actions">
+    <button type="submit">Apply</button>
+    <a class="btn secondary" href="/logs">Reset</a>
+  </div>
 </form>
 
 {note}
-<div class="card">{table}</div>
-<p class="muted">Subjects, recipients, folders and UIDs are recorded, so this can
+<div class="sheet">{table}</div>
+<p class="muted small-text">Subjects, recipients, folders and UIDs are recorded, so this can
 answer what was sent and to whom. Message bodies, attachments and credentials
 never are.</p>
 """
-    return page(body, title="Activity")
+    return page(body, title="Activity", email=email, current="logs")
