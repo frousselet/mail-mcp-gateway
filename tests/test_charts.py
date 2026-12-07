@@ -194,3 +194,56 @@ def test_a_sparkline_is_small_well_formed_and_described():
         assert 0 <= float(bar.get("x")) <= 110
         assert 0 <= float(bar.get("y")) <= 22
         assert float(bar.get("height")) >= 2
+
+
+# ---------------------------------------------------------------------------
+# A count over time, one series in columns, the week grid
+# ---------------------------------------------------------------------------
+
+POINTS = [charts.Point(f"11/{d:02d}", f"2026-11-{d:02d}", 48000 + d * 7) for d in range(1, 11)]
+
+
+def test_the_new_charts_need_no_inline_style_or_script():
+    grid = [[(d + h) % 4 for h in range(24)] for d in range(7)]
+    for html in (
+        charts.line_chart(POINTS, title="Messages", value_name="Messages", unit="messages"),
+        charts.column_chart(POINTS, title="Per month", value_name="Messages",
+                            unit="messages", column="Month"),
+        charts.week_heatmap(grid, title="When", unit="calls", zone="UTC"),
+    ):
+        assert " style=" not in html and "<script" not in html
+
+
+def test_the_line_fits_the_values_instead_of_starting_at_zero():
+    html = charts.line_chart(POINTS, title="Messages", value_name="Messages", unit="messages")
+    scale = re.findall(r"<span>([\d,]+)</span>", html.split('class="scale"')[1])[:3]
+    low = int(scale[-1].replace(",", ""))
+    assert 47000 < low < 48007  # close under the smallest value, not 0
+    ET.fromstring(re.search(r"<svg.*?</svg>", html, re.S).group(0))  # well-formed
+    assert "from 48,007 on" in html and "+63 messages" in html
+    assert "2026-11-10: 48,070 messages" in html  # in a tooltip
+
+
+def test_a_line_needs_two_points():
+    assert charts.line_chart(POINTS[:1], title="x", value_name="y", unit="z") == ""
+
+
+def test_columns_of_one_series_have_no_legend_and_skip_an_empty_chart():
+    html = charts.column_chart(POINTS, title="Per month", value_name="Messages",
+                               unit="messages", column="Month")
+    assert 'class="legend"' not in html
+    assert _columns(html)[-1] == max(_columns(html))
+    empty = [charts.Point("a", "a", 0)]
+    assert charts.column_chart(empty, title="x", value_name="y", unit="z", column="w") == ""
+
+
+def test_the_week_grid_shades_by_count_and_names_the_busiest_hour():
+    grid = [[0] * 24 for _ in range(7)]
+    grid[2][14] = 10
+    grid[0][9] = 1
+    html = charts.week_heatmap(grid, title="When", unit="calls", zone="CET")
+    assert 'title="Wed 14:00: 10 calls"' in html and 'class="h5"' in html
+    assert 'title="Mon 09:00: 1 calls"' in html and 'class="h1"' in html
+    assert "Busiest: Wed 14:00" in html and "Hours in CET" in html
+    assert html.count("<tr>") == 8  # the hours, then a row per weekday
+    assert charts.week_heatmap([[0] * 24] * 7, title="x", unit="y", zone="z") == ""

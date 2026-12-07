@@ -48,7 +48,7 @@ def _overview(tmp: str | None = None):
 
     from mail_mcp.activity import ActivityEntry, ActivityLog, overview
 
-    log = ActivityLog(str(Path(tmp or tempfile.mkdtemp()) / "a.jsonl"), max_entries=500)
+    log = ActivityLog(str(Path(tmp or tempfile.mkdtemp()) / "a.jsonl"), retention="1y")
     for index in range(30):
         log.append(ActivityEntry(
             ts=NOW - index * 5000, tool=["search_messages", "send_message"][index % 2],

@@ -642,6 +642,55 @@ class MailIndex:
             "newest": float(row[3]) if row[3] else None,
         }
 
+    def mailbox_figures(self, account_id: str, *, now: float | None = None) -> dict[str, Any]:
+        """When the indexed mail of one mailbox arrived, where it sits, how big it is.
+
+        From the ``docs`` and ``folders`` tables only. Dates are those of the
+        messages (their Date header, else when the server received them), in
+        the server's time zone; dates before 1980 or in the future are left out.
+        """
+        ceiling = (now if now is not None else time.time()) + 86400
+        bounds = (account_id, 315532800, ceiling)
+        dated = "account_id = ? AND date >= ? AND date < ?"
+        months = [
+            (str(month), int(count))
+            for month, count in self.db.execute(
+                "SELECT strftime('%Y-%m', date, 'unixepoch', 'localtime') AS m, count(*) "
+                f"FROM docs WHERE {dated} GROUP BY m ORDER BY m",
+                bounds,
+            )
+        ]
+        grid = [[0] * 24 for _ in range(7)]
+        for weekday, hour, count in self.db.execute(
+            "SELECT CAST(strftime('%w', date, 'unixepoch', 'localtime') AS INTEGER), "
+            "CAST(strftime('%H', date, 'unixepoch', 'localtime') AS INTEGER), count(*) "
+            f"FROM docs WHERE {dated} GROUP BY 1, 2",
+            bounds,
+        ):
+            grid[(int(weekday) + 6) % 7][int(hour)] = int(count)
+        roles: dict[str, int] = {}
+        for raw, role, count in self.db.execute(
+            "SELECT d.folder, coalesce(f.role, ''), count(*) FROM docs d "
+            "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+            "WHERE d.account_id = ? GROUP BY d.folder",
+            (account_id,),
+        ):
+            name = "inbox" if str(raw).upper() == "INBOX" else (role or "other")
+            roles[name] = roles.get(name, 0) + int(count)
+        sizes = [
+            int(size)
+            for (size,) in self.db.execute(
+                "SELECT size FROM docs WHERE account_id = ? ORDER BY size", (account_id,)
+            )
+        ]
+        return {
+            "months": months,
+            "week_grid": grid,
+            "roles": sorted(roles.items(), key=lambda item: (-item[1], item[0])),
+            "median_size": sizes[len(sizes) // 2] if sizes else 0,
+            "largest_size": sizes[-1] if sizes else 0,
+        }
+
     def matching_folders(self, account_ids: list[str], folder: str) -> list[tuple[str, str]]:
         """``(account_id, raw)`` of the indexed folders a name or role designates."""
         wanted = folder.strip()

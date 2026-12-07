@@ -37,7 +37,7 @@ async def gateway(store_path, tmp_path, monkeypatch):
 
     monkeypatch.setattr(server, "STORE", store)
     monkeypatch.setattr(server, "REGISTRY", MailboxRegistry(store))
-    monkeypatch.setattr(server, "ACTIVITY", ActivityLog(str(tmp_path / "log.jsonl"), 1000))
+    monkeypatch.setattr(server, "ACTIVITY", ActivityLog(str(tmp_path / "log.jsonl"), "1y"))
     monkeypatch.setattr(server, "INDEX", index)
     monkeypatch.setattr(server, "INDEXER", Indexer(index, accounts, interval=3600))
     monkeypatch.setattr(web, "COUNTER", admin.MailCounter())
@@ -92,6 +92,8 @@ async def test_the_owner_sees_every_user(client, gateway):
         ("GET", "/admin/users/{owner}/edit"),
         ("POST", "/admin/users/{owner}/edit"),
         ("POST", "/admin/users/{owner}/invite"),
+        ("POST", "/admin/activity"),
+        ("GET", "/admin/mailboxes/box_anything"),
     ],
 )
 async def test_other_users_get_not_found(client, gateway, method, path):
@@ -101,9 +103,12 @@ async def test_other_users_get_not_found(client, gateway, method, path):
         response = await client.get(url)
     else:
         response = await client.post(
-            url, data={"confirm": "yes", "email": "mallory@example.test", "admin": "1"}
+            url,
+            data={"confirm": "1", "email": "mallory@example.test", "admin": "1",
+                  "retention": "off"},
         )
     assert response.status_code == 404
+    assert server.ACTIVITY.retention == "1y"
     owner = gateway.store.get_user(gateway.owner)
     assert owner is not None and owner["email"] == "owner@example.test"
     assert owner.get("session_epoch", 0) == 0
@@ -479,3 +484,206 @@ async def test_an_administrator_cannot_demote_or_delete_themselves(client, gatew
     assert store.get_user(gateway.owner) is not None
     await client.post(f"/admin/users/{carol}/delete", data={"confirm": "yes"})
     assert store.get_user(carol) is None
+
+
+# --- the activity log's retention ---------------------------------------------
+
+
+def _calls(days_ago: list[float], owner: str = "usr_x") -> None:
+    now = time.time()
+    for days in days_ago:
+        server.ACTIVITY.append(
+            ActivityEntry(ts=now - days * 86400, tool=f"t{days}", owner_id=owner)
+        )
+
+
+async def test_a_longer_retention_is_saved_at_once(client, gateway):
+    _calls([200, 1])
+    response = await client.post("/admin/activity", data={"retention": "forever"})
+    assert response.headers["location"] == "/admin?notice=retention"
+    assert server.ACTIVITY.retention == "forever"
+    assert gateway.store.activity_retention() == "forever"
+    assert len(server.ACTIVITY.read(limit=None)) == 2
+    page = await client.get("/admin?notice=retention")
+    assert "Activity log retention saved." in page.text
+    assert "Keeps every call" in page.text
+
+
+async def test_a_shorter_retention_asks_before_deleting(client, gateway):
+    _calls([200, 40, 1])
+    asked = await client.post("/admin/activity", data={"retention": "30d"})
+    assert asked.status_code == 200
+    assert "Keep calls for 30 days and delete the older ones?" in asked.text
+    assert "2 recorded call(s) will be deleted" in asked.text
+    assert server.ACTIVITY.retention == "1y"  # nothing changed yet
+    assert gateway.store.activity_retention() is None
+
+    done = await client.post("/admin/activity", data={"retention": "30d", "confirm": "1"})
+    assert done.headers["location"] == "/admin?notice=retention"
+    assert server.ACTIVITY.retention == "30d"
+    assert [entry.tool for entry in server.ACTIVITY.read(limit=None)] == ["t1"]
+    assert "t200" not in server.ACTIVITY.path.read_text()
+
+
+async def test_turning_the_log_off_deletes_it(client, gateway):
+    _calls([1])
+    asked = await client.post("/admin/activity", data={"retention": "off"})
+    assert "Stop recording calls and delete the whole activity log?" in asked.text
+    await client.post("/admin/activity", data={"retention": "off", "confirm": "1"})
+    assert not server.ACTIVITY.path.exists()
+    assert not server.ACTIVITY.enabled
+    assert "Not recording" in (await client.get("/admin")).text
+
+
+async def test_a_shorter_retention_with_nothing_to_delete_needs_no_question(client, gateway):
+    _calls([1])
+    response = await client.post("/admin/activity", data={"retention": "7d"})
+    assert response.headers["location"] == "/admin?notice=retention"
+    assert server.ACTIVITY.retention == "7d"
+
+
+async def test_an_unknown_retention_changes_nothing(client, gateway):
+    response = await client.post("/admin/activity", data={"retention": "2y"})
+    assert response.status_code == 303
+    assert server.ACTIVITY.retention == "1y"
+
+
+async def test_the_saved_retention_applies_when_the_gateway_starts(gateway):
+    await gateway.store.set_activity_retention("24h")
+    _calls([3, 0.1])
+    async with LifespanManager(web.build_app()):
+        assert server.ACTIVITY.retention == "24h"
+        assert [entry.tool for entry in server.ACTIVITY.read(limit=None)] == ["t0.1"]
+
+
+async def test_the_system_section(client, gateway):
+    page = await client.get("/admin")
+    assert '<h2 id="system">System</h2>' in page.text
+    assert "MCP tools" in page.text and "Valid access tokens" in page.text
+    assert '<h2 id="activity-log">Activity log</h2>' in page.text
+
+
+# --- one mailbox in detail -----------------------------------------------------
+
+
+def test_the_history_keeps_one_point_a_day(tmp_path, account):
+    history = admin.MailHistory(tmp_path / "counts.json")
+    identity = admin._identity(account)
+    day = time.mktime((2026, 12, 1, 9, 0, 0, 0, 0, -1))
+    for offset, total in ((0, 10), (3600, 12), (86400, 15)):
+        history.record(account.account_id, identity,
+                       admin.MailCount(total=total, counted_at=day + offset))
+    history.record(account.account_id, identity, admin.MailCount(error="down", counted_at=day))
+    points = admin.MailHistory(tmp_path / "counts.json").points(account)
+    assert [(point.day, point.total) for point in points] == [
+        ("2026-12-01", 12), ("2026-12-02", 15)
+    ]
+    assert oct((tmp_path / "counts.json").stat().st_mode)[-3:] == "600"
+    # Another server or login: a new curve.
+    moved = dataclasses.replace(account, imap_host="imap.elsewhere.test")
+    assert history.points(moved) == []
+    assert history.keep_only({"box_other"}) == 1
+    assert history.points(account) == []
+
+
+def test_the_change_over_days():
+    points = [admin.HistoryPoint(f"2026-11-{day:02d}", 100 + day, 0, 0, None)
+              for day in range(1, 31)]
+    assert admin._change(points, 7) == 7
+    assert admin._change(points, 30) is None  # the curve is not that long yet
+    assert admin._change(points[:1], 7) is None
+
+
+async def test_the_counter_writes_the_history(account, tmp_path):
+    counter = admin.MailCounter(history=admin.MailHistory(tmp_path / "counts.json"))
+    counter.refresh([account])
+    await counter.wait()
+    points = counter.history.points(account)
+    assert len(points) == 1 and points[0].total == 3 and points[0].unseen == 2
+
+
+async def test_the_mailbox_page(client, gateway, account, tmp_path, monkeypatch):
+    history = admin.MailHistory(tmp_path / "counts.json")
+    monkeypatch.setattr(web, "COUNTER", admin.MailCounter(history=history))
+    _, account_id = await _mailbox(gateway.store, gateway.bob, account, index=True)
+    stored = next(a for c in gateway.store.list_connections() for a in c.accounts
+                  if a.account_id == account_id)
+    identity = admin._identity(stored)
+    start = time.mktime((2026, 11, 1, 12, 0, 0, 0, 0, -1))
+    for day in range(10):
+        history.record(account_id, identity,
+                       admin.MailCount(total=1000 + day * 5, counted_at=start + day * 86400))
+    server.INDEXER.wake()
+    for _ in range(100):
+        status = server.INDEX.status(account_id)
+        if status and status["messages"] == 3:
+            break
+        await asyncio.sleep(0.05)
+
+    page = await client.get(f"/admin/mailboxes/{account_id}")
+    assert page.status_code == 200
+    assert f"<h1>{account.address}</h1>" in page.text
+    assert "Messages in this mailbox" in page.text
+    assert 'class="c-line"' in page.text
+    assert "+35" in page.text  # the last 7 days of the curve
+    assert "Mail received per month" in page.text
+    assert "When mail arrives" in page.text
+    assert "Where the indexed mail is" in page.text and "Inbox" in page.text
+    assert f'href="/admin/users/{gateway.bob}"' in page.text
+
+    listed = await client.get(f"/admin/users/{gateway.bob}")
+    assert f'href="/admin/mailboxes/{account_id}"' in listed.text
+    assert f'href="/admin/mailboxes/{account_id}"' in (await client.get("/admin")).text
+
+
+async def test_a_mailbox_without_a_curve_or_index_says_so(client, gateway, account):
+    _, account_id = await _mailbox(gateway.store, gateway.owner, account)
+    page = await client.get(f"/admin/mailboxes/{account_id}")
+    assert "The curve needs two days of counts" in page.text
+    assert "which is off for this mailbox" in page.text
+
+
+async def test_an_unknown_mailbox_leads_back_to_the_admin_page(client):
+    response = await client.get("/admin/mailboxes/box_nothing")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/admin"
+
+
+async def test_each_user_sees_the_page_of_their_own_mailboxes(
+    client, gateway, account, tmp_path, monkeypatch
+):
+    history = admin.MailHistory(tmp_path / "counts.json")
+    monkeypatch.setattr(web, "COUNTER", admin.MailCounter(history=history))
+    bobs_connector, bobs_box = await _mailbox(gateway.store, gateway.bob, account)
+    owners_connector, owners_box = await _mailbox(
+        gateway.store, gateway.owner, dataclasses.replace(account, address="boss@example.test")
+    )
+    stored = next(a for c in gateway.store.list_connections() for a in c.accounts
+                  if a.account_id == bobs_box)
+    start = time.mktime((2026, 11, 1, 12, 0, 0, 0, 0, -1))
+    for day in range(3):
+        history.record(bobs_box, admin._identity(stored),
+                       admin.MailCount(total=50 + day, counted_at=start + day * 86400))
+    gateway.signed_in["uid"] = gateway.bob
+
+    listed = await client.get("/connectors")
+    link = f"/mailboxes/stats?connection_id={bobs_connector}&amp;account_id={bobs_box}"
+    assert f'href="{link}">Statistics</a>' in listed.text
+
+    page = await client.get(
+        "/mailboxes/stats", params={"connection_id": bobs_connector, "account_id": bobs_box}
+    )
+    assert page.status_code == 200
+    assert f"<h1>{account.address}</h1>" in page.text
+    assert 'class="c-line"' in page.text
+    assert 'href="/connectors" aria-current="page"' in page.text
+    assert "Turn on <strong>Index this mailbox</strong>" in page.text
+    assert "/admin" not in page.text  # no way into the admin pages from here
+
+    # Somebody else's mailbox: not shown, whatever the ids.
+    for connection_id, account_id in ((owners_connector, owners_box),
+                                      (bobs_connector, owners_box)):
+        other = await client.get(
+            "/mailboxes/stats", params={"connection_id": connection_id, "account_id": account_id}
+        )
+        assert "boss@example.test" not in other.text

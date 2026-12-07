@@ -7,18 +7,24 @@ These helpers gather the figures; :mod:`mail_mcp.web` checks who is asking and
 Message counts come from the mail servers themselves (IMAP ``STATUS`` on every
 folder), so they cover mailboxes that are not indexed too. That takes one
 request per folder: the counts run in the background, a few mailboxes at a
-time, and are kept in memory for an hour.
+time, and are kept in memory for an hour. Each count is also written to
+:class:`MailHistory`, one point a day per mailbox, which draws how a mailbox
+grows.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import hashlib
+import json
 import logging
+import os
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from mail_mcp.accounts import MailAccount
@@ -32,6 +38,8 @@ UNCOUNTED_ROLES = frozenset({"all", "flagged"})
 COUNT_MAX_AGE = 3600.0  # a count older than this is run again on the next visit
 COUNT_TIMEOUT = 120.0  # per mailbox
 COUNT_CONCURRENCY = 3  # mailboxes counted at the same time
+SAMPLE_EVERY = 6 * 3600.0  # every mailbox is counted this often, page visits or not
+HISTORY_DAYS = 3 * 366  # points kept per mailbox, one a day
 
 
 @dataclass
@@ -54,6 +62,103 @@ def _identity(account: MailAccount) -> str:
     return hashlib.sha256("|".join(parts).lower().encode()).hexdigest()
 
 
+@dataclass
+class HistoryPoint:
+    day: str  # YYYY-MM-DD, in the server's time zone
+    total: int
+    inbox: int
+    unseen: int
+    used_kb: int | None
+
+
+class MailHistory:
+    """How many messages each mailbox held, one point a day.
+
+    The last count of a day replaces the earlier ones. The file sits next to
+    the store and holds numbers keyed by mailbox id, never an address or a
+    folder name. A mailbox whose server or login changes starts a new curve.
+    """
+
+    def __init__(self, path: str | Path | None = None):
+        self._path = Path(path) if path else None
+        self._data: dict[str, Any] | None = None
+
+    @property
+    def path(self) -> Path:
+        if self._path is None:
+            store = os.environ.get("MAIL_STORE", "") or "/data/mail_connections.json"
+            self._path = Path(store).with_name("mail_counts.json")
+        return self._path
+
+    def _load(self) -> dict[str, Any]:
+        if self._data is None:
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                raw = {}
+            except (OSError, ValueError) as e:
+                logger.warning("Could not read the message count history: %s", e)
+                raw = {}
+            self._data = raw if isinstance(raw, dict) else {}
+        return self._data
+
+    def _save(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._data, separators=(",", ":")), encoding="utf-8")
+            with contextlib.suppress(OSError):
+                tmp.chmod(0o600)
+            tmp.replace(self.path)
+        except OSError as e:
+            logger.warning("Could not write the message count history: %s", e)
+
+    def record(self, account_id: str, identity: str, count: MailCount) -> None:
+        if count.error or not count.counted_at:
+            return
+        data = self._load()
+        kept = data.get(account_id)
+        if not isinstance(kept, dict) or kept.get("identity") != identity:
+            kept = {"identity": identity, "points": []}
+            data[account_id] = kept
+        day = datetime.date.fromtimestamp(count.counted_at).isoformat()
+        point = [day, count.total, count.inbox, count.unseen, count.used_kb]
+        points = kept["points"]
+        if points and points[-1][0] == day:
+            points[-1] = point
+        else:
+            points.append(point)
+        del points[:-HISTORY_DAYS]
+        self._save()
+
+    def points(self, account: MailAccount) -> list[HistoryPoint]:
+        kept = self._load().get(account.account_id)
+        if not isinstance(kept, dict) or kept.get("identity") != _identity(account):
+            return []
+        out = []
+        for raw in kept.get("points", []):
+            with contextlib.suppress(TypeError, ValueError):
+                out.append(HistoryPoint(str(raw[0]), int(raw[1]), int(raw[2]), int(raw[3]),
+                                        int(raw[4]) if raw[4] is not None else None))
+        return out
+
+    def keep_only(self, account_ids: set[str]) -> int:
+        """Forget the mailboxes that are gone; returns how many."""
+        data = self._load()
+        gone = [account_id for account_id in data if account_id not in account_ids]
+        for account_id in gone:
+            data.pop(account_id, None)
+        if gone:
+            self._save()
+        return len(gone)
+
+    def disk_bytes(self) -> int:
+        try:
+            return self.path.stat().st_size
+        except OSError:
+            return 0
+
+
 class MailCounter:
     """Counts the mail of each mailbox in the background and keeps the result."""
 
@@ -64,8 +169,10 @@ class MailCounter:
         max_age: float = COUNT_MAX_AGE,
         timeout: float = COUNT_TIMEOUT,
         concurrency: int = COUNT_CONCURRENCY,
+        history: MailHistory | None = None,
     ):
         self._factory = client_factory
+        self.history = history
         self.max_age = max_age
         self.timeout = timeout
         self.concurrency = max(1, concurrency)
@@ -134,6 +241,8 @@ class MailCounter:
         async with self._limit():
             result = await self.count(account)
         self._results[account.account_id] = (_identity(account), result)
+        if self.history is not None:
+            self.history.record(account.account_id, _identity(account), result)
 
     async def count(self, account: MailAccount) -> MailCount:
         """Ask the server; never raises (a failure is kept as the result's error)."""
@@ -289,6 +398,7 @@ def index_view(
         status = index.status(account.account_id) if index.available else None
         boxes.append(
             {
+                "account_id": account.account_id,
                 "address": account.address,
                 "owner": owner,
                 "attachments": account.index_attachments,
@@ -317,4 +427,118 @@ def index_view(
         "backlog": sum(status["backlog"] for status in statuses),
         "failing": sum(1 for status in statuses if status["error"]),
         "waiting": sum(1 for box in boxes if box["status"] is None),
+    }
+
+
+# ---------------------------------------------------------------------------
+# One mailbox in detail, and the gateway itself
+# ---------------------------------------------------------------------------
+
+STARTED_AT = time.time()
+
+
+def _change(points: list[HistoryPoint], days: int) -> int | None:
+    """Messages gained (or lost) over the last ``days`` days of the curve."""
+    if len(points) < 2:
+        return None
+    latest = points[-1]
+    target = (datetime.date.fromisoformat(latest.day) - datetime.timedelta(days=days)).isoformat()
+    earlier = [point for point in points[:-1] if point.day <= target]
+    if not earlier:
+        return None
+    return latest.total - earlier[-1].total
+
+
+def mailbox_stats(
+    account: MailAccount,
+    connection: Any,
+    owner_email: str,
+    *,
+    counter: MailCounter,
+    history: MailHistory | None,
+    index: Any,
+) -> dict[str, Any]:
+    """Everything the mailbox page shows about one mailbox."""
+    points = history.points(account) if history is not None else []
+    status = detail = figures = None
+    if account.index and index is not None and index.available:
+        status = index.status(account.account_id)
+        if status is not None:
+            detail = index.detail(account.account_id)
+            figures = index.mailbox_figures(account.account_id)
+    return {
+        **mailbox_view(account, connection, counter, index),
+        "owner": owner_email,
+        "imap_host": account.imap_host,
+        "history": points,
+        "change_7d": _change(points, 7),
+        "change_30d": _change(points, 30),
+        "index_status": status,
+        "index_detail": detail,
+        "figures": figures,
+    }
+
+
+def _memory_bytes() -> int | None:
+    """Resident memory of this process (Linux), or None elsewhere."""
+    try:
+        with open("/proc/self/status", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _file_bytes(path: Any) -> int | None:
+    try:
+        return Path(path).stat().st_size
+    except (OSError, TypeError):
+        return None
+
+
+def system_view(
+    *,
+    store: Any,
+    log: Any,
+    history: MailHistory | None,
+    entries: list[Any],
+    tools: int,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """The gateway itself: versions, memory, files, tokens and totals.
+
+    ``entries`` are every call the log keeps, already read for the page.
+    """
+    import platform
+    import sqlite3
+
+    from mail_mcp import __version__
+    from mail_mcp.activity import RETENTION
+
+    moment = now if now is not None else time.time()
+    connections = store.list_connections()
+    users = store.list_users()
+    return {
+        "version": __version__,
+        "python": platform.python_version(),
+        "sqlite": sqlite3.sqlite_version,
+        "started_at": STARTED_AT,
+        "uptime": moment - STARTED_AT,
+        "memory_bytes": _memory_bytes(),
+        "store_bytes": _file_bytes(store.path),
+        "log_bytes": log.disk_bytes() if log is not None else None,
+        "log_calls": len(entries),
+        "log_oldest": min((entry.ts for entry in entries), default=0.0),
+        "retention": log.retention if log is not None else "off",
+        "retention_label": RETENTION[log.retention][0] if log is not None else "None",
+        "history_bytes": history.disk_bytes() if history is not None else None,
+        "tokens": store.token_counts(moment),
+        "users": len(users),
+        "passkeys": sum(len(store.list_credentials(user["user_id"])) for user in users),
+        "connectors": len(connections),
+        "mailboxes": sum(len(connection.accounts) for connection in connections),
+        "calendars": sum(len(connection.calendars) for connection in connections),
+        "tools": tools,
     }

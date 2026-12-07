@@ -436,8 +436,10 @@ th.num { text-align: right; }
 .bar-track { display: block; height: 16px; background: var(--sheet-2); border-radius: 0 4px 4px 0; }
 .bar { display: block; height: 100%; background: var(--chart-1); border-radius: 0 4px 4px 0; }
 .bar-value { color: var(--ink); font-size: var(--t-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
+.wide-values .bar-row { grid-template-columns: minmax(6rem, 11rem) 1fr 7ch; }
 @media (max-width: 34rem) {
   .bar-row { grid-template-columns: 1fr 3ch; }
+  .wide-values .bar-row { grid-template-columns: 1fr 7ch; }
   .bar-label { grid-column: 1 / -1; text-align: left; }
 }
 .c-ok { fill: var(--chart-1); }
@@ -446,8 +448,40 @@ th.num { text-align: right; }
 .chart-data[open] { padding-bottom: 0; }
 .chart-data summary { font-weight: 400; font-size: var(--t-sm); color: var(--ink-2); padding: var(--s1) 0; }
 .charts { display: grid; gap: var(--s6); }
+/* A count over time: the SVG stretches, the stroke stays 2px. */
+.line-plot { grid-template-rows: 160px auto; }
+.line-svg {
+  grid-row: 1; grid-column: 2; display: block; width: 100%; height: 160px;
+  border-bottom: 1.5px solid var(--rule-strong); overflow: visible;
+}
+.c-line {
+  fill: none; stroke: var(--chart-1); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; stroke-linecap: round;
+}
+.c-area { fill: var(--chart-1); opacity: .12; }
+.hit { fill: transparent; }
+.hit:hover { fill: var(--chart-1); opacity: .1; }
+.axis-ends { justify-content: space-between; }
+
+/* Weekday by hour: one hue, lighter to darker. */
+.heat { border-collapse: separate; border-spacing: 2px; table-layout: fixed; min-width: 21rem; }
+table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
+.heat thead th { font-weight: 400; font-variant-numeric: tabular-nums; }
+.heat tbody th { width: 2.6rem; font-size: var(--t-xs); color: var(--ink-2); font-weight: 400; }
+.heat td { height: 20px; border-radius: 2px; background: var(--sheet-2); }
+.heat .h1, .heat-key .h1 { background: color-mix(in oklab, var(--chart-1) 20%, var(--sheet)); }
+.heat .h2, .heat-key .h2 { background: color-mix(in oklab, var(--chart-1) 40%, var(--sheet)); }
+.heat .h3, .heat-key .h3 { background: color-mix(in oklab, var(--chart-1) 60%, var(--sheet)); }
+.heat .h4, .heat-key .h4 { background: color-mix(in oklab, var(--chart-1) 80%, var(--sheet)); }
+.heat .h5, .heat-key .h5 { background: var(--chart-1); }
+.heat-key { display: inline-flex; align-items: center; gap: 3px; margin-left: var(--s3); }
+.heat-key span { display: inline-block; width: 12px; height: 12px; border-radius: 2px; }
+.heat-key span:first-child { margin-left: var(--s1); }
+.heat-key span:last-child { margin-right: var(--s1); }
 @media (forced-colors: active) {
   .seg-ok, .bar, .c-ok { background: CanvasText; fill: CanvasText; }
+  .c-line { stroke: CanvasText; }
+  .heat td { forced-color-adjust: none; }
   .seg-alert { background: Highlight; }
 }
 
@@ -921,6 +955,11 @@ document.addEventListener('change', function (event) {
   if (event.target.id === 'default_calendar_pick') {
     const target = $('default_calendar');
     if (target) target.value = event.target.value;
+  }
+  // Typing a date on the activity page means "these dates", not the preset.
+  if (event.target.id === 'f_since' || event.target.id === 'f_until') {
+    const period = $('f_period');
+    if (period) period.value = 'custom';
   }
 });
 

@@ -17,7 +17,7 @@ OWNER = "usr_logs"
 @pytest.fixture
 def activity_log(tmp_path, monkeypatch) -> ActivityLog:
     """A log of this test's own, so entries cannot leak between tests."""
-    log = ActivityLog(str(tmp_path / "activity.jsonl"), max_entries=500)
+    log = ActivityLog(str(tmp_path / "activity.jsonl"), retention="1y")
     monkeypatch.setattr(server, "ACTIVITY", log)
     return log
 
@@ -94,7 +94,7 @@ async def test_tool_calls_show_up_in_the_view(
     assert "Logged connector" in body
     assert "ada@example.test" in body
     assert "Succeeded" in body and "Failed" in body
-    assert '<dt>Recorded calls</dt><dd class="figure-value">3</dd>' in body
+    assert '<dt>Calls</dt><dd class="figure-value">3</dd>' in body
 
 
 async def test_filters_narrow_the_view(client, connection, activity_log, monkeypatch):
@@ -105,7 +105,8 @@ async def test_filters_narrow_the_view(client, connection, activity_log, monkeyp
 
     only = await client.get("/logs", params={"tool": "list_folders"})
     assert "list_folders" in only.text
-    assert "<code>list_messages</code>" not in only.text
+    # The filters narrow the register; the figures above it cover the period.
+    assert '<span class="label">Action</span><code>list_messages</code>' not in only.text
 
     failures = await client.get("/logs", params={"status": "error"})
     assert "No call matches these filters" in failures.text
@@ -188,3 +189,41 @@ async def test_the_view_escapes_recorded_values(
     body = (await client.get("/logs")).text
     assert "<script>alert" not in body
     assert "&lt;script&gt;" in body
+
+
+async def test_the_period_bounds_every_figure(client, connection, activity_log, monkeypatch):
+    import datetime as dt
+    import time
+
+    from mail_mcp.activity import ActivityEntry
+
+    now = time.time()
+    for days, tool in ((40, "old_tool"), (3, "recent_tool"), (0, "today_tool")):
+        activity_log.append(ActivityEntry(ts=now - days * 86400, tool=tool, owner_id=OWNER))
+    monkeypatch.setattr(web, "_uid", lambda request: OWNER)
+
+    week = (await client.get("/logs")).text  # the last 7 days by default
+    assert '<dt>Calls</dt><dd class="figure-value">2</dd>' in week
+    assert "old_tool" not in week and "recent_tool" in week
+    assert "Calls per day, last 7 days" in week
+    assert "When agents call" in week and "Time per tool" in week
+
+    day = (await client.get("/logs", params={"period": "24h"})).text
+    assert "Calls per hour, last 24 hours" in day
+    assert "recent_tool" not in day
+
+    start = dt.date.fromtimestamp(now - 41 * 86400).isoformat()
+    end = dt.date.fromtimestamp(now - 39 * 86400).isoformat()
+    picked = (
+        await client.get("/logs", params={"period": "custom", "since": start, "until": end})
+    ).text
+    assert "old_tool" in picked and "today_tool" not in picked
+    assert f'value="{start}"' in picked
+
+    empty = (await client.get("/logs", params={"period": "custom", "since": "2020-01-01",
+                                                  "until": "2020-01-31"})).text
+    assert "No call in this period." in empty
+    assert "The log keeps 3 calls" in empty
+
+    wrong = (await client.get("/logs", params={"period": "custom", "since": "tomorrow"})).text
+    assert "Enter dates as YYYY-MM-DD." in wrong
