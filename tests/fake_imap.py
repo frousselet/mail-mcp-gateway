@@ -7,6 +7,8 @@ localhost, so the IMAP code path is exercised for real rather than mocked.
 
 from __future__ import annotations
 
+import datetime
+import email.utils
 import re
 import socketserver
 import threading
@@ -85,6 +87,44 @@ def body_structure(part: Message) -> bytes:
     return head + b" NIL " + disposition_text + b" NIL NIL)"
 
 
+def _address_list(message: Message, header: str) -> bytes:
+    values = message.get_all(header) or []
+    pairs = email.utils.getaddresses([str(value) for value in values])
+    items = []
+    for name, address in pairs:
+        local, _, host = address.partition("@")
+        if not local:
+            continue
+        items.append(b"(" + _atom(name or None) + b" NIL " + _atom(local) + b" "
+                     + _atom(host or None) + b")")
+    return b"(" + b"".join(items) + b")" if items else b"NIL"
+
+
+def envelope(message: Message) -> bytes:
+    """ENVELOPE of a parsed message (RFC 3501, 7.4.2)."""
+    sender = _address_list(message, "Sender")
+    from_ = _address_list(message, "From")
+    reply_to = _address_list(message, "Reply-To")
+    return b"(" + b" ".join([
+        _atom(message.get("Date")), _atom(message.get("Subject")), from_,
+        sender if sender != b"NIL" else from_, reply_to if reply_to != b"NIL" else from_,
+        _address_list(message, "To"), _address_list(message, "Cc"),
+        _address_list(message, "Bcc"), _atom(message.get("In-Reply-To")),
+        _atom(message.get("Message-ID")),
+    ]) + b")"
+
+
+def internal_date(mailbox: Mailbox, uid: int, raw: bytes) -> datetime.datetime:
+    """When the server received a message: set by the test, else its Date header."""
+    if uid in mailbox.received:
+        return mailbox.received[uid]
+    parsed = message_from_bytes(raw, policy=policy.default)
+    try:
+        return email.utils.parsedate_to_datetime(str(parsed.get("Date")))
+    except (TypeError, ValueError):
+        return datetime.datetime(2026, 9, 22, 10, 0, tzinfo=datetime.UTC)
+
+
 def section_of(message: Message, section: str) -> Message | None:
     """The part an IMAP section number names."""
     part = message
@@ -104,14 +144,20 @@ class Mailbox:
         self.name = name
         self.flags = flags
         self.messages: dict[int, tuple[bytes, set[str]]] = {}
+        self.received: dict[int, datetime.datetime] = {}  # INTERNALDATE, when set
         self.next_uid = 1
         # A server renumbers a folder by changing this (RFC 3501, 2.3.1.1).
         self.uidvalidity = 1
 
-    def add(self, raw: bytes, flags: set[str] | None = None) -> int:
+    def add(
+        self, raw: bytes, flags: set[str] | None = None,
+        received: datetime.datetime | None = None,
+    ) -> int:
         uid = self.next_uid
         self.next_uid += 1
         self.messages[uid] = (raw, flags or set())
+        if received is not None:
+            self.received[uid] = received
         return uid
 
 
@@ -387,6 +433,11 @@ class _Handler(socketserver.StreamRequestHandler):
             sender = re.search(r'FROM "([^"]*)"', tokens)
             if sender and sender.group(1).lower() not in text.lower():
                 keep = False
+            since = re.search(r"SINCE (\d{1,2}-[A-Za-z]{3}-\d{4})", tokens)
+            if since:
+                day = datetime.datetime.strptime(since.group(1), "%d-%b-%Y").date()
+                if internal_date(mailbox, uid, raw).date() < day:
+                    keep = False
             if keep:
                 matches.append(uid)
         self._send("* SEARCH " + " ".join(str(uid) for uid in sorted(matches)))
@@ -401,7 +452,16 @@ class _Handler(socketserver.StreamRequestHandler):
         for sequence, uid in enumerate(self._uids(uid_set, mailbox), start=1):
             raw, flags = mailbox.messages[uid]
             flag_text = " ".join(sorted(flags))
-            if "BODYSTRUCTURE" in spec_upper:
+            if "ENVELOPE" in spec_upper:
+                parsed = message_from_bytes(raw, policy=policy.default)
+                stamp = internal_date(mailbox, uid, raw).strftime("%d-%b-%Y %H:%M:%S %z")
+                self._send_bytes(
+                    b"* %d FETCH (UID %d FLAGS (%s) INTERNALDATE \"%s\" RFC822.SIZE %d "
+                    % (sequence, uid, flag_text.encode(), stamp.encode(), len(raw))
+                    + b"ENVELOPE " + envelope(parsed)
+                    + b" BODYSTRUCTURE " + body_structure(parsed) + b")\r\n"
+                )
+            elif "BODYSTRUCTURE" in spec_upper:
                 parsed = message_from_bytes(raw, policy=policy.default)
                 self._send_bytes(
                     b"* %d FETCH (UID %d BODYSTRUCTURE " % (sequence, uid)

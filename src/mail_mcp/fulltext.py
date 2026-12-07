@@ -38,12 +38,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import email.utils
 import hashlib
 import logging
 import os
 import re
 import sqlite3
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -713,6 +715,31 @@ class MailIndex:
             "median_size": sizes[len(sizes) // 2] if sizes else 0,
             "largest_size": sizes[-1] if sizes else 0,
         }
+
+    def senders(self, account_ids: list[str]) -> tuple[Counter, Counter]:
+        """``(messages per sender address, per domain)`` of all the indexed mail
+        received: Sent, Drafts, Junk and Trash are left out.
+        """
+        senders: Counter = Counter()
+        if not account_ids:
+            return senders, Counter()
+        marks = ",".join("?" * len(account_ids))
+        for sender, count in self.db.execute(
+            "SELECT d.sender, count(*) FROM docs d "
+            "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+            f"WHERE d.account_id IN ({marks}) "
+            "AND coalesce(f.role, '') NOT IN ('sent', 'drafts', 'junk', 'trash') "
+            "GROUP BY d.sender",
+            account_ids,
+        ):
+            found = email.utils.getaddresses([str(sender)])
+            address = found[0][1].strip().lower() if found else ""
+            if "@" in address and " " not in address:
+                senders[address] += int(count)
+        domains: Counter = Counter()
+        for address, count in senders.items():
+            domains[address.rpartition("@")[2]] += count
+        return senders, domains
 
     def matching_folders(self, account_ids: list[str], folder: str) -> list[tuple[str, str]]:
         """``(account_id, raw)`` of the indexed folders a name or role designates."""

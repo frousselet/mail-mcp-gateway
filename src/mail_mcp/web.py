@@ -73,7 +73,17 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from mail_mcp import activity, admin, assets, discovery, server, smtp_client, ui
+from mail_mcp import (
+    activity,
+    admin,
+    assets,
+    calstats,
+    discovery,
+    mailstats,
+    server,
+    smtp_client,
+    ui,
+)
 from mail_mcp.accounts import AccountConfigError, MailAccount
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError
@@ -766,8 +776,96 @@ async def home(request: Request) -> Response:
             now=time.time(),
             open_registration=_signup_open_to_anyone(_store()),
             notice=NOTICES.get(request.query_params.get("notice", ""), ""),
+            figures=_personal_figures(_uid(request) or ""),
+            zone=_zone(),
         )
     )
+
+
+def _zone() -> str:
+    return time.strftime("%Z") or "the server's time zone"
+
+
+def _personal_figures(uid: str) -> dict[str, Any]:
+    """Every mailbox and calendar of one user, added up for the dashboard.
+
+    Reading them starts in the background when a figure is missing or more
+    than an hour old; the page shows what is already there.
+    """
+    store = _store()
+    connections = store.list_connections(owner_id=uid) if store else []
+    mailboxes = [account for connection in connections for account in connection.accounts]
+    calendars = [calendar for connection in connections for calendar in connection.calendars]
+    COUNTER.refresh(mailboxes)
+    CAL_COUNTER.refresh(calendars)
+    counts = [COUNTER.result(account) for account in mailboxes]
+    good = [count for count in counts if count is not None and not count.error]
+    index = server.INDEX
+    indexed = [
+        account.account_id
+        for account in mailboxes
+        if account.index and index is not None and index.available
+        and index.status(account.account_id) is not None
+    ]
+    figures = (
+        admin.combine_figures([index.mailbox_figures(i) for i in indexed])
+        if indexed
+        else None
+    )
+    curves = [COUNTER.history.points(account) for account in mailboxes] if COUNTER.history else []
+    cal_results = [CAL_COUNTER.result(calendar) for calendar in calendars]
+
+    def junk(name: str) -> int | None:
+        values = [getattr(count, name) for count in good if getattr(count, name) is not None]
+        return sum(values) if values else None
+
+    return {
+        "mailboxes": len(mailboxes),
+        "calendars": len(calendars),
+        "counted": len(good),
+        "failed": sum(1 for count in counts if count is not None and count.error),
+        "total": sum(count.total for count in good) if good else None,
+        "inbox": sum(count.inbox for count in good),
+        "unseen": sum(count.unseen for count in good),
+        "junk": junk("junk"),
+        "junk_unseen": junk("junk_unseen"),
+        "recent": mailstats.combine(count.recent for count in good),
+        "history": admin.combine_history(curves),
+        "index": figures,
+        "senders": index.senders(indexed) if indexed else None,
+        "calendar": calstats.combine(cal_results),
+        "calendars_failed": [
+            calendar.address
+            for calendar, result in zip(calendars, cal_results, strict=True)
+            if result is not None and result.error
+        ],
+        "pending": any(
+            COUNTER.pending(account.account_id) and count is None
+            for account, count in zip(mailboxes, counts, strict=True)
+        ) or any(
+            CAL_COUNTER.pending(calendar.account_id) and result is None
+            for calendar, result in zip(calendars, cal_results, strict=True)
+        ),
+        "reading": any(COUNTER.pending(account.account_id) for account in mailboxes)
+        or any(CAL_COUNTER.pending(calendar.account_id) for calendar in calendars),
+    }
+
+
+@mcp.custom_route("/stats/pending", methods=["GET"])
+async def stats_pending(request: Request) -> JSONResponse:
+    """How many of your mailboxes and calendars are still being read."""
+    uid = _uid(request)
+    if not uid:
+        return JSONResponse({"error": "not signed in"}, status_code=401)
+    connections = _store().list_connections(owner_id=uid)
+    pending = sum(
+        1 for connection in connections for account in connection.accounts
+        if COUNTER.pending(account.account_id)
+    ) + sum(
+        1 for connection in connections for calendar in connection.calendars
+        if CAL_COUNTER.pending(calendar.account_id)
+    )
+    return JSONResponse({"pending": pending})
 
 
 @mcp.custom_route("/connectors", methods=["GET"])
@@ -1236,7 +1334,7 @@ async def mailbox_stats(request: Request) -> Response:
     COUNTER.refresh([box])
     view = admin.mailbox_stats(
         box, connection, _email_of(uid),
-        counter=COUNTER, history=COUNTER.history, index=server.INDEX,
+        counter=COUNTER, history=COUNTER.history, index=server.INDEX, people=True,
     )
     return HTMLResponse(
         ui.mailbox_stats_page(
@@ -1566,6 +1664,34 @@ def _keep_calendar_settings(calendar: CalendarAccount, current: CalendarAccount)
     # A label the form never set follows the address; any other one is kept.
     if current.label != current.address:
         calendar.label = current.label
+
+
+@mcp.custom_route("/calendars/stats", methods=["GET"])
+async def calendar_stats(request: Request) -> Response:
+    """One of your calendar accounts in detail."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, calendar = _owned_calendar(
+        uid,
+        request.query_params.get("connection_id", ""),
+        request.query_params.get("calendar_id", ""),
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if calendar is None:
+        return await _dashboard(request, error="That calendar is no longer there.")
+    CAL_COUNTER.refresh([calendar])
+    view = {
+        "address": calendar.address,
+        "connector": connection.label,
+        "url": calendar.entry_point(),
+        "timezone": calendar.timezone,
+        "read_only": calendar.read_only,
+        "stats": CAL_COUNTER.result(calendar),
+        "counting": CAL_COUNTER.pending(calendar.account_id),
+    }
+    return HTMLResponse(ui.calendar_stats_page(_email_of(uid), view, now=time.time()))
 
 
 @mcp.custom_route("/calendars/edit", methods=["GET"])
@@ -1942,6 +2068,7 @@ async def test_settings(request: Request) -> JSONResponse:
 # Message counts per mailbox, read from the mail servers in the background,
 # and one point a day of each kept next to the store.
 COUNTER = admin.MailCounter(history=admin.MailHistory())
+CAL_COUNTER = calstats.CalendarCounter()
 
 ADMIN_NOTICES = {
     "counting": "Counting the messages of every mailbox again.",
@@ -2436,10 +2563,16 @@ async def admin_delete(request: Request) -> Response:
         for connection in store.list_connections(owner_id=user_id)
         for account in connection.accounts
     ]
+    calendars = [
+        calendar.account_id
+        for connection in store.list_connections(owner_id=user_id)
+        for calendar in connection.calendars
+    ]
     clients = await store.delete_user(user_id)
     for client_id in clients or []:
         _forget(client_id)
     COUNTER.forget(accounts)
+    CAL_COUNTER.forget(calendars)
     _reindex()  # the index drops the mailboxes that are gone
     if server.ACTIVITY is not None:
         await asyncio.to_thread(server.ACTIVITY.forget_owner, user_id)
@@ -2730,6 +2863,7 @@ def _with_housekeeping(app) -> None:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
                 await COUNTER.stop()
+                await CAL_COUNTER.stop()
                 if server.INDEXER is not None:
                     # Last: it writes the index snapshot if anything changed.
                     await server.INDEXER.stop()

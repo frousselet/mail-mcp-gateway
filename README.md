@@ -208,7 +208,43 @@ connector, the latest failed or refused calls with their reason, open sign-up)
 and the latest calls. A table gives each connector its status in words
 (Working, Some calls failed, Waiting for the agent, Not finished, Quiet this
 week), its fortnight as a sparkline, its weekly volume and failures, and when
-it was last used. The most used tools and the busiest accounts close the page.
+it was last used. The most used tools and the busiest accounts follow.
+
+Below, **Your mail** and **Your calendars** add up every mailbox and calendar
+account of the signed-in user: the same figures as each one's own page (see
+Statistics), the message curves summed day by day (a mailbox added later shows
+as a step up). The page reloads itself once a first reading is in.
+
+## Statistics
+
+Every mailbox and calendar account has a **Statistics** page, from its row on
+`/connectors`; administrators open any mailbox's page from `/admin`.
+
+- **Mailboxes**: messages, change over 7 and 30 days, unread mail, Junk,
+  storage and the average message, the curve of how many messages it holds,
+  then the last 30 days read from the mail server itself, whether the index is
+  on or not: one `SEARCH SINCE` per folder, then the envelope, flags and
+  structure of each message found, never a body. Mail received and sent per
+  day, the share read, answered and starred, when mail arrives, its size;
+  spam caught in Junk per day and its share of arriving mail; files received
+  and sent by type (PDF, images, documents, spreadsheets, archives, calendar
+  invitations...), their size and the largest one; top senders, sender
+  domains, spam senders and domains, people and domains written to. Received
+  mail counts the inbox, archives and folders of one's own (40 at most, the
+  newest 3,000 messages of each), a message under several Gmail labels once.
+  An indexed mailbox adds its index figures and its top senders over all the
+  indexed mail.
+- **Calendar accounts**: the past year and the next 90 days of every calendar,
+  recurring events expanded: events in the next 7 and 30 days and the past 30
+  with the hours booked, invitations waiting for an answer, the share of
+  recurring events, the median length, all-day and cancelled events, the
+  busiest day, events per month, hours booked per week, when events start,
+  events by calendar and the people met most.
+- **Who stays private**: names (senders, recipients, attendees) are shown to
+  the mailbox's own user only, never on the admin pages, and are kept in
+  memory, never written to disk. Readings run in the background, three at a
+  time, and are kept for an hour; the 6-hourly count of every mailbox reads
+  its last 30 days too.
 
 Managing connectors (credentials, mailboxes, calendars, renaming, deletion)
 lives on `/connectors`; mailboxes and calendar accounts can both be edited in
@@ -452,6 +488,8 @@ picks the one to act on.
 | `server.py`         | The MCP tools and how a request resolves to a mailbox      |
 | `activity.py`       | The activity log behind `/logs`, and what it redacts       |
 | `admin.py`          | The admin pages' figures, and the background mail counts   |
+| `mailstats.py`      | A mailbox's last 30 days: arrivals, spam, files, tops      |
+| `calstats.py`       | A calendar account's year: events, hours, people           |
 | `web.py`            | Onboarding UI, connector management, the ASGI app          |
 | `store.py`          | Encrypted store: users, connectors, mailboxes, OAuth state |
 | `oauth.py`          | OAuth 2.1 authorization server (PKCE, rotating refresh)    |

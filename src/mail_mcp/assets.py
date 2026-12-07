@@ -437,9 +437,11 @@ th.num { text-align: right; }
 .bar { display: block; height: 100%; background: var(--chart-1); border-radius: 0 4px 4px 0; }
 .bar-value { color: var(--ink); font-size: var(--t-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
 .wide-values .bar-row { grid-template-columns: minmax(6rem, 11rem) 1fr 7ch; }
+.wide-labels .bar-row { grid-template-columns: minmax(8rem, 17rem) 1fr 3ch; }
+.wide-labels.wide-values .bar-row { grid-template-columns: minmax(8rem, 17rem) 1fr 7ch; }
 @media (max-width: 34rem) {
-  .bar-row { grid-template-columns: 1fr 3ch; }
-  .wide-values .bar-row { grid-template-columns: 1fr 7ch; }
+  .bar-row, .wide-labels .bar-row { grid-template-columns: 1fr 3ch; }
+  .wide-values .bar-row, .wide-labels.wide-values .bar-row { grid-template-columns: 1fr 7ch; }
   .bar-label { grid-column: 1 / -1; text-align: left; }
 }
 .c-ok { fill: var(--chart-1); }
@@ -448,6 +450,7 @@ th.num { text-align: right; }
 .chart-data[open] { padding-bottom: 0; }
 .chart-data summary { font-weight: 400; font-size: var(--t-sm); color: var(--ink-2); padding: var(--s1) 0; }
 .charts { display: grid; gap: var(--s6); }
+.charts + .dash-grid { margin-top: var(--s6); }
 /* A count over time: the SVG stretches, the stroke stays 2px. */
 .line-plot { grid-template-rows: 160px auto; }
 .line-svg {

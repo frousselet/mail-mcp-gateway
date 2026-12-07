@@ -22,7 +22,7 @@ import re
 import ssl
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from mail_mcp import bodystructure, mutf7, netguard
@@ -114,6 +114,30 @@ async def _in_thread(fn, on_abandon=None) -> Any:
         if on_abandon is not None:
             await on_abandon(future)
         raise
+
+
+# SEARCH SINCE wants English month names, whatever the locale (RFC 3501, 9).
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _internaldate(value: Any) -> float | None:
+    """``"22-Sep-2026 10:00:00 +0000"`` as a timestamp, or None when unreadable."""
+    if not isinstance(value, bytes):
+        return None
+    text = value.decode("ascii", errors="replace").strip()
+    try:
+        day, month, rest = text.split("-", 2)
+        year, clock, offset = rest.split()
+        hours, minutes, seconds = (int(part) for part in clock.split(":"))
+        sign = -1 if offset.startswith("-") else 1
+        shift = sign * (int(offset[1:3]) * 3600 + int(offset[3:5]) * 60)
+        moment = datetime(
+            int(year), _MONTHS.index(month.title()) + 1, int(day), hours, minutes, seconds,
+            tzinfo=UTC,
+        )
+    except (ValueError, IndexError):
+        return None
+    return moment.timestamp() - shift
 
 
 def _uid_set(uids: list[int]) -> str:
@@ -744,6 +768,76 @@ class ImapClient:
             if isinstance(uid, bytes) and uid.isdigit() and "BODYSTRUCTURE" in entry:
                 out[int(uid)] = entry["BODYSTRUCTURE"]
         return out
+
+    async def arrivals_since(
+        self, raw: str, since: date, *, limit: int = 3000, chunk: int = 500
+    ) -> tuple[list[dict[str, Any]], int]:
+        """What a folder received since a day: ``(newest messages, how many in all)``.
+
+        For each of the newest ``limit`` messages: its UID, when the server
+        received it (INTERNALDATE, as a timestamp), its size, flags, envelope
+        and MIME structure, as parsed lists. Bodies are not downloaded and
+        nothing is marked read.
+        """
+        day = f"{since.day:02d}-{_MONTHS[since.month - 1]}-{since.year:04d}"
+
+        def _search(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("SEARCH", "SINCE", day)
+
+        status, data = await self._call(_search)
+        if status != "OK":
+            raise ImapError(
+                f"Could not search {mutf7.decode(raw)!r} by date.", detail=_first(data)
+            )
+        uids = sorted(int(u) for u in (data[0] or b"").split() if u.isdigit())
+        total = len(uids)
+        uids = uids[-max(0, limit):] if limit else []
+        out: list[dict[str, Any]] = []
+        for start in range(0, len(uids), max(1, chunk)):
+            batch = uids[start : start + chunk]
+
+            def _fetch(conn: imaplib.IMAP4, batch=batch):
+                status, data = conn.select(quote(raw), readonly=True)
+                if status != "OK":
+                    raise ImapError(
+                        f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                    )
+                self._selected = (raw, True)
+                return conn.uid(
+                    "FETCH", _uid_set(batch),
+                    "(UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE)",
+                )
+
+            status, data = await self._call(_fetch)
+            if status != "OK":
+                raise ImapError("Could not read the envelopes of messages.", detail=_first(data))
+            for entry in bodystructure.parse_fetch(data):
+                uid = entry.get("UID")
+                if not (isinstance(uid, bytes) and uid.isdigit()):
+                    continue
+                size = entry.get("RFC822.SIZE")
+                flags = entry.get("FLAGS")
+                out.append(
+                    {
+                        "uid": int(uid),
+                        "received": _internaldate(entry.get("INTERNALDATE")),
+                        "size": int(size) if isinstance(size, bytes) and size.isdigit() else 0,
+                        "flags": [
+                            flag.decode("ascii", errors="replace")
+                            for flag in (flags if isinstance(flags, list) else [])
+                            if isinstance(flag, bytes)
+                        ],
+                        "envelope": entry.get("ENVELOPE"),
+                        "structure": entry.get("BODYSTRUCTURE"),
+                    }
+                )
+        return out, total
 
     async def fetch_sections(
         self, raw: str, uid: int, wanted: dict[str, int | None]
