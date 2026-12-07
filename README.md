@@ -441,7 +441,11 @@ picks the one to act on.
 - Signing out retires every session cookie already issued to that user, not just
   the one in the browser doing it.
 - Connection tests report why they failed without echoing the remote server's
-  response, which would otherwise make them a way to read internal pages.
+  response, which would otherwise make them a way to read internal pages. The
+  one exception is a refused login: the line the mail server answered (for
+  example Gmail's `[AUTHENTICATIONFAILED] Invalid credentials`) is shown, cut
+  to 300 characters and with the password masked, since only a server that
+  completed the IMAP greeting or the SMTP exchange gets that far.
 - Sign-up closes once the owner's account exists: `/register` then answers
   that it is closed, and a passkey ceremony started before cannot finish.
   `MAIL_OPEN_REGISTRATION=1` lets other people create accounts; the UI warns

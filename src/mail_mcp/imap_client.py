@@ -130,11 +130,16 @@ def _present(conn: imaplib.IMAP4, uids: list[int]) -> list[int]:
 
 
 class ImapError(RuntimeError):
-    """Raised for any IMAP-level failure, with a message fit for an agent."""
+    """Raised for any IMAP-level failure, with a message fit for an agent.
 
-    def __init__(self, message: str, *, detail: str = ""):
+    ``answer`` is set only when the server refused the login: it is the line
+    it answered, which the connection test may show in the browser.
+    """
+
+    def __init__(self, message: str, *, detail: str = "", answer: str = ""):
         self.message = message
         self.detail = detail
+        self.answer = answer
         super().__init__(f"{message} {detail}".strip())
 
 
@@ -231,6 +236,7 @@ class ImapClient:
                 f"IMAP login rejected for {account.address}.",
                 detail=_readable(e)
                 + " Check the password (many providers require an app password).",
+                answer=_readable(e),
             ) from e
 
     async def _ensure_conn(self) -> imaplib.IMAP4:

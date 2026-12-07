@@ -107,6 +107,8 @@ async def test_a_mailbox_that_does_not_connect_is_not_saved(
     )
     assert response.status_code == 400
     assert "login rejected" in response.text.lower()
+    # The server's own answer is what tells a wrong password from a blocked sign-in.
+    assert "The server answered: [AUTHENTICATIONFAILED] Invalid credentials" in response.text
     assert "was not saved" in response.text
     assert server.STORE.get_connection(connection_id).accounts == []
 
@@ -206,6 +208,7 @@ async def test_test_endpoint_reports_failures_without_saving(client, imap_server
     payload = response.json()
     assert payload["ok"] is False
     assert "login rejected" in payload["message"].lower()
+    assert "[AUTHENTICATIONFAILED] Invalid credentials" in payload["message"]
 
     response = await client.post("/test", json=_mailbox_form(imap_server))
     assert response.json()["ok"] is True
@@ -354,15 +357,40 @@ async def test_signing_out_retires_the_cookie_that_was_already_issued(monkeypatc
     assert web._uid(request) is None, "the pre-sign-out cookie still worked"
 
 
-async def test_a_probe_failure_never_echoes_the_remote_response(client, imap_server):
+async def test_a_probe_failure_shows_only_the_login_answer(client, imap_server):
     response = await client.post(
         "/test", json=_mailbox_form(imap_server, password="wrong")
     )
     payload = response.json()
     assert payload["ok"] is False
-    assert "login rejected" in payload["message"].lower()
-    # The server's own words stay in the log, not in the browser.
-    assert "app password" not in payload["message"]
+    assert payload["message"] == (
+        f"IMAP: IMAP login rejected for {imap_server.state.username}. "
+        "The server answered: [AUTHENTICATIONFAILED] Invalid credentials"
+    )
+
+
+async def test_a_probe_never_echoes_what_a_non_mail_server_sent(client, imap_server):
+    """Pointed at a web server, the test must not become a way to read its pages."""
+    import asyncio
+
+    async def web_server(reader, writer):
+        writer.write(b"HTTP/1.1 200 OK\r\n\r\n<h1>internal admin page</h1>\r\n")
+        await writer.drain()
+        writer.close()
+
+    listener = await asyncio.start_server(web_server, "127.0.0.1", 0)
+    port = listener.sockets[0].getsockname()[1]
+    try:
+        form = _mailbox_form(imap_server, password="wrong")
+        form.update(imap_port=str(port), imap_security="none")
+        payload = (await client.post("/test", json=form)).json()
+    finally:
+        listener.close()
+        await listener.wait_closed()
+    assert payload["ok"] is False
+    assert "Cannot reach the IMAP server" in payload["message"]
+    assert "internal admin page" not in payload["message"]
+    assert "HTTP/1.1" not in payload["message"]
 
 
 async def test_pages_with_secrets_are_not_cached(client):
@@ -400,3 +428,41 @@ async def test_a_signed_in_user_creates_connectors_without_the_invite_code(clien
     assert 'name="onboard_code"' not in page.text
     response = await client.post("/connections/new", data={"label": "No code needed"})
     assert response.status_code == 303, response.text
+
+
+def test_a_failure_shows_the_server_answer_without_the_password():
+    from mail_mcp.accounts import MailAccount
+    from mail_mcp.imap_client import ImapError
+    from mail_mcp.smtp_client import SmtpError
+
+    account = MailAccount(
+        address="ada@example.test",
+        imap_host="imap.example.test",
+        smtp_host="smtp.example.test",
+        secret="hunter2-secret",
+    )
+    echoed = ImapError(
+        "IMAP login rejected for ada@example.test.",
+        detail="NO bad password hunter2-secret. Check the password.",
+        answer="NO bad password hunter2-secret",
+    )
+    assert web._failure(echoed, account) == (
+        "IMAP login rejected for ada@example.test. "
+        "The server answered: NO bad password [password]"
+    )
+
+    long_answer = SmtpError(
+        "SMTP login rejected for ada@example.test.",
+        answer="535 5.7.8 Username and Password not accepted.\n" + "x" * 1000,
+    )
+    text = web._failure(long_answer, account)
+    assert text.startswith(
+        "SMTP login rejected for ada@example.test. The server answered: 535 5.7.8"
+    )
+    assert "\n" not in text
+    assert len(text) < 400
+    assert text.endswith("…")
+
+    # Without a login answer, only the message: the detail stays in the log.
+    unreachable = ImapError("Cannot reach the IMAP server x:993.", detail="<h1>page</h1>")
+    assert web._failure(unreachable, account) == "Cannot reach the IMAP server x:993."

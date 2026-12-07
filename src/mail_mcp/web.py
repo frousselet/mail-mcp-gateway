@@ -1698,6 +1698,30 @@ async def discover_settings(request: Request) -> JSONResponse:
     return JSONResponse({"found": True, "settings": settings.as_dict()})
 
 
+_ANSWER_LIMIT = 300
+
+
+def _failure(error: ImapError | SmtpError, account: MailAccount) -> str:
+    """The failure, with the server's answer when it refused the login.
+
+    That answer is what tells a wrong app password from an account that
+    refuses this kind of sign-in. Nothing else the server sent is shown: a
+    test pointed at something that is not a mail server would otherwise read
+    its responses back (an internal page, say); those stay in the log. The
+    answer is one line, cut short, with the password masked in case the
+    server repeats it.
+    """
+    answer = " ".join(error.answer.split())
+    if not answer:
+        return error.message
+    secret = account.secret
+    if secret and len(secret) >= 4:
+        answer = answer.replace(secret, "[password]")
+    if len(answer) > _ANSWER_LIMIT:
+        answer = answer[: _ANSWER_LIMIT - 1] + "…"
+    return f"{error.message} The server answered: {answer}"
+
+
 async def _probe(account: MailAccount) -> dict[str, Any]:
     """Try IMAP then SMTP with these settings; never raises."""
     client = ImapClient(account)
@@ -1705,7 +1729,7 @@ async def _probe(account: MailAccount) -> dict[str, Any]:
         report = await client.check()
     except ImapError as e:
         logger.info("IMAP probe for %s failed: %s %s", account.address, e.message, e.detail)
-        return {"ok": False, "message": f"IMAP: {e.message}"}
+        return {"ok": False, "message": f"IMAP: {_failure(e, account)}"}
     finally:
         await client.close()
 
@@ -1714,7 +1738,7 @@ async def _probe(account: MailAccount) -> dict[str, Any]:
         await smtp_client.check(account)
     except SmtpError as e:
         logger.info("SMTP probe for %s failed: %s %s", account.address, e.message, e.detail)
-        return {"ok": False, "message": f"{message} SMTP: {e.message}"}
+        return {"ok": False, "message": f"{message} SMTP: {_failure(e, account)}"}
     return {"ok": True, "message": f"{message} SMTP OK. These settings work."}
 
 

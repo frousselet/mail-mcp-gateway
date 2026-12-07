@@ -22,11 +22,16 @@ logger = logging.getLogger("mail-mcp.smtp")
 
 
 class SmtpError(RuntimeError):
-    """Raised for any SMTP failure, with a message fit for an agent."""
+    """Raised for any SMTP failure, with a message fit for an agent.
 
-    def __init__(self, message: str, *, detail: str = ""):
+    ``answer`` is set only when the server refused the login: it is the reply
+    it gave, which the connection test may show in the browser.
+    """
+
+    def __init__(self, message: str, *, detail: str = "", answer: str = ""):
         self.message = message
         self.detail = detail
+        self.answer = answer
         super().__init__(f"{message} {detail}".strip())
 
 
@@ -171,6 +176,7 @@ async def check(account: MailAccount) -> dict[str, Any]:
             raise SmtpError(
                 f"SMTP login rejected for {account.address}.",
                 detail=f"{e.smtp_code} {_text(e.smtp_error)}",
+                answer=f"{e.smtp_code} {_text(e.smtp_error)}",
             ) from e
         except smtplib.SMTPException as e:
             raise SmtpError("SMTP authentication failed.", detail=str(e)) from e
