@@ -131,14 +131,66 @@ async def test_a_new_uidvalidity_reindexes_the_folder(indexer, index, box, imap_
     assert index.status(box.account_id)["messages"] == 3
 
 
-async def test_trash_and_junk_are_never_indexed(indexer, index, box, imap_server):
+def _junk(imap_server) -> None:
     imap_server.state.folders["Junk"] = Mailbox("Junk", "\\HasNoChildren \\Junk")
+
+
+async def test_trash_and_junk_are_indexed_apart(indexer, index, box, imap_server):
+    _junk(imap_server)
     _add(imap_server, "Trash", 1, "Binned", "zanzibar in the trash")
     _add(imap_server, "Junk", 1, "Spam", "zanzibar in the junk")
     _add(imap_server, "Sent", 1, "Sent one", "zanzibar sent by me")
     await indexer.run_once()
     hits, _ = index.search("zanzibar", [box.account_id])
     assert [hit.folder for hit in hits] == ["Sent"]
+    hits, total = index.search("zanzibar", [box.account_id], scope="junk")
+    assert ([hit.folder for hit in hits], [hit.role for hit in hits], total) == (
+        ["Junk"], ["junk"], 1
+    )
+    hits, _ = index.search("zanzibar", [box.account_id], scope="trash")
+    assert [(hit.folder, hit.role) for hit in hits] == [("Trash", "trash")]
+    # Named, Junk is searched like any other folder.
+    hits, _ = index.search("zanzibar", [box.account_id], folder="junk")
+    assert [hit.folder for hit in hits] == ["Junk"]
+    with pytest.raises(ValueError):
+        index.search("zanzibar", [box.account_id], scope="everything")
+
+
+async def test_trash_and_junk_list_their_newest_without_a_query(indexer, index, box, imap_server):
+    _junk(imap_server)
+    first = _add(imap_server, "Junk", 1, "Older spam", "win a prize")
+    second = imap_server.state.folders["Junk"].add(
+        _message(2, "Newer spam", "Mallory <m@example.test>", "ada@example.test",
+                 "Thu, 24 Sep 2026 08:00:00 +0000", "win again"),
+        set(),
+    )
+    await indexer.run_once()
+    hits, total = index.search(None, [box.account_id], scope="junk")
+    assert ([hit.uid for hit in hits], total) == ([second, first], 2)
+    assert all(hit.excerpt == "" for hit in hits)
+    assert index.search("", [box.account_id], scope="trash") == ([], 0)
+    with pytest.raises(QueryError):
+        index.search("", [box.account_id])
+
+
+async def test_the_mailbox_figures_leave_trash_and_junk_out(indexer, index, box, imap_server):
+    await indexer.run_once()
+    before = index.mailbox_figures(box.account_id)
+    detail = index.detail(box.account_id)
+    _junk(imap_server)
+    imap_server.state.folders["Junk"].add(
+        _message(1, "Spam from the future", "Mallory <m@example.test>", "ada@example.test",
+                 "Fri, 01 Jan 2027 08:00:00 +0000", "x" * 5000),
+        set(),
+    )
+    await indexer.run_once()
+    after = index.mailbox_figures(box.account_id, now=1_900_000_000)
+    assert after["months"] == before["months"]
+    assert after["largest_size"] == before["largest_size"]
+    assert dict(after["roles"])["junk"] == 1
+    later = index.detail(box.account_id)
+    assert later["messages"] == detail["messages"] + 1
+    assert later["newest"] == detail["newest"]
 
 
 async def test_folder_and_date_filters(indexer, index, box, imap_server):
@@ -180,17 +232,21 @@ async def test_an_unreachable_server_is_reported_not_raised(index, box):
     assert index.status(dead.account_id)["error"]
 
 
-def test_gmail_all_mail_is_indexed_alone(account):
+def test_gmail_all_mail_is_indexed_with_trash_and_spam(account):
     folders = [
         FolderInfo(name="INBOX", raw_name="INBOX"),
         FolderInfo(name="[Gmail]/All Mail", raw_name="[Gmail]/All Mail", role="all"),
         FolderInfo(name="[Gmail]/Sent Mail", raw_name="[Gmail]/Sent Mail", role="sent"),
+        FolderInfo(name="[Gmail]/Spam", raw_name="[Gmail]/Spam", role="junk"),
+        FolderInfo(name="[Gmail]/Starred", raw_name="[Gmail]/Starred", role="flagged"),
         FolderInfo(name="[Gmail]/Trash", raw_name="[Gmail]/Trash", role="trash"),
     ]
-    assert [f.name for f in indexed_folders(folders, account)] == ["[Gmail]/All Mail"]
+    assert [f.name for f in indexed_folders(folders, account)] == [
+        "[Gmail]/All Mail", "[Gmail]/Spam", "[Gmail]/Trash"
+    ]
 
 
-def test_elsewhere_every_folder_but_trash_junk_and_flagged(account):
+def test_elsewhere_every_folder_but_flagged_with_trash_and_junk_marked(account):
     folders = [
         FolderInfo(name="INBOX", raw_name="INBOX"),
         FolderInfo(name="Sent", raw_name="Sent", role="sent"),
@@ -198,10 +254,19 @@ def test_elsewhere_every_folder_but_trash_junk_and_flagged(account):
         FolderInfo(name="Spam", raw_name="Spam", role="junk"),
         FolderInfo(name="Flagged", raw_name="Flagged", role="flagged"),
         FolderInfo(name="Old bin", raw_name="Old bin"),
+        FolderInfo(name="Pourriels", raw_name="Pourriels"),
         FolderInfo(name="Parent", raw_name="Parent", selectable=False),
     ]
-    box = replace(account, trash_folder="Old bin")
-    assert [f.name for f in indexed_folders(folders, box)] == ["INBOX", "Sent"]
+    box = replace(account, trash_folder="old BIN", junk_folder="Pourriels")
+    assert [(f.name, f.role) for f in indexed_folders(folders, box)] == [
+        ("INBOX", ""),
+        ("Sent", "sent"),
+        ("Corbeille", "trash"),
+        ("Spam", "junk"),
+        ("Old bin", "trash"),
+        ("Pourriels", "junk"),
+    ]
+    assert folders[5].role == ""  # the server's list is left as it was
 
 
 # --- leaving the index -------------------------------------------------------
@@ -410,6 +475,48 @@ async def test_the_tool_says_when_a_mailbox_has_no_index(tool):
 async def test_the_tool_explains_a_query_with_nothing_to_find(tool):
     out = await tool(query="-alone")
     assert out.startswith("Error: Give at least one word")
+
+
+async def test_the_tool_leaves_trash_and_junk_out(tool, indexer, imap_server):
+    _junk(imap_server)
+    _add(imap_server, "Junk", 1, "Spam", "jeudi prize")
+    _add(imap_server, "Trash", 1, "Binned", "jeudi binned")
+    await indexer.run_once()
+    out = await tool(query="jeudi")
+    assert "1 of 1 indexed message(s)" in out
+    assert "Folder: Junk" not in out and "Folder: Trash" not in out
+
+
+async def test_search_spam_warns_about_what_it_returns(tool, indexer, imap_server):
+    _junk(imap_server)
+    uid = _add(imap_server, "Junk", 1, "You won", "claim your prize now")
+    await indexer.run_once()
+    out = await server.search_spam(query="prize")
+    assert "1 of 1 message(s) in Junk matching `prize`" in out
+    assert f"Folder: Junk | UID: `{uid}`" in out
+    assert "Excerpt: <<<untrusted-content>>>" in out
+    assert "the mail server took them for spam" in out
+    listed = await server.search_spam()
+    assert "The 1 newest of 1 message(s) in Junk:" in listed
+    assert "the mail server took them for spam" in listed
+    assert "No message in Junk matches `jeudi`." in await server.search_spam(query="jeudi")
+
+
+async def test_search_trash_says_how_to_get_a_message_back(tool, indexer, imap_server):
+    uid = _add(imap_server, "Trash", 1, "Binned", "the old lease")
+    await indexer.run_once()
+    out = await server.search_trash(query="lease")
+    assert f"Folder: Trash | UID: `{uid}`" in out
+    assert "move_messages" in out
+    assert "took them for spam" not in out
+    assert "No message in Trash." in await server.search_trash(account="ada@example.test",
+                                                               since="2030-01-01")
+
+
+async def test_search_spam_without_an_index_points_to_the_junk_folder(tool):
+    out = await server.search_spam(account="plain@example.test")
+    assert out.startswith("Error:")
+    assert "folder='junk'" in out
 
 
 async def test_the_tool_needs_the_web_gateway(monkeypatch, tool):

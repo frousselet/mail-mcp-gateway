@@ -5,12 +5,17 @@ message again for each query, some do not fold accents, some do not search
 bodies at all. For the mailboxes whose owner turns it on, the gateway keeps its
 own index and ``search_fulltext`` answers from it.
 
-What it holds: for every message outside Trash and Junk, the subject, the
-addresses, the attachment names found in the part that was fetched and up to
-:data:`BODY_CHARS` characters of text, in a SQLite FTS5 table whose tokenizer
-folds case and accents ("dejeuner" finds "Déjeuner"). When the owner also
-turns on attachments, up to :data:`ATTACHMENT_CHARS` characters read from the
-text, PDF and office files attached (see :mod:`mail_mcp.extract`).
+What it holds: for every message, the subject, the addresses, the attachment
+names found in the part that was fetched and up to :data:`BODY_CHARS`
+characters of text, in a SQLite FTS5 table whose tokenizer folds case and
+accents ("dejeuner" finds "Déjeuner"). When the owner also turns on
+attachments, up to :data:`ATTACHMENT_CHARS` characters read from the text, PDF
+and office files attached (see :mod:`mail_mcp.extract`), except in Junk, whose
+files are never read: only their names are indexed.
+
+Trash and Junk are indexed with their role and kept apart: a search leaves
+them out unless it asks for them (``search_trash``, ``search_spam``), and the
+figures of the mail received do not count them.
 
 Where: in memory while the gateway runs. The disk only ever holds a snapshot,
 sealed with AES-256-GCM under a key derived from the store's key, which lives
@@ -40,7 +45,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +78,16 @@ SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming
 DEFAULT_INTERVAL = 900
 DEFAULT_WORKERS = 1  # attached files read at the same time
 MAX_WORKERS = 16
-SKIPPED_ROLES = frozenset({"trash", "junk", "flagged", "all"})
+SKIPPED_ROLES = frozenset({"flagged", "all"})  # views of mail held elsewhere
+APART_ROLES = ("trash", "junk")  # indexed, but searched only when asked for
+NO_FILES_ROLES = frozenset({"junk"})  # attached files never read: spam carries malware
+SCOPES = ("mail", *APART_ROLES)
+# The role of a message's folder, in a query over ``docs d``.
+_ROLE_OF = (
+    "(SELECT f2.role FROM folders f2 WHERE f2.account_id = d.account_id "
+    "AND f2.raw = d.folder)"
+)
+_NOT_APART = f"coalesce({_ROLE_OF}, '') NOT IN ('trash', 'junk')"
 # bm25 weights, in column order: subject, sender, recipients, body, attachment
 # names, attachment text.
 WEIGHTS = (5.0, 3.0, 2.0, 1.0, 2.0, 1.0)
@@ -219,6 +233,7 @@ class Hit:
     date: float | None
     excerpt: str
     excerpt_from: str = "text"  # or "attachment"
+    role: str = ""  # of the folder: "junk" and "trash" matter to the reader
 
 
 def _attachment_files(item: dict[str, Any]) -> list[extract.File]:
@@ -624,22 +639,27 @@ class MailIndex:
         """Folders, size and date range of what one mailbox has in the index.
 
         Read from the small ``docs`` and ``folders`` tables only, never the
-        text, so it stays cheap on a large index.
+        text, so it stays cheap on a large index. Messages and size count
+        everything indexed; the date range leaves Trash and Junk out, where
+        spam carries made-up dates.
         """
         folders = self.db.execute(
             "SELECT count(*) FROM folders WHERE account_id = ?", (account_id,)
         ).fetchone()[0]
         row = self.db.execute(
-            "SELECT count(*), coalesce(sum(size), 0), min(date), max(date) FROM docs "
-            "WHERE account_id = ?",
+            "SELECT count(*), coalesce(sum(size), 0) FROM docs WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        dates = self.db.execute(
+            f"SELECT min(d.date), max(d.date) FROM docs d WHERE d.account_id = ? AND {_NOT_APART}",
             (account_id,),
         ).fetchone()
         return {
             "folders": int(folders or 0),
             "messages": int(row[0] or 0),
             "bytes": int(row[1] or 0),
-            "oldest": float(row[2]) if row[2] else None,
-            "newest": float(row[3]) if row[3] else None,
+            "oldest": float(dates[0]) if dates[0] else None,
+            "newest": float(dates[1]) if dates[1] else None,
         }
 
     def mailbox_figures(self, account_id: str, *, now: float | None = None) -> dict[str, Any]:
@@ -648,23 +668,24 @@ class MailIndex:
         From the ``docs`` and ``folders`` tables only. Dates are those of the
         messages (their Date header, else when the server received them), in
         the server's time zone; dates before 1980 or in the future are left out.
+        Arrivals and sizes leave Trash and Junk out; ``roles`` counts them.
         """
         ceiling = (now if now is not None else time.time()) + 86400
         bounds = (account_id, 315532800, ceiling)
-        dated = "account_id = ? AND date >= ? AND date < ?"
+        dated = f"d.account_id = ? AND d.date >= ? AND d.date < ? AND {_NOT_APART}"
         months = [
             (str(month), int(count))
             for month, count in self.db.execute(
-                "SELECT strftime('%Y-%m', date, 'unixepoch', 'localtime') AS m, count(*) "
-                f"FROM docs WHERE {dated} GROUP BY m ORDER BY m",
+                "SELECT strftime('%Y-%m', d.date, 'unixepoch', 'localtime') AS m, count(*) "
+                f"FROM docs d WHERE {dated} GROUP BY m ORDER BY m",
                 bounds,
             )
         ]
         grid = [[0] * 24 for _ in range(7)]
         for weekday, hour, count in self.db.execute(
-            "SELECT CAST(strftime('%w', date, 'unixepoch', 'localtime') AS INTEGER), "
-            "CAST(strftime('%H', date, 'unixepoch', 'localtime') AS INTEGER), count(*) "
-            f"FROM docs WHERE {dated} GROUP BY 1, 2",
+            "SELECT CAST(strftime('%w', d.date, 'unixepoch', 'localtime') AS INTEGER), "
+            "CAST(strftime('%H', d.date, 'unixepoch', 'localtime') AS INTEGER), count(*) "
+            f"FROM docs d WHERE {dated} GROUP BY 1, 2",
             bounds,
         ):
             grid[(int(weekday) + 6) % 7][int(hour)] = int(count)
@@ -680,7 +701,9 @@ class MailIndex:
         sizes = [
             int(size)
             for (size,) in self.db.execute(
-                "SELECT size FROM docs WHERE account_id = ? ORDER BY size", (account_id,)
+                f"SELECT d.size FROM docs d WHERE d.account_id = ? AND {_NOT_APART} "
+                "ORDER BY d.size",
+                (account_id,),
             )
         ]
         return {
@@ -712,21 +735,35 @@ class MailIndex:
 
     def search(
         self,
-        query: str,
+        query: str | None,
         account_ids: list[str],
         *,
         folder: str | None = None,
+        scope: str = "mail",
         since: float | None = None,
         before: float | None = None,
         limit: int = 20,
         newest_first: bool = False,
     ) -> tuple[list[Hit], int]:
-        """``(hits, total)`` for a query over some mailboxes."""
+        """``(hits, total)`` for a query over some mailboxes.
+
+        ``scope`` "mail" searches every folder but Trash and Junk, unless
+        ``folder`` names one; "trash" and "junk" search only those. In Trash
+        and Junk the query may be left empty: the newest messages come back.
+        """
+        if scope not in SCOPES:
+            raise ValueError(f"unknown scope {scope!r}")
         if not account_ids:
             return [], 0
-        expression = fts_query(query)
+        listing = scope != "mail" and not (query or "").strip()
+        expression = "" if listing else fts_query(query or "")
         where = [f"d.account_id IN ({','.join('?' * len(account_ids))})"]
         params: list[Any] = [*account_ids]
+        if scope != "mail":
+            where.append(f"{_ROLE_OF} = ?")
+            params.append(scope)
+        elif not folder:
+            where.append(_NOT_APART)
         if folder:
             pairs = self.matching_folders(account_ids, folder)
             if not pairs:
@@ -743,6 +780,8 @@ class MailIndex:
             where.append("d.date < ?")
             params.append(before)
         clause = " AND ".join(where)
+        if listing:
+            return self._newest(clause, params, limit)
         weights = ", ".join(str(weight) for weight in WEIGHTS)
         order = "d.date DESC" if newest_first else f"bm25(fts, {weights})"
         # CROSS JOIN keeps the FTS lookup outermost: left to itself, SQLite
@@ -757,7 +796,7 @@ class MailIndex:
             ).fetchone()[0]
             rows = self.db.execute(
                 "SELECT d.id, d.account_id, coalesce(f.name, d.folder), d.uid, "
-                "d.subject, d.sender, d.date "
+                "d.subject, d.sender, d.date, coalesce(f.role, '') "
                 "FROM fts CROSS JOIN docs d ON d.id = fts.rowid "
                 "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
                 f"WHERE fts MATCH ? AND {clause} ORDER BY {order} LIMIT ?",
@@ -783,10 +822,38 @@ class MailIndex:
                         date=row[6],
                         excerpt=(files if from_file else text) or "",
                         excerpt_from="attachment" if from_file else "text",
+                        role=row[7],
                     )
                 )
         except sqlite3.OperationalError as e:
             raise QueryError(f"That query cannot be run: {e}.") from e
+        return hits, int(total)
+
+    def _newest(self, clause: str, params: list[Any], limit: int) -> tuple[list[Hit], int]:
+        """The newest messages that ``clause`` keeps, without excerpts."""
+        total = self.db.execute(
+            f"SELECT count(*) FROM docs d WHERE {clause}", params
+        ).fetchone()[0]
+        rows = self.db.execute(
+            "SELECT d.account_id, coalesce(f.name, d.folder), d.uid, d.subject, d.sender, "
+            "d.date, coalesce(f.role, '') FROM docs d "
+            "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+            f"WHERE {clause} ORDER BY d.date DESC, d.id DESC LIMIT ?",
+            [*params, max(0, limit)],
+        ).fetchall()
+        hits = [
+            Hit(
+                account_id=row[0],
+                folder=row[1],
+                uid=int(row[2]),
+                subject=row[3],
+                sender=row[4],
+                date=row[5],
+                excerpt="",
+                role=row[6],
+            )
+            for row in rows
+        ]
         return hits, int(total)
 
 
@@ -814,26 +881,33 @@ def _write_sealed(path: Path, key: bytes, data: bytes) -> None:
 
 
 def indexed_folders(folders: list[FolderInfo], account: MailAccount) -> list[FolderInfo]:
-    """The folders worth indexing: all mail once, never Trash or Junk.
+    """The folders worth indexing: all mail once, then Trash and Junk.
 
     A server with an "All Mail" folder (Gmail) holds every message there once,
-    so that folder alone is indexed; anywhere else, every selectable folder but
-    Trash, Junk and the virtual "Flagged" view.
+    except those in Trash and Spam, so that folder is indexed with those two;
+    anywhere else, every selectable folder but the virtual "Flagged" view.
+    The folders the mailbox names as its Trash and Junk carry those roles,
+    whatever the server says, so that searches keep them apart.
     """
-    selectable = [folder for folder in folders if folder.selectable]
-    every = [folder for folder in selectable if folder.role == "all"]
-    if every:
-        return every[:1]
-    overridden = {
-        name.casefold()
-        for name in (account.trash_folder, account.junk_folder)
+    named = {
+        role: name.casefold()
+        for role, name in (("trash", account.trash_folder), ("junk", account.junk_folder))
         if name
     }
-    return [
-        folder
-        for folder in selectable
-        if folder.role not in SKIPPED_ROLES and folder.name.casefold() not in overridden
-    ]
+    selectable: list[FolderInfo] = []
+    for folder in folders:
+        if not folder.selectable:
+            continue
+        role = next(
+            (role for role, name in named.items() if folder.name.casefold() == name),
+            folder.role,
+        )
+        selectable.append(folder if role == folder.role else replace(folder, role=role))
+    apart = [folder for folder in selectable if folder.role in APART_ROLES]
+    every = [folder for folder in selectable if folder.role == "all"]
+    if every:
+        return every[:1] + apart
+    return [folder for folder in selectable if folder.role not in SKIPPED_ROLES]
 
 
 class Indexer:
@@ -966,7 +1040,7 @@ class Indexer:
         index.remove(account_id, raw, indexed - present)
         missing = sorted(present - indexed, reverse=True)  # newest first
         todo = missing[: max(0, budget)]
-        files = account.index_attachments
+        files = account.index_attachments and folder.role not in NO_FILES_ROLES
         for start in range(0, len(todo), BATCH):
             batch = todo[start : start + BATCH]
             items = await client.fetch_for_index(raw, batch, FETCH_BYTES)

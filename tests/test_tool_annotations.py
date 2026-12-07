@@ -6,7 +6,8 @@ from mail_mcp import server
 
 READ_ONLY = {
     "list_accounts", "check_account", "list_folders", "folder_status",
-    "list_messages", "search_messages", "search_fulltext", "get_message",
+    "list_messages", "search_messages", "search_fulltext", "search_spam",
+    "search_trash", "get_message",
     "get_thread", "get_attachment", "list_calendars", "list_events",
     "search_events", "get_event", "find_free_time",
 }
@@ -19,7 +20,7 @@ DESTRUCTIVE = {
 
 async def test_every_tool_says_what_it_can_do():
     tools = {tool.name: tool for tool in await server.mcp.list_tools()}
-    assert len(tools) == 30
+    assert len(tools) == 32
     for name, tool in tools.items():
         hints = tool.annotations
         assert hints is not None, name

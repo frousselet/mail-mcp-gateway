@@ -340,6 +340,20 @@ async def test_attached_files_are_indexed_when_asked(index, box, imap_server):
     assert "**Zanzibar**" in hit.excerpt
 
 
+async def test_files_in_junk_are_never_read(index, box, imap_server):
+    from fake_imap import Mailbox
+
+    imap_server.state.folders["Junk"] = Mailbox("Junk", "\\HasNoChildren \\Junk")
+    uid = imap_server.state.folders["Junk"].add(_mail(FILES), set())
+    await Indexer(index, lambda: [box]).run_once()
+    found = [hit.uid for hit in index.search("zanzibar", [box.account_id], scope="junk")[0]]
+    assert found == []
+    named = [hit.uid for hit in index.search("facture", [box.account_id], scope="junk")[0]]
+    assert named == [uid]  # facture.pdf, by name
+    specs = [spec for folder, _, spec in imap_server.state.fetches if folder == "Junk"]
+    assert specs and not any("BODYSTRUCTURE" in spec for spec in specs)
+
+
 async def test_without_the_option_only_their_names_are(index, box, imap_server):
     imap_server.state.folders["INBOX"].add(_mail(FILES), set())
     plain = replace(box, index_attachments=False)

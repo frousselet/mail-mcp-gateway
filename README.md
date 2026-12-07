@@ -3,7 +3,7 @@
 An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox
 and any calendar** to an AI agent. Point it at an IMAP/SMTP account and a CalDAV
 server and the agent can read, search, sort and send mail, and read and write
-calendars, through **30 tools**.
+calendars, through **32 tools**.
 
 It is built to be run once and shared:
 
@@ -33,6 +33,8 @@ them.
 | `list_messages`    | The most recent messages in a folder, newest first              |
 | `search_messages`  | Search by sender, recipient, subject, body, date, flags, size   |
 | `search_fulltext`  | Search the gateway's own index: every folder, accents ignored   |
+| `search_spam`      | Search Junk in the same index, or list its newest messages      |
+| `search_trash`     | Search Trash in the same index, or list its newest messages     |
 | `get_message`      | Read one message in full, with its attachment list              |
 | `get_thread`       | The other messages of a conversation, here and in Sent          |
 | `get_attachment`   | Download one attachment (text inline, anything else base64, up to `MAIL_ATTACHMENT_MAX_BYTES`, 10 MB by default) |
@@ -141,11 +143,19 @@ mailbox** on a mailbox (off by default) and the gateway keeps its own index of
 it, which `search_fulltext` searches: every folder at once, case and accents
 ignored, ranked by relevance, with an excerpt of the text around the match.
 
-- **What is indexed**: for every message outside Trash and Junk, the subject,
-  the addresses, the attachment names and up to 20,000 characters of text.
-  Only the first 256 KiB of each message is fetched, read-only, so attachments
-  mostly stay on the server and nothing is marked read. On Gmail, "All Mail"
-  alone is indexed, since it already holds every message once.
+- **What is indexed**: for every message, the subject, the addresses, the
+  attachment names and up to 20,000 characters of text. Only the first 256 KiB
+  of each message is fetched, read-only, so attachments mostly stay on the
+  server and nothing is marked read. On Gmail, "All Mail" is indexed with Trash
+  and Spam, since it already holds every other message once.
+- **Trash and Junk, apart**: they are indexed with their role, including the
+  folders a mailbox names as its Trash and Junk. `search_fulltext` leaves them
+  out unless its `folder` names one; `search_trash` and `search_spam` search
+  them (or list their newest messages), across every indexed mailbox. Results
+  from Junk come with a warning that their senders may be forged and their
+  links and attachments malicious, and the files attached to spam are never
+  read, even with the option below: only their names are indexed. The charts of
+  the mailbox page (arrivals, sizes, dates) leave Trash and Junk out.
 - **Attachments, if you want them**: a second option, **Index attachments
   too**, adds up to 50,000 characters per message read from the attached files.
   Only an allow-list is read: text files (plain text, CSV, Markdown, HTML,
@@ -425,7 +435,7 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp/<id>     30 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     32 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  └──────────────────────────────────────────┘
