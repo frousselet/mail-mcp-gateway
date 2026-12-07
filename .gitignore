@@ -211,3 +211,4 @@ __marimo__/
 /secrets/
 *.key
 mail_connections.json
+/secrets-dev/

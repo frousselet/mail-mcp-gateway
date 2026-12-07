@@ -214,9 +214,22 @@ a server middleware, so a tool added later is covered without touching it.
 ## Quick start
 
 ```bash
+mkdir mail-mcp-gateway && cd mail-mcp-gateway
+curl -fsSLO https://raw.githubusercontent.com/frousselet/mail-mcp-gateway/main/docker-compose.yml
+MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
+```
+
+The compose file runs the published image,
+`ghcr.io/frousselet/mail-mcp-gateway:latest`, which GitHub Actions rebuilds at
+every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`). Update
+with `docker compose pull && docker compose up -d`. To run your own changes
+instead, build from a checkout with the development compose file, which keeps
+its data volume and its key (`./secrets-dev`) apart:
+
+```bash
 git clone https://github.com/frousselet/mail-mcp-gateway
 cd mail-mcp-gateway
-MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
+MAIL_PUBLIC_URL=http://localhost:8000 docker compose -f docker-compose.dev.yml up -d --build
 ```
 
 `MAIL_PUBLIC_URL` is the one required setting: the origin the gateway is
@@ -400,8 +413,8 @@ picks the one to act on.
   it at once. Search queries are matched as quoted text, so FTS5 syntax typed
   by an agent (or planted in a message it read) is never run as syntax, and
   results only ever come from the mailboxes of the connector asking. SQLite
-  tokenizes text written by strangers there: rebuild the image regularly to
-  pick up its security fixes.
+  tokenizes text written by strangers there: pull a recent image regularly to
+  pick up its security fixes (the image is rebuilt at each push to `main`).
 - Attached PDF and office files are parsed in a child process started for each
   file (`python -I -m mail_mcp.extract`), which caps its own CPU time (20 s),
   memory (1 GiB) and file writes (none), drops root for `nobody` before reading

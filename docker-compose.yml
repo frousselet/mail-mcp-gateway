@@ -1,4 +1,7 @@
-# Mail MCP Gateway.
+# Mail MCP Gateway, from the published image
+# ghcr.io/frousselet/mail-mcp-gateway (built by .github/workflows/docker-image.yml
+# at every push to main). To build from the sources instead, use
+# docker-compose.dev.yml.
 #
 # The default service is the multi-user web UI. It needs ONE setting,
 # MAIL_PUBLIC_URL, the origin it is reached at (in .env, or on the command line:
@@ -13,12 +16,14 @@
 # Put an HTTPS reverse proxy in front for public use (passkeys require HTTPS
 # except on localhost).
 #
+# Updating: docker compose pull && docker compose up -d
+#
 # The single-mailbox modes below are opt-in, behind profiles.
 
 services:
   # Multi-user onboarding UI + OAuth-protected MCP endpoint (default).
   mail-mcp:
-    build: .
+    image: ghcr.io/frousselet/mail-mcp-gateway:latest
     entrypoint: ["mail-mcp-web"]
     environment:
       # Required: the origin the gateway is reached at, with no path.
@@ -66,7 +71,7 @@ services:
   # For anything reachable from elsewhere, use the default service above,
   # which puts OAuth in front of the MCP endpoint.
   mail-mcp-single:
-    build: .
+    image: ghcr.io/frousselet/mail-mcp-gateway:latest
     command: ["--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       # Inside the container the server must listen on all interfaces for the
@@ -94,7 +99,7 @@ services:
   # One mailbox over stdio (an agent spawning the server itself). Opt-in:
   #   docker compose run --rm mail-mcp-stdio
   mail-mcp-stdio:
-    build: .
+    image: ghcr.io/frousselet/mail-mcp-gateway:latest
     environment:
       MAIL_ADDRESS: ${MAIL_ADDRESS:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}

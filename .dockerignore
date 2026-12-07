@@ -12,4 +12,5 @@ tests/
 .env
 data/
 secrets/
+secrets-dev/
 *.log
