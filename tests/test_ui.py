@@ -18,7 +18,7 @@ def _connection(label: str = "Work", accounts: list | None = None, calendars: li
         "client_id": "mail_abc",
         "label": label,
         "email": "owner@example.test",
-        "mcp_url": "https://gateway.test/mcp",
+        "mcp_url": "https://gateway.test/mcp/con_1",
         "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
         "activity": {"last_used": "3 minutes ago", "calls_7d": 12, "errors_7d": 1},
         "accounts": accounts
@@ -355,7 +355,7 @@ def test_calendar_form_does_not_preselect_a_timezone():
 def test_credentials_page_is_repeatable_and_copyable():
     html = ui.credentials_page("https://gateway.test", _connection(), "s3cr3t")
     assert "s3cr3t" in html
-    assert "https://gateway.test/mcp" in html
+    assert '<code id="mcp-url">https://gateway.test/mcp/con_1</code>' in html
     assert 'data-action="copy"' in html
     assert "come back to this page" in html
     assert "not shown again" not in html

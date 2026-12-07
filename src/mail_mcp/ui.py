@@ -933,7 +933,7 @@ def credentials_page(
 {intro}
 <dl class="slip">
   <div><dt>MCP server URL</dt>
-    <dd><code id="mcp-url">{esc(base_url)}/mcp</code>
+    <dd><code id="mcp-url">{esc(connection['mcp_url'])}</code>
       <button class="small secondary" type="button" data-action="copy" data-copy="mcp-url">Copy</button></dd></div>
   <div><dt>OAuth client ID</dt>
     <dd><code id="client-id">{esc(connection['client_id'])}</code>
@@ -945,6 +945,8 @@ def credentials_page(
 <p id="copy-status" class="status" role="status" aria-live="polite"></p>
 <p class="muted">You can come back to this page whenever you need it. If the
 secret has leaked, issue a new one: the agent will have to reconnect.</p>
+<p class="muted">Each connector has its own MCP server URL, so Claude accepts
+several. An agent already connected to {esc(base_url)}/mcp keeps working.</p>
 <div class="actions">
   <a class="btn" href="/connections/{esc(connection['connection_id'])}">Add a mailbox</a>
   <a class="btn secondary" href="/connectors">Back to connectors</a>

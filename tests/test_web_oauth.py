@@ -79,20 +79,22 @@ async def connection(imap_server):
     await store.delete_connection(connection.connection_id)
 
 
-async def _token(client: httpx.AsyncClient, connection) -> str:
+async def _token(
+    client: httpx.AsyncClient, connection, resource: str | None = None
+) -> str:
     verifier, challenge = _pkce()
-    response = await client.get(
-        "/authorize",
-        params={
-            "response_type": "code",
-            "client_id": connection.client_id,
-            "redirect_uri": REDIRECT_URI,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": "xyz",
-            "scope": "mail",
-        },
-    )
+    params = {
+        "response_type": "code",
+        "client_id": connection.client_id,
+        "redirect_uri": REDIRECT_URI,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "xyz",
+        "scope": "mail",
+    }
+    if resource:
+        params["resource"] = resource
+    response = await client.get("/authorize", params=params)
     assert response.status_code in (302, 307), response.text
     location = response.headers["location"]
     assert location.startswith(REDIRECT_URI)
@@ -114,13 +116,15 @@ async def _token(client: httpx.AsyncClient, connection) -> str:
     return response.json()["access_token"]
 
 
-async def _mcp_session(client: httpx.AsyncClient, token: str) -> str:
+async def _mcp_session(
+    client: httpx.AsyncClient, token: str, path: str = "/mcp"
+) -> str:
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json, text/event-stream",
     }
     response = await client.post(
-        "/mcp",
+        path,
         headers=headers,
         json={
             "jsonrpc": "2.0",
@@ -136,16 +140,16 @@ async def _mcp_session(client: httpx.AsyncClient, token: str) -> str:
     assert response.status_code == 200, response.text
     session_id = response.headers["mcp-session-id"]
     await client.post(
-        "/mcp",
+        path,
         headers={**headers, "mcp-session-id": session_id},
         json={"jsonrpc": "2.0", "method": "notifications/initialized"},
     )
     return session_id
 
 
-async def _call(client, token, session_id, name, arguments=None):
+async def _call(client, token, session_id, name, arguments=None, path="/mcp"):
     response = await client.post(
-        "/mcp",
+        path,
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/json, text/event-stream",
@@ -399,3 +403,139 @@ async def test_an_expired_access_token_does_not_kill_the_connector(client, conne
     )
     assert refreshed.status_code == 200, refreshed.text
     assert refreshed.json()["access_token"] != tokens["access_token"]
+
+
+# ---------------------------------------------------------------------------
+# One MCP URL per connector: Claude refuses two connectors with the same URL.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def other_connection():
+    """A second connector of the same owner, with no mailbox."""
+    store = server.STORE
+    user_id = await store.create_user("other@example.test")
+    connection = await store.create_connection(owner_id=user_id, label="Other")
+    yield store.get_connection(connection.connection_id)
+    await store.delete_connection(connection.connection_id)
+
+
+def _url(connection) -> str:
+    return f"https://gateway.test/mcp/{connection.connection_id}"
+
+
+async def test_each_connector_has_its_own_mcp_url(connection, other_connection):
+    first = web._connection_view(connection, "https://gateway.test")["mcp_url"]
+    second = web._connection_view(other_connection, "https://gateway.test")["mcp_url"]
+    assert first == _url(connection)
+    assert second == _url(other_connection)
+    assert first != second
+
+
+async def test_a_connector_url_serves_its_mailboxes(client, connection, imap_server):
+    path = f"/mcp/{connection.connection_id}"
+    token = await _token(client, connection, resource=_url(connection))
+    session_id = await _mcp_session(client, token, path)
+    accounts = await _call(client, token, session_id, "list_accounts", path=path)
+    assert imap_server.state.username in accounts
+
+
+async def test_a_connector_url_points_to_its_own_metadata(client, connection):
+    response = await client.post(
+        f"/mcp/{connection.connection_id}",
+        headers={"Accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert response.status_code == 401
+    metadata = (
+        "https://gateway.test/.well-known/oauth-protected-resource"
+        f"/mcp/{connection.connection_id}"
+    )
+    assert f'resource_metadata="{metadata}"' in response.headers["www-authenticate"]
+
+    document = await client.get(metadata.removeprefix("https://gateway.test"))
+    assert document.status_code == 200
+    # RFC 9728 3.3: the resource is the URL the client called.
+    assert document.json()["resource"] == _url(connection)
+    assert document.json()["authorization_servers"] == ["https://gateway.test"]
+
+
+async def test_the_shared_url_keeps_its_metadata(client):
+    for path in (
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+    ):
+        response = await client.get(path)
+        assert response.json()["resource"] == "https://gateway.test/mcp"
+
+
+async def test_an_unknown_connector_url_is_not_found(client, connection):
+    token = await _token(client, connection)
+    response = await client.post(
+        "/mcp/con_0000000000000000",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+        },
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert response.status_code == 404
+    response = await client.get(
+        "/.well-known/oauth-protected-resource/mcp/con_0000000000000000"
+    )
+    assert response.status_code == 404
+
+
+async def test_a_token_only_works_at_its_own_connector_url(
+    client, connection, other_connection
+):
+    token = await _token(client, connection)
+    response = await client.post(
+        f"/mcp/{other_connection.connection_id}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+        },
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest", "version": "1.0"},
+            },
+        },
+    )
+    assert response.status_code == 401
+    assert 'error="invalid_token"' in response.headers["www-authenticate"]
+    assert other_connection.connection_id in response.headers["www-authenticate"]
+    assert "another connector" in response.json()["error_description"]
+
+
+async def test_authorize_refuses_the_url_of_another_connector(
+    client, connection, other_connection
+):
+    _, challenge = _pkce()
+    response = await client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": connection.client_id,
+            "redirect_uri": REDIRECT_URI,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "xyz",
+            "scope": "mail",
+            "resource": _url(other_connection),
+        },
+    )
+    location = response.headers["location"]
+    assert location.startswith(REDIRECT_URI)
+    assert "error=invalid_target" in location
+    assert "code=" not in location
+
+
+async def test_authorize_accepts_the_shared_url_and_its_own(client, connection):
+    for resource in ("https://gateway.test/mcp", _url(connection), _url(connection) + "/"):
+        assert await _token(client, connection, resource=resource)

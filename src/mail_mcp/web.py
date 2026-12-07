@@ -13,7 +13,8 @@
 - ``/discover`` / ``/test``       look up provider settings, probe IMAP+SMTP
 - ``/assets/app.css`` ``.js``     the stylesheet and script, so no HTML is inline
 - ``/assets/fonts/<name>``        the two typefaces the stylesheet loads
-- ``/mcp``                        the shared, OAuth-protected MCP endpoint
+- ``/mcp/{id}``                   one connector's OAuth-protected MCP endpoint
+- ``/mcp``                        the shared one, kept for connectors added before
 - ``/authorize`` ``/token`` ``/.well-known/oauth-*``   the OAuth 2.1 server
 
 The first visitor creates the owner account (gated by ``MAIL_ONBOARD_CODE``
@@ -42,6 +43,11 @@ from urllib.parse import urlparse
 os.environ.setdefault("MAIL_MULTITENANT", "1")
 
 
+from mcp.server.auth.middleware.bearer_auth import (
+    AuthenticatedUser,
+    RequireAuthMiddleware,
+)
+from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
 from starlette.responses import (
@@ -279,7 +285,7 @@ def _connection_view(
         "connection_id": connection.connection_id,
         "client_id": connection.client_id,
         "label": connection.label,
-        "mcp_url": f"{base_url}/mcp",
+        "mcp_url": connector_mcp_url(base_url, connection.connection_id),
         "redirect_uris": _redirect_uris(),
         "accounts": [
             {
@@ -1978,16 +1984,101 @@ async def oauth_authorization_server_metadata(request: Request) -> JSONResponse:
     )
 
 
-async def oauth_protected_resource_metadata(request: Request) -> JSONResponse:
-    base = _base_url(request)
+def _resource_metadata(base: str, resource: str) -> JSONResponse:
     return JSONResponse(
         {
-            "resource": f"{base}/mcp",
+            "resource": resource,
             "authorization_servers": [base],
             "scopes_supported": [SCOPE],
             "bearer_methods_supported": ["header"],
         }
     )
+
+
+async def oauth_protected_resource_metadata(request: Request) -> JSONResponse:
+    base = _base_url(request)
+    return _resource_metadata(base, f"{base}/mcp")
+
+
+async def connector_resource_metadata(request: Request) -> Response:
+    """The metadata of ``/mcp/{id}``: its ``resource`` is that URL (RFC 9728 §3.3)."""
+    store = _store()
+    connection_id = request.path_params["connection_id"]
+    if store is None or store.get_connection(connection_id) is None:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    base = _base_url(request)
+    return _resource_metadata(base, connector_mcp_url(base, connection_id))
+
+
+# ---------------------------------------------------------------------------
+# One MCP URL per connector
+# ---------------------------------------------------------------------------
+
+
+def connector_mcp_url(base_url: str, connection_id: str) -> str:
+    """The MCP server URL of one connector, the one to paste into the agent.
+
+    Claude refuses a second custom connector whose URL it already has, so a
+    single ``/mcp`` for every connector allowed only one of them per Claude
+    account.
+    """
+    return f"{base_url}/mcp/{connection_id}"
+
+
+def _connector_metadata_url(base_url: str, connection_id: str) -> str:
+    # RFC 9728 §3.1: the well-known suffix goes between the host and the path.
+    return f"{base_url}/.well-known/oauth-protected-resource/mcp/{connection_id}"
+
+
+class ConnectorEndpoint:
+    """``/mcp/{connection_id}``: the MCP endpoint of one connector.
+
+    Behind it is the transport of ``/mcp``: the same sessions and the same
+    tools, and the token still decides which mailboxes a call reaches. Two
+    things differ. A request without a token is sent to this connector's own
+    metadata, whose ``resource`` is this URL. And a token must have been issued
+    to this connector's client: the URL of one connector with the credentials
+    of another is refused (RFC 6750 §3.1), not served from the other's
+    mailboxes.
+    """
+
+    def __init__(self, transport, required_scopes: list[str]):
+        self._transport = transport
+        self._scopes = required_scopes
+
+    async def __call__(self, scope, receive, send):
+        connection_id = scope["path_params"]["connection_id"]
+        store = _store()
+        connection = store.get_connection(connection_id) if store else None
+        if connection is None:
+            response = JSONResponse({"error": "not_found"}, status_code=404)
+            await response(scope, receive, send)
+            return
+        metadata = _connector_metadata_url(public_url(), connection_id)
+        user = scope.get("user")
+        if (
+            isinstance(user, AuthenticatedUser)
+            and user.access_token.client_id != connection.client_id
+        ):
+            logger.warning(
+                "Refused a token of %s at the MCP URL of connector %s",
+                user.access_token.client_id,
+                connection_id,
+            )
+            description = "This token was issued to another connector"
+            response = JSONResponse(
+                {"error": "invalid_token", "error_description": description},
+                status_code=401,
+                headers={
+                    "WWW-Authenticate": f'Bearer error="invalid_token", '
+                    f'error_description="{description}", '
+                    f'resource_metadata="{metadata}"'
+                },
+            )
+            await response(scope, receive, send)
+            return
+        guard = RequireAuthMiddleware(self._transport, self._scopes, metadata)
+        await guard(scope, receive, send)
 
 
 # ---------------------------------------------------------------------------
@@ -2169,6 +2260,32 @@ def build_app():
             "/.well-known/oauth-protected-resource",
             oauth_protected_resource_metadata,
             methods=["GET"],
+        ),
+    )
+    # Where a client looks first for the metadata of /mcp (RFC 9728 §3.1).
+    app.router.routes.insert(
+        0,
+        Route(
+            "/.well-known/oauth-protected-resource/mcp",
+            oauth_protected_resource_metadata,
+            methods=["GET"],
+        ),
+    )
+    app.router.routes.insert(
+        0,
+        Route(
+            "/.well-known/oauth-protected-resource/mcp/{connection_id}",
+            connector_resource_metadata,
+            methods=["GET"],
+        ),
+    )
+    app.router.routes.insert(
+        0,
+        Route(
+            "/mcp/{connection_id}",
+            endpoint=ConnectorEndpoint(
+                StreamableHTTPASGIApp(mcp.session_manager), [SCOPE]
+            ),
         ),
     )
     app.router.routes.insert(
