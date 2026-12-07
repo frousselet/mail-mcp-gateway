@@ -31,7 +31,6 @@ services:
       MAIL_ALLOWED_HOSTS: ${MAIL_ALLOWED_HOSTS:-}
       MAIL_STORE: /data/mail_connections.json
       MAIL_ACTIVITY_LOG: /data/mail_activity.jsonl
-      MAIL_ACTIVITY_MAX_ENTRIES: ${MAIL_ACTIVITY_MAX_ENTRIES:-5000}
       # Largest binary attachment get_attachment returns, in bytes.
       MAIL_ATTACHMENT_MAX_BYTES: ${MAIL_ATTACHMENT_MAX_BYTES:-10000000}
       # Full-text index: in memory, sealed snapshot here (see the README).

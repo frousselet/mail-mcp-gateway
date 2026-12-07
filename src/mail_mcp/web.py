@@ -1218,6 +1218,34 @@ def _keep_secrets(account: MailAccount, current: MailAccount) -> None:
         account.oauth_client_secret = current.oauth_client_secret
 
 
+@mcp.custom_route("/mailboxes/stats", methods=["GET"])
+async def mailbox_stats(request: Request) -> Response:
+    """One of your mailboxes in detail, the same page an administrator sees."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, box = _owned_mailbox(
+        uid,
+        request.query_params.get("connection_id", ""),
+        request.query_params.get("account_id", ""),
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if box is None:
+        return await _dashboard(request, error="That mailbox is no longer there.")
+    COUNTER.refresh([box])
+    view = admin.mailbox_stats(
+        box, connection, _email_of(uid),
+        counter=COUNTER, history=COUNTER.history, index=server.INDEX,
+    )
+    return HTMLResponse(
+        ui.mailbox_stats_page(
+            _email_of(uid), view, now=time.time(),
+            zone=time.strftime("%Z") or "the server's time zone",
+        )
+    )
+
+
 @mcp.custom_route("/mailboxes/edit", methods=["GET"])
 async def mailbox_edit(request: Request) -> Response:
     uid = _uid(request)
@@ -1755,22 +1783,42 @@ async def logs(request: Request) -> Response:
     log = server.ACTIVITY
 
     def _gather():
-        # One read of the file, off the event loop, for all three views.
-        everything = log.read(owner_id=uid, limit=log.capacity)
-        return (
-            activity.overview(log, uid, entries=everything),
-            activity.select(
-                everything,
+        # One read of the file, off the event loop, for every view.
+        now = time.time()
+        everything = log.read(owner_id=uid, limit=None)
+        oldest = activity.oldest_kept(everything)
+        period = activity.parse_period(
+            params.get("period", ""), params.get("since", ""), params.get("until", ""),
+            now=now, oldest=oldest,
+        )
+        shown = activity.within(everything, period)
+        unit, buckets = activity.timeline(shown, period)
+        stats = activity.stats_of(shown)
+        durations = sorted(entry.duration_ms for entry in shown)
+        stats["median_ms"] = activity.quantile(durations, 0.5)
+        stats["p95_ms"] = activity.quantile(durations, 0.95)
+        return {
+            "overview": activity.overview(log, uid, entries=shown),
+            "entries": activity.select(
+                shown,
                 connection_id=filters["connection_id"] or None,
                 account=filters["account"] or None,
                 tool=filters["tool"] or None,
                 status=filters["status"] or None,
                 limit=limit,
             ),
-            activity.stats_of(everything),
-        )
+            "stats": stats,
+            "period": period,
+            "recorded": len(everything),
+            "oldest": oldest,
+            "unit": unit,
+            "buckets": buckets,
+            "timings": activity.tool_timings(shown),
+            "grid": activity.week_grid(shown),
+        }
 
-    overview, entries, stats = await asyncio.to_thread(_gather)
+    view = await asyncio.to_thread(_gather)
+    entries, stats = view["entries"], view["stats"]
     store = _store()
     connections = [
         (connection.connection_id, connection.label or connection.connection_id)
@@ -1786,7 +1834,16 @@ async def logs(request: Request) -> Response:
             limit=limit,
             truncated=len(entries) >= limit and stats["total"] > len(entries),
             filtered=any(filters.values()),
-            overview=overview,
+            overview=view["overview"],
+            period=view["period"],
+            recorded=view["recorded"],
+            retention_label=activity.RETENTION[log.retention][0],
+            oldest=view["oldest"],
+            unit=view["unit"],
+            buckets=view["buckets"],
+            timings=view["timings"],
+            grid=view["grid"],
+            zone=time.strftime("%Z") or "the server's time zone",
         )
     )
 
@@ -1882,8 +1939,9 @@ async def test_settings(request: Request) -> JSONResponse:
 # Administration (the owner of the gateway only)
 # ---------------------------------------------------------------------------
 
-# Message counts per mailbox, read from the mail servers in the background.
-COUNTER = admin.MailCounter()
+# Message counts per mailbox, read from the mail servers in the background,
+# and one point a day of each kept next to the store.
+COUNTER = admin.MailCounter(history=admin.MailHistory())
 
 ADMIN_NOTICES = {
     "counting": "Counting the messages of every mailbox again.",
@@ -1893,6 +1951,7 @@ ADMIN_NOTICES = {
     "user_created": "User created. Send them the link below: it is shown only now.",
     "invite_renewed": "New link created; the previous one no longer works. It is shown only now.",
     "user_updated": "User updated.",
+    "retention": "Activity log retention saved.",
 }
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+$")
@@ -1948,10 +2007,13 @@ def _signup_state(store) -> str:
     )
 
 
-async def _users_view(store, *, only: str | None = None) -> list[dict[str, Any]]:
-    entries = await asyncio.to_thread(
-        server.ACTIVITY.read, limit=server.ACTIVITY.capacity
-    ) if server.ACTIVITY is not None else []
+async def _users_view(
+    store, *, only: str | None = None, entries: list[Any] | None = None
+) -> list[dict[str, Any]]:
+    if entries is None:
+        entries = await asyncio.to_thread(
+            server.ACTIVITY.read, limit=None
+        ) if server.ACTIVITY is not None else []
     calls = activity.by_owner(entries, time.time())
     owner = store.owner_id()
     return [
@@ -1963,6 +2025,13 @@ async def _users_view(store, *, only: str | None = None) -> list[dict[str, Any]]
     ]
 
 
+async def _tool_count() -> int:
+    try:
+        return len(await mcp.list_tools())
+    except Exception:  # a figure must never take the page down
+        return 0
+
+
 @mcp.custom_route("/admin", methods=["GET"])
 async def admin_home(request: Request) -> Response:
     uid = _admin(request)
@@ -1971,17 +2040,103 @@ async def admin_home(request: Request) -> Response:
     store = _store()
     mailboxes = _every_mailbox(store)
     COUNTER.refresh(account for account, _ in mailboxes)
+    log = server.ACTIVITY
+    entries = await asyncio.to_thread(log.read, limit=None) if log is not None else []
     return HTMLResponse(
         ui.admin_page(
             _email_of(uid),
             me=uid,
-            users=await _users_view(store),
+            users=await _users_view(store, entries=entries),
             index=admin.index_view(server.INDEX, server.INDEXER, mailboxes),
             signup=_signup_state(store),
             now=time.time(),
             notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+            system=admin.system_view(
+                store=store, log=log, history=COUNTER.history, entries=entries,
+                tools=await _tool_count(),
+            ),
         )
     )
+
+
+def _retention_seconds(key: str) -> float:
+    """For comparing retentions: "None" keeps nothing, "Forever" everything."""
+    seconds = activity.RETENTION[key][1]
+    return float("inf") if seconds is None else float(seconds)
+
+
+@mcp.custom_route("/admin/activity", methods=["POST"])
+async def admin_activity_retention(request: Request) -> Response:
+    """Set how long the activity log keeps calls. Deleting calls asks first."""
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    choice = str(form.get("retention", ""))
+    log = server.ACTIVITY
+    if choice not in activity.RETENTION or log is None:
+        return _redirect("/admin")
+    if (
+        _retention_seconds(choice) < _retention_seconds(log.retention)
+        and form.get("confirm") != "1"
+    ):
+        label = activity.RETENTION[choice][0]
+        entries = await asyncio.to_thread(log.read, limit=None)
+        seconds = activity.RETENTION[choice][1]
+        cutoff = time.time() - seconds if seconds else float("inf")
+        doomed = sum(1 for entry in entries if entry.ts < cutoff)
+        if doomed:
+            question = (
+                "Stop recording calls and delete the whole activity log?"
+                if choice == "off"
+                else f"Keep calls for {label.lower()} and delete the older ones?"
+            )
+            return HTMLResponse(
+                ui.confirm_page(
+                    title="Shorten the activity log",
+                    question=question,
+                    detail=f"{doomed:,} recorded call(s) will be deleted for every user. "
+                    "This cannot be undone.",
+                    action="/admin/activity",
+                    fields={"retention": choice, "confirm": "1"},
+                    confirm_label="Delete them" if choice != "off" else "Delete the log",
+                    email=_email_of(uid),
+                    cancel="/admin#activity-log",
+                )
+            )
+    await _store().set_activity_retention(choice)
+    removed = await asyncio.to_thread(log.set_retention, choice)
+    if removed:
+        logger.info("Activity log retention set to %s: %d call(s) deleted", choice, removed)
+    return _redirect("/admin", "retention")
+
+
+@mcp.custom_route("/admin/mailboxes/{account_id}", methods=["GET"])
+async def admin_mailbox(request: Request) -> Response:
+    """One mailbox in detail: its curve, when its mail arrives, where it sits."""
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    wanted = request.path_params["account_id"]
+    emails = {user["user_id"]: user["email"] for user in store.list_users()}
+    for connection in store.list_connections():
+        for account in connection.accounts:
+            if account.account_id == wanted:
+                COUNTER.refresh([account])
+                box = admin.mailbox_stats(
+                    account, connection, emails.get(connection.owner_id, ""),
+                    counter=COUNTER, history=COUNTER.history, index=server.INDEX,
+                )
+                return HTMLResponse(
+                    ui.admin_mailbox_page(
+                        _email_of(uid), box, owner_id=connection.owner_id, now=time.time(),
+                        zone=time.strftime("%Z") or "the server's time zone",
+                    )
+                )
+    return _redirect("/admin")
 
 
 @mcp.custom_route("/admin/counts", methods=["GET"])
@@ -2518,15 +2673,30 @@ async def _maintenance() -> None:
     """Housekeeping while the app runs.
 
     Expired authorization codes and tokens are dropped (``/authorize`` needs
-    no session, so abandoned codes would otherwise pile up), and mailbox
-    connections nobody used for a while are closed.
+    no session, so abandoned codes would otherwise pile up), calls older than
+    the activity log's retention are deleted, every mailbox is counted every
+    few hours for its curve, and mailbox connections nobody used for a while
+    are closed.
     """
+    # The first count of every mailbox waits for the second round, so a
+    # restart does not open a burst of IMAP connections at once.
+    sampled_at = time.time() - admin.SAMPLE_EVERY + MAINTENANCE_SECONDS
     while True:
         try:
             if server.STORE is not None:
                 removed = await server.STORE.purge_expired()
                 if removed:
                     logger.info("Purged %d expired code(s) and token(s)", removed)
+            if server.ACTIVITY is not None:
+                await asyncio.to_thread(server.ACTIVITY.prune)
+            if server.STORE is not None and time.time() - sampled_at >= admin.SAMPLE_EVERY:
+                # Count every mailbox now and then, so each curve gets its
+                # point of the day even when nobody opens the admin pages.
+                sampled_at = time.time()
+                mailboxes = [account for account, _ in _every_mailbox(server.STORE)]
+                COUNTER.refresh(mailboxes)
+                if COUNTER.history is not None:
+                    COUNTER.history.keep_only({account.account_id for account in mailboxes})
             if server.REGISTRY is not None:
                 closed = await server.REGISTRY.reap_idle()
                 if closed:
@@ -2546,6 +2716,10 @@ def _with_housekeeping(app) -> None:
     @contextlib.asynccontextmanager
     async def lifespan(scope_app):
         async with inner(scope_app) as state:
+            if server.STORE is not None and server.ACTIVITY is not None:
+                chosen = server.STORE.activity_retention()
+                if chosen in activity.RETENTION:
+                    await asyncio.to_thread(server.ACTIVITY.set_retention, chosen)
             task = asyncio.create_task(_maintenance())
             if server.INDEXER is not None:
                 await server.INDEXER.start()

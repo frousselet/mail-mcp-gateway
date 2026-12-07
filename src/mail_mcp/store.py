@@ -594,6 +594,32 @@ class ConnectionStore:
                 if isinstance(token_record, dict) and token_record.get("client_id") == client_id:
                     self._data[bucket].pop(key, None)
 
+    # --- gateway-wide settings an administrator changes ---
+
+    def activity_retention(self) -> str | None:
+        """How long the activity log keeps calls, or None before anyone chose."""
+        value = self._data["settings"].get("activity_retention")
+        return value if isinstance(value, str) else None
+
+    async def set_activity_retention(self, retention: str) -> None:
+        async with self._lock:
+            self._data["settings"]["activity_retention"] = retention
+            await self._save()
+
+    def token_counts(self, now: float | None = None) -> dict[str, int]:
+        """OAuth access and refresh tokens still valid, for the admin's figures."""
+        moment = now if now is not None else time.time()
+
+        def alive(bucket: str) -> int:
+            return sum(
+                1
+                for record in self._data[bucket].values()
+                if isinstance(record, dict)
+                and (not record.get("expires_at") or record["expires_at"] > moment)
+            )
+
+        return {"access": alive("tokens"), "refresh": alive("refresh")}
+
     async def rename_connection(
         self, connection_id: str, label: str, owner_id: str | None = None
     ) -> bool:

@@ -9,8 +9,10 @@ credential. Subjects, recipients, folders and UIDs are kept, because an
 activity log that cannot answer "what did it send, and to whom?" is not worth
 having. Values are truncated so one call cannot bloat the file.
 
-The file is append-only JSONL next to the store, trimmed to the most recent
-``MAIL_ACTIVITY_MAX_ENTRIES`` lines (default 5000, ``0`` disables logging).
+The file is append-only JSONL next to the store. An administrator chooses how
+long it keeps calls (:data:`RETENTION`, 30 days by default): older calls are
+hidden at once and deleted from the file within the hour. "None" records
+nothing and empties the file.
 """
 
 from __future__ import annotations
@@ -27,8 +29,40 @@ from typing import Any
 
 logger = logging.getLogger("mail-mcp.activity")
 
-DEFAULT_MAX_ENTRIES = 5000
 VALUE_LIMIT = 160
+
+# How long the log keeps a call: key -> (what the admin page says, seconds).
+# None keeps every call; 0 records nothing.
+RETENTION: dict[str, tuple[str, int | None]] = {
+    "off": ("None", 0),
+    "24h": ("24 hours", 86400),
+    "7d": ("7 days", 7 * 86400),
+    "30d": ("30 days", 30 * 86400),
+    "90d": ("90 days", 90 * 86400),
+    "1y": ("1 year", 365 * 86400),
+    "forever": ("Forever", None),
+}
+DEFAULT_RETENTION = "30d"
+PRUNE_EVERY = 3600.0  # expired calls leave the file at most this long after expiring
+
+
+def default_retention() -> str:
+    """The retention before an administrator picks one.
+
+    ``MAIL_ACTIVITY_MAX_ENTRIES`` used to cap the log by count. It is no longer
+    read, except that ``0`` (logging off) still means "None" so that an
+    upgrade does not start recording what an operator had turned off.
+    """
+    raw = os.environ.get("MAIL_ACTIVITY_MAX_ENTRIES")
+    if raw is None:
+        return DEFAULT_RETENTION
+    if raw.strip() == "0":
+        return "off"
+    logger.warning(
+        "MAIL_ACTIVITY_MAX_ENTRIES is no longer used: the log now keeps calls "
+        "for a duration an administrator sets in the admin view (default 30 days)."
+    )
+    return DEFAULT_RETENTION
 
 # Arguments that would put message content or secrets on disk.
 _NEVER_LOG = frozenset(
@@ -127,37 +161,49 @@ def note_error(message: str, status: str = "error") -> None:
 
 
 class ActivityLog:
-    """Append-only JSONL log with a bounded number of entries."""
+    """Append-only JSONL log that forgets calls older than its retention."""
 
-    def __init__(self, path: str | None = None, max_entries: int | None = None):
+    def __init__(self, path: str | None = None, retention: str | None = None):
         self._path = Path(
             path
             or os.environ.get("MAIL_ACTIVITY_LOG", "")
             or _default_path()
         )
-        if max_entries is None:
-            try:
-                max_entries = int(
-                    os.environ.get("MAIL_ACTIVITY_MAX_ENTRIES", DEFAULT_MAX_ENTRIES)
-                )
-            except ValueError:
-                max_entries = DEFAULT_MAX_ENTRIES
-        self._max_entries = max(0, max_entries)
+        self._retention = retention if retention in RETENTION else default_retention()
         self._lock = Lock()
-        self._since_trim = 0
+        self._pruned_at = 0.0
 
     @property
     def enabled(self) -> bool:
-        return self._max_entries > 0
+        return self._retention != "off"
 
     @property
     def path(self) -> Path:
         return self._path
 
     @property
-    def capacity(self) -> int:
-        """How many entries the log keeps at most (1 when it is off)."""
-        return self._max_entries or 1
+    def retention(self) -> str:
+        return self._retention
+
+    def cutoff(self, now: float | None = None) -> float:
+        """Calls older than this are gone (0 when the log keeps everything)."""
+        seconds = RETENTION[self._retention][1]
+        if seconds is None:
+            return 0.0
+        return (now if now is not None else time.time()) - seconds
+
+    def set_retention(self, retention: str) -> int:
+        """Keep calls this long from now on; returns how many calls it deleted."""
+        if retention not in RETENTION:
+            raise ValueError(f"unknown retention: {retention}")
+        self._retention = retention
+        return self.prune(force=True)
+
+    def disk_bytes(self) -> int:
+        try:
+            return self._path.stat().st_size
+        except OSError:
+            return 0
 
     def append(self, entry: ActivityEntry) -> None:
         """Write one entry. Never raises: logging must not break a tool call."""
@@ -176,26 +222,60 @@ class ActivityLog:
                         self._path.chmod(0o600)
                     except OSError:
                         pass
-                self._since_trim += 1
-                # Amortise trimming: check once every 10% of the budget.
-                if self._since_trim >= max(50, self._max_entries // 10):
-                    self._since_trim = 0
-                    self._trim_locked()
+                    self._pruned_at = time.time()
+            self.prune()
         except OSError as e:
             logger.warning("Could not write the activity log: %s", e)
 
-    def _trim_locked(self) -> None:
-        try:
-            lines = self._path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return
-        if len(lines) <= self._max_entries:
-            return
-        kept = lines[-self._max_entries :]
+    def prune(self, *, force: bool = False, now: float | None = None) -> int:
+        """Delete the calls older than the retention from the file.
+
+        Runs at most once every :data:`PRUNE_EVERY` seconds unless ``force``.
+        With "None", the whole file goes. Never raises.
+        """
+        moment = now if now is not None else time.time()
+        if not force and moment - self._pruned_at < PRUNE_EVERY:
+            return 0
+        self._pruned_at = moment
+        with self._lock:
+            try:
+                if not self.enabled:
+                    if not self._path.exists():
+                        return 0
+                    removed = sum(1 for _ in self._lines())
+                    self._path.unlink()
+                    logger.info("Activity log off: deleted %d recorded call(s)", removed)
+                    return removed
+                cutoff = self.cutoff(moment)
+                if not cutoff or not self._path.exists():
+                    return 0
+                lines = self._lines()
+                kept = [
+                    line
+                    for line in lines
+                    if (entry := ActivityEntry.from_json(line)) is not None
+                    and entry.ts >= cutoff
+                ]
+                removed = len(lines) - len(kept)
+                if removed:
+                    self._rewrite_locked(kept)
+                    logger.info("Deleted %d call(s) older than the log's retention", removed)
+                return removed
+            except OSError as e:
+                logger.warning("Could not prune the activity log: %s", e)
+                return 0
+
+    def _lines(self) -> list[str]:
+        return self._path.read_text(encoding="utf-8").splitlines()
+
+    def _rewrite_locked(self, kept: list[str]) -> None:
         tmp = self._path.with_suffix(".tmp")
-        tmp.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        tmp.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
         tmp.replace(self._path)
-        logger.info("Trimmed the activity log to the last %d entries", len(kept))
 
     def read(
         self,
@@ -205,11 +285,18 @@ class ActivityLog:
         account: str | None = None,
         tool: str | None = None,
         status: str | None = None,
-        limit: int = 200,
+        since: float | None = None,
+        until: float | None = None,
+        limit: int | None = 200,
     ) -> list[ActivityEntry]:
-        """Most recent entries first, filtered. Unreadable lines are skipped."""
-        if not self._path.exists():
+        """Most recent entries first, filtered. Unreadable lines are skipped.
+
+        ``limit=None`` reads every call the retention keeps. ``since`` and
+        ``until`` bound the time of the call (``until`` excluded).
+        """
+        if not self.enabled or not self._path.exists():
             return []
+        floor = max(self.cutoff(), since or 0.0)
         try:
             lines = self._path.read_text(encoding="utf-8").splitlines()
         except OSError as e:
@@ -231,14 +318,16 @@ class ActivityLog:
                 continue
             if status and entry.status != status:
                 continue
+            if entry.ts < floor or (until is not None and entry.ts >= until):
+                continue
             out.append(entry)
-            if len(out) >= max(1, limit):
+            if limit is not None and len(out) >= max(1, limit):
                 break
         return out
 
     def stats(self, owner_id: str | None = None) -> dict[str, Any]:
         """Counts for the header of the logs page."""
-        return stats_of(self.read(owner_id=owner_id, limit=self.capacity))
+        return stats_of(self.read(owner_id=owner_id, limit=None))
 
     def forget_owner(self, owner_id: str) -> int:
         """Delete every entry of one user (their account was deleted)."""
@@ -258,13 +347,7 @@ class ActivityLog:
             removed = len(lines) - len(kept)
             if not removed:
                 return 0
-            tmp = self._path.with_suffix(".tmp")
-            tmp.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
-            try:
-                tmp.chmod(0o600)
-            except OSError:
-                pass
-            tmp.replace(self._path)
+            self._rewrite_locked(kept)
             return removed
 
 
@@ -396,7 +479,7 @@ def overview(
     week_ago = moment - 7 * 86400
 
     if entries is None:
-        entries = log.read(owner_id=owner_id, limit=log.capacity)
+        entries = log.read(owner_id=owner_id, limit=None)
     for entry in entries:
         total += 1
         succeeded = entry.status == "ok"
@@ -469,7 +552,7 @@ def summarise_by_connection(log: ActivityLog, owner_id: str) -> dict[str, dict[s
     """
     week_ago = time.time() - 7 * 86400
     out: dict[str, dict[str, Any]] = {}
-    for entry in log.read(owner_id=owner_id, limit=log._max_entries or 1):
+    for entry in log.read(owner_id=owner_id, limit=None):
         bucket = out.setdefault(
             entry.connection_id, {"last_ts": 0.0, "calls_7d": 0, "errors_7d": 0}
         )
@@ -498,3 +581,207 @@ def humanise_age(stamp: float, now: float) -> str:
             return f"{count} {name}{'s' if count > 1 else ''} ago"
     weeks = max(1, seconds // 604800)
     return f"{weeks} week{'s' if weeks > 1 else ''} ago"
+
+
+# ---------------------------------------------------------------------------
+# The period the activity page shows, and the figures drawn over it
+# ---------------------------------------------------------------------------
+
+# Preset periods: key -> (label, seconds). None shows every call kept.
+PERIODS: dict[str, tuple[str, int | None]] = {
+    "24h": ("Last 24 hours", 86400),
+    "7d": ("Last 7 days", 7 * 86400),
+    "30d": ("Last 30 days", 30 * 86400),
+    "90d": ("Last 90 days", 90 * 86400),
+    "1y": ("Last year", 365 * 86400),
+    "all": ("Everything recorded", None),
+}
+DEFAULT_PERIOD = "7d"
+
+
+@dataclass
+class Period:
+    """The calls a page looks at: from ``start`` to ``end`` (end excluded)."""
+
+    key: str  # a key of PERIODS, or "custom"
+    start: float
+    end: float
+    label: str
+    since: str = ""  # the dates typed in the form, for a custom period
+    until: str = ""
+    problem: str = ""  # why the dates typed were not used
+
+    @property
+    def days(self) -> float:
+        return max(0.0, self.end - self.start) / 86400
+
+
+def _parse_day(text: str) -> float | None:
+    """Local midnight of a YYYY-MM-DD date, or None."""
+    import datetime as _dt
+
+    try:
+        day = _dt.date.fromisoformat(text.strip())
+    except ValueError:
+        return None
+    return _dt.datetime(day.year, day.month, day.day).timestamp()
+
+
+def parse_period(
+    key: str, since: str, until: str, *, now: float, oldest: float | None
+) -> Period:
+    """The period asked for in the query string, falling back to the default.
+
+    Dates are whole days in the server's time zone: ``until`` is included, so
+    the period ends at the midnight after it. The dates count only with the
+    "custom" key (or no key at all), so picking a preset in the form wins over
+    dates left in it. ``oldest`` is the first call kept, which is where
+    "Everything recorded" starts.
+    """
+    since, until = since.strip(), until.strip()
+    if key == "custom" or (not key and (since or until)):
+        start = _parse_day(since) if since else None
+        end = _parse_day(until) if until else None
+        problem = ""
+        if (since and start is None) or (until and end is None):
+            problem = "Enter dates as YYYY-MM-DD."
+        elif start is not None and end is not None and end < start:
+            problem = "The end date comes before the start date."
+        if not problem:
+            start = start if start is not None else (oldest or now - 7 * 86400)
+            end = end + 86400 if end is not None else now
+            label = f"{since or 'the first call'} to {until or 'now'}"
+            return Period("custom", start, min(end, now), label, since, until)
+        period = parse_period(DEFAULT_PERIOD, "", "", now=now, oldest=oldest)
+        period.since, period.until, period.problem = since, until, problem
+        return period
+    if key not in PERIODS:
+        key = DEFAULT_PERIOD
+    label, seconds = PERIODS[key]
+    start = now - seconds if seconds is not None else (oldest or now - 7 * 86400)
+    return Period(key, start, now, label)
+
+
+def oldest_kept(entries: list[ActivityEntry]) -> float | None:
+    """Time of the first call among entries read most recent first."""
+    return min((entry.ts for entry in entries), default=None)
+
+
+def within(entries: list[ActivityEntry], period: Period) -> list[ActivityEntry]:
+    return [entry for entry in entries if period.start <= entry.ts < period.end]
+
+
+@dataclass
+class Bucket:
+    label: str  # short, under the column
+    full: str  # in the tooltip and the table
+    ok: int = 0
+    failed: int = 0
+
+
+def timeline(entries: list[ActivityEntry], period: Period) -> tuple[str, list[Bucket]]:
+    """Calls over the period in columns of an hour, a day, a week or a month.
+
+    The unit keeps the chart between about 7 and 60 columns. Returns
+    ``(unit, buckets)``, oldest first, in the server's time zone.
+    """
+    import datetime as _dt
+
+    start = _dt.datetime.fromtimestamp(period.start)
+    end = _dt.datetime.fromtimestamp(max(period.start, period.end - 1))
+    days = period.days
+    if days <= 2:
+        unit = "hour"
+        first = start.replace(minute=0, second=0, microsecond=0)
+    elif days <= 62:
+        unit = "day"
+        first = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    elif days <= 400:
+        unit = "week"
+        first = start.replace(hour=0, minute=0, second=0, microsecond=0)
+        first -= _dt.timedelta(days=first.weekday())
+    else:
+        unit = "month"
+        first = start.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    def step(moment: _dt.datetime) -> _dt.datetime:
+        if unit == "hour":
+            return moment + _dt.timedelta(hours=1)
+        if unit == "day":
+            return moment + _dt.timedelta(days=1)
+        if unit == "week":
+            return moment + _dt.timedelta(days=7)
+        return (moment.replace(day=28) + _dt.timedelta(days=4)).replace(day=1)
+
+    def names(moment: _dt.datetime) -> tuple[str, str]:
+        if unit == "hour":
+            return moment.strftime("%H"), moment.strftime("%Y-%m-%d %H:00")
+        if unit == "day":
+            return moment.strftime("%d"), moment.date().isoformat()
+        if unit == "week":
+            return moment.strftime("%d/%m"), f"Week of {moment.date().isoformat()}"
+        return moment.strftime("%b"), moment.strftime("%Y-%m")
+
+    edges: list[_dt.datetime] = []
+    moment = first
+    while moment <= end and len(edges) < 800:
+        edges.append(moment)
+        moment = step(moment)
+    buckets = [Bucket(*names(edge)) for edge in edges]
+    stamps = [edge.timestamp() for edge in edges]
+
+    import bisect
+
+    for entry in entries:
+        if not period.start <= entry.ts < period.end:
+            continue
+        position = bisect.bisect_right(stamps, entry.ts) - 1
+        if position < 0:
+            continue
+        if entry.status == "ok":
+            buckets[position].ok += 1
+        else:
+            buckets[position].failed += 1
+    return unit, buckets
+
+
+def quantile(sorted_values: list[int], share: float) -> int:
+    """The value below which ``share`` of the sorted values fall (nearest rank)."""
+    if not sorted_values:
+        return 0
+    position = min(len(sorted_values) - 1, max(0, round(share * (len(sorted_values) - 1))))
+    return sorted_values[position]
+
+
+def tool_timings(entries: list[ActivityEntry]) -> list[dict[str, Any]]:
+    """Per tool: calls, failures, and how long calls took (median, p95, slowest)."""
+    grouped: dict[str, list[ActivityEntry]] = {}
+    for entry in entries:
+        grouped.setdefault(entry.tool, []).append(entry)
+    rows = []
+    for tool, calls in grouped.items():
+        durations = sorted(entry.duration_ms for entry in calls)
+        failed = sum(1 for entry in calls if entry.status != "ok")
+        rows.append(
+            {
+                "tool": tool,
+                "calls": len(calls),
+                "failed": failed,
+                "median_ms": quantile(durations, 0.5),
+                "p95_ms": quantile(durations, 0.95),
+                "max_ms": durations[-1] if durations else 0,
+            }
+        )
+    rows.sort(key=lambda row: (-row["calls"], row["tool"]))
+    return rows
+
+
+def week_grid(entries: list[ActivityEntry]) -> list[list[int]]:
+    """Calls by weekday (Monday first) and hour, in the server's time zone."""
+    import datetime as _dt
+
+    grid = [[0] * 24 for _ in range(7)]
+    for entry in entries:
+        moment = _dt.datetime.fromtimestamp(entry.ts)
+        grid[moment.weekday()][moment.hour] += 1
+    return grid

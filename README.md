@@ -228,8 +228,23 @@ administrator made one. Every other account gets a "page not found" there.
   it took, the round interval and workers, then each indexed mailbox with its
   owner, messages, folders, date range, last update and state.
   **Update the index now** starts a round.
+- **Mailbox pages**: each mailbox's address opens its own page. The gateway
+  counts every mailbox every 6 hours, page visits or not, and keeps one point a
+  day for three years (`mail_counts.json` next to the store: numbers keyed by
+  mailbox, no address or folder name), which draws how many messages it holds
+  over time, with the change over 7 and 30 days, unread mail, storage and
+  average message size. For an indexed mailbox, the index adds mail received
+  per month (per year past three years), a weekday by hour grid of when mail
+  arrives, how the indexed mail splits between Inbox, Sent, Archive and other
+  folders, and the median and largest message.
+- **Activity log**: how long it keeps calls, how many it holds, its oldest call
+  and the size of its file (see Activity log).
 - **Sign-up**: whether it is closed, open with an invite code or open to
   anyone, and which setting changes it.
+- **System**: version, Python and SQLite versions, how long the gateway has run,
+  its memory, the size of the store and of the count history, the MCP tools it
+  offers, the OAuth access and refresh tokens still valid, and the passkeys and
+  connectors on it.
 - **Add a user**: an email address, and whether they are an administrator.
   Since accounts sign in with passkeys only, the page then shows a link to send
   them, once: opening it lets them create the passkey of that account, even
@@ -258,8 +273,9 @@ Font License), so the strict Content-Security-Policy needs no outside origin.
 Every tool call an agent makes is recorded and shown at `/logs`: when it ran,
 which connector and mailbox it went through, which tool, the arguments worth
 auditing, whether it succeeded, was refused or failed, and how long it took.
-The view filters by connector, mailbox, tool and outcome, and each user only
-ever sees their own connectors.
+The view covers the period you pick (the last 24 hours, 7, 30 or 90 days, the
+last year, everything recorded, or dates of your choice), filters by connector,
+mailbox, tool and outcome, and each user only ever sees their own connectors.
 
 | Recorded                                              | Never recorded                      |
 | ----------------------------------------------------- | ----------------------------------- |
@@ -267,9 +283,14 @@ ever sees their own connectors.
 | Tool name, connector, mailbox, outcome, error text    | Attachment contents                 |
 | Timestamps                                            | Passwords, tokens, client secrets   |
 
-The page leads with three figures, then plots calls per day over a fortnight
-with failures stacked on top, and the tools the agents actually reach for. A
-refresh token presented twice (see Security) is recorded here too.
+The page leads with four figures for the period (calls, failures, median
+duration with its 95th percentile, oldest call kept), then plots the calls with
+failures stacked on top, in columns of an hour, a day, a week or a month
+depending on the length of the period, and the tools the agents actually reach
+for. Below come a weekday by hour grid of when agents call, and the time each
+tool takes: median, 95th percentile and slowest call, measured on the gateway
+so it includes the mail server's share. A refresh token presented twice (see
+Security) is recorded here too.
 
 The charts are server-rendered HTML, not a charting library: no script runs, the
 strict CSP holds, and the labels keep their size on a phone instead of shrinking
@@ -278,9 +299,14 @@ with the picture. Magnitudes ride on generated utility classes because
 carries a description for screen readers, and is followed by the same numbers as
 a table.
 
-The log is a JSONL file next to the store, trimmed to the most recent 5000
-entries (`MAIL_ACTIVITY_MAX_ENTRIES`, `0` turns it off). The recording point is
-a server middleware, so a tool added later is covered without touching it.
+The log is a JSONL file next to the store. An administrator sets how long it
+keeps calls in the admin view: none, 24 hours, 7, 30 or 90 days, 1 year or
+forever (30 days until someone chooses). Older calls disappear from the page at
+once and from the file within the hour; a shorter duration deletes them at
+once, after a confirmation, and "None" stops recording and deletes the file.
+`MAIL_ACTIVITY_MAX_ENTRIES` is no longer read, except that `0` still starts the
+gateway with the log off. The recording point is a server middleware, so a tool
+added later is covered without touching it.
 
 ## Quick start
 
