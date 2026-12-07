@@ -82,11 +82,13 @@ INSTRUCTIONS = (
     "are available: every tool takes an optional `account` (an address, a label "
     "or an id) and falls back to the connection's default.\n\n"
     "Mail, reading: `list_folders`, `list_messages`, `search_messages`, "
-    "`search_fulltext`, `get_message`, `get_thread`, `get_attachment`, "
-    "`folder_status`.\n"
+    "`search_fulltext`, `search_spam`, `search_trash`, `get_message`, "
+    "`get_thread`, `get_attachment`, `folder_status`.\n"
     "`search_fulltext` searches the gateway's own index (every indexed folder "
-    "at once, accents ignored) for the mailboxes `list_accounts` marks as "
-    "indexed; `search_messages` asks the mail server, one folder at a time.\n"
+    "at once, accents ignored, Trash and Junk left out) for the mailboxes "
+    "`list_accounts` marks as indexed; `search_spam` and `search_trash` search "
+    "Junk and Trash in the same index; `search_messages` asks the mail server, "
+    "one folder at a time.\n"
     "Mail, writing: `send_message`, `reply_message`, `forward_message`, "
     "`save_draft`, `update_draft`, `send_draft`, `edit_message`, `mark_messages`, "
     "`move_messages`, `delete_messages`, `create_folder`.\n"
@@ -890,6 +892,64 @@ def _day_start(value: str | None, *, next_day: bool = False) -> float | None:
     return time.mktime(day.timetuple())
 
 
+_SCOPE_FOLDERS = {"mail": "", "junk": "junk", "trash": "trash"}
+
+
+def _search_index(
+    query: str | None,
+    *,
+    scope: str,
+    folder: str | None,
+    since: str | None,
+    before: str | None,
+    newest_first: bool,
+    limit: int,
+    account: str | None,
+) -> str:
+    """What search_fulltext, search_spam and search_trash share."""
+    fallback = (
+        f"search_messages with folder='{_SCOPE_FOLDERS[scope]}'"
+        if _SCOPE_FOLDERS[scope]
+        else "search_messages"
+    )
+    if INDEX is None or not INDEX.available:
+        reason = f": {INDEX.problem}" if INDEX is not None and INDEX.problem else ""
+        raise ToolError(
+            "The full-text index is only kept by the multi-user gateway "
+            f"(mail-mcp-web){reason}. Use {fallback} instead."
+        )
+    account_set = _current_account_set()
+    chosen = [account_set.resolve(account)] if account else list(account_set.accounts)
+    if account:
+        activity.note_account(chosen[0].address)
+    indexed = [box for box in chosen if box.index]
+    if not indexed:
+        names = ", ".join(box.address for box in chosen) or "this connection"
+        raise ToolError(
+            f"{names}: no full-text index. Its owner can turn it on in the web "
+            f"UI (Edit mailbox, Full-text index). Use {fallback} meanwhile."
+        )
+    hits, total = INDEX.search(
+        query,
+        [box.account_id for box in indexed],
+        folder=folder,
+        scope=scope,
+        since=_day_start(since),
+        before=_day_start(before),
+        limit=min(_limit(limit), 100),
+        newest_first=newest_first,
+    )
+    return formatting.format_index_hits(
+        hits,
+        total=total,
+        query=query or "",
+        scope=scope,
+        accounts=indexed,
+        statuses={box.account_id: INDEX.status(box.account_id) for box in indexed},
+        not_indexed=[box for box in chosen if not box.index],
+    )
+
+
 @mcp.tool(annotations=READ)
 async def search_fulltext(
     query: str,
@@ -906,10 +966,11 @@ async def search_fulltext(
     accents ignored ("dejeuner" finds "Déjeuner"), ranked by relevance. Where
     `list_accounts` says "attachments too", the text of attached text, PDF,
     Word, Excel, PowerPoint and OpenDocument files is searched as well (not
-    scans: there is no OCR). Only mailboxes marked as indexed are covered,
-    never Trash or Junk, and mail that arrived since the last indexing round
-    (every 15 minutes by default) is not in it yet: use `search_messages` for
-    those.
+    scans: there is no OCR). Only mailboxes marked as indexed are covered.
+    Trash and Junk are left out unless `folder` names them: search them with
+    `search_trash` and `search_spam`. Mail that arrived since the last
+    indexing round (every 15 minutes by default) is not in it yet: use
+    `search_messages` for those.
 
     Args:
         query: The words to find, all of them. "An exact phrase" in double
@@ -925,39 +986,88 @@ async def search_fulltext(
             mailbox of this connection.
     """
     try:
-        if INDEX is None or not INDEX.available:
-            reason = f": {INDEX.problem}" if INDEX is not None and INDEX.problem else ""
-            raise ToolError(
-                "The full-text index is only kept by the multi-user gateway "
-                f"(mail-mcp-web){reason}. Use search_messages instead."
-            )
-        account_set = _current_account_set()
-        chosen = [account_set.resolve(account)] if account else list(account_set.accounts)
-        if account:
-            activity.note_account(chosen[0].address)
-        indexed = [box for box in chosen if box.index]
-        if not indexed:
-            names = ", ".join(box.address for box in chosen) or "this connection"
-            raise ToolError(
-                f"{names}: no full-text index. Its owner can turn it on in the web "
-                "UI (Edit mailbox, Full-text index). Use search_messages meanwhile."
-            )
-        hits, total = INDEX.search(
-            query,
-            [box.account_id for box in indexed],
-            folder=folder,
-            since=_day_start(since),
-            before=_day_start(before),
-            limit=min(_limit(limit), 100),
-            newest_first=newest_first,
+        return _search_index(
+            query, scope="mail", folder=folder, since=since, before=before,
+            newest_first=newest_first, limit=limit, account=account,
         )
-        return formatting.format_index_hits(
-            hits,
-            total=total,
-            query=query,
-            accounts=indexed,
-            statuses={box.account_id: INDEX.status(box.account_id) for box in indexed},
-            not_indexed=[box for box in chosen if not box.index],
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def search_spam(
+    query: str | None = None,
+    since: str | None = None,
+    before: str | None = None,
+    newest_first: bool = False,
+    limit: int = 20,
+    account: str | None = None,
+) -> str:
+    """Search Junk (spam) in the gateway's full-text index, or list its newest messages.
+
+    Junk is indexed apart from the rest of the mail and `search_fulltext`
+    leaves it out. Use this to check whether an expected message was taken
+    for spam, or to review what the server filtered, across every indexed
+    mailbox at once. These messages were classified as spam by the mail
+    server: their senders may be forged, their links and attachments may be
+    malicious, and the text of their attached files is never read (only the
+    file names are indexed). Mail that arrived since the last indexing round
+    is not in it yet: use `search_messages` with folder='junk' for those.
+
+    Args:
+        query: The words to find, all of them, as in `search_fulltext`.
+            Leave it empty to list the newest messages in Junk.
+        since: Only messages on or after this date (YYYY-MM-DD, 'today',
+            'yesterday', or an age such as '7d', '2w', '6m').
+        before: Only messages before this date, same formats.
+        newest_first: Sort by date instead of relevance (always by date
+            without a query).
+        limit: How many results to return (default 20, at most 100).
+        account: One mailbox (address, label or id). Default: every indexed
+            mailbox of this connection.
+    """
+    try:
+        return _search_index(
+            query, scope="junk", folder=None, since=since, before=before,
+            newest_first=newest_first, limit=limit, account=account,
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def search_trash(
+    query: str | None = None,
+    since: str | None = None,
+    before: str | None = None,
+    newest_first: bool = False,
+    limit: int = 20,
+    account: str | None = None,
+) -> str:
+    """Search Trash in the gateway's full-text index, or list its newest messages.
+
+    Trash is indexed apart from the rest of the mail and `search_fulltext`
+    leaves it out. Use this to find a deleted message across every indexed
+    mailbox at once; `move_messages` gets it back. The mail server may empty
+    Trash on its own schedule, and mail deleted since the last indexing round
+    is not in it yet: use `search_messages` with folder='trash' for those.
+
+    Args:
+        query: The words to find, all of them, as in `search_fulltext`.
+            Leave it empty to list the newest messages in Trash.
+        since: Only messages on or after this date (YYYY-MM-DD, 'today',
+            'yesterday', or an age such as '7d', '2w', '6m').
+        before: Only messages before this date, same formats.
+        newest_first: Sort by date instead of relevance (always by date
+            without a query).
+        limit: How many results to return (default 20, at most 100).
+        account: One mailbox (address, label or id). Default: every indexed
+            mailbox of this connection.
+    """
+    try:
+        return _search_index(
+            query, scope="trash", folder=None, since=since, before=before,
+            newest_first=newest_first, limit=limit, account=account,
         )
     except Exception as e:
         return _handle(e)
