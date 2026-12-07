@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import re
 import time
 from types import SimpleNamespace
 
@@ -87,6 +88,10 @@ async def test_the_owner_sees_every_user(client, gateway):
         ("POST", "/admin/users/{owner}/signout"),
         ("GET", "/admin/users/{owner}/delete"),
         ("POST", "/admin/users/{owner}/delete"),
+        ("POST", "/admin/users/new"),
+        ("GET", "/admin/users/{owner}/edit"),
+        ("POST", "/admin/users/{owner}/edit"),
+        ("POST", "/admin/users/{owner}/invite"),
     ],
 )
 async def test_other_users_get_not_found(client, gateway, method, path):
@@ -95,10 +100,15 @@ async def test_other_users_get_not_found(client, gateway, method, path):
     if method == "GET":
         response = await client.get(url)
     else:
-        response = await client.post(url, data={"confirm": "yes"})
+        response = await client.post(
+            url, data={"confirm": "yes", "email": "mallory@example.test", "admin": "1"}
+        )
     assert response.status_code == 404
-    assert gateway.store.get_user(gateway.owner) is not None
-    assert gateway.store.get_user(gateway.owner).get("session_epoch", 0) == 0
+    owner = gateway.store.get_user(gateway.owner)
+    assert owner is not None and owner["email"] == "owner@example.test"
+    assert owner.get("session_epoch", 0) == 0
+    assert gateway.store.find_user_by_email("mallory@example.test") is None
+    assert not gateway.store.is_admin(gateway.bob)
 
 
 async def test_signed_out_visitors_are_sent_to_sign_in(client, gateway):
@@ -307,3 +317,165 @@ def test_signup_state():
     assert admin.signup_state(False, False, True) == "closed"
     assert admin.signup_state(True, True, True) == "invite"
     assert admin.signup_state(True, False, True) == "open"
+
+
+# --- creating and changing users ----------------------------------------------
+
+
+def _fake_passkey(monkeypatch):
+    """Accept any attestation: the WebAuthn library has its own tests."""
+    monkeypatch.setattr(
+        web,
+        "verify_registration_response",
+        lambda **kwargs: SimpleNamespace(
+            credential_id=b"new-passkey-id", credential_public_key=b"pk", sign_count=0
+        ),
+    )
+
+
+async def _create(client, email="carol@example.test", admin_rights=False):
+    data = {"email": email}
+    if admin_rights:
+        data["admin"] = "1"
+    response = await client.post("/admin/users/new", data=data)
+    assert response.status_code == 303, response.text
+    user_id = response.headers["location"].split("/admin/users/")[1].split("?")[0]
+    page = await client.get(response.headers["location"])
+    match = re.search(r'id="invite-link">https://gateway.test/invite/([^<]+)</code>', page.text)
+    assert match, page.text
+    return user_id, match.group(1), page
+
+
+async def test_create_a_user_who_then_creates_their_passkey(client, gateway, monkeypatch):
+    user_id, token, page = await _create(client, admin_rights=True)
+    store = gateway.store
+    assert "User created" in page.text and "carol@example.test" in page.text
+    assert store.get_user(user_id)["email"] == "carol@example.test"
+    assert store.is_admin(user_id)
+    assert store.list_credentials(user_id) == []
+    # The link is shown once: it is in no URL and the store keeps its hash only.
+    again = await client.get(f"/admin/users/{user_id}")
+    assert token not in again.text
+    assert "Invited" in again.text and "Create a new link" in again.text
+    assert token not in str(store.get_user(user_id))
+
+    # Sign-up is closed and needs a code, yet the link is enough.
+    monkeypatch.setenv("MAIL_ONBOARD_CODE", "correct-horse")
+    monkeypatch.delenv("MAIL_OPEN_REGISTRATION", raising=False)
+    gateway.signed_in["uid"] = None
+    landing = await client.get(f"/invite/{token}")
+    assert landing.status_code == 200
+    assert 'value="carol@example.test"' in landing.text and "readonly" in landing.text
+    assert f'id="invite" value="{token}"' in landing.text
+    assert 'id="code"' not in landing.text
+
+    begin = await client.post(
+        "/webauthn/register/begin", json={"email": "someone-else@example.test", "invite": token}
+    )
+    assert begin.status_code == 200, begin.text
+    assert begin.json()["user"]["name"] == "carol@example.test"
+
+    _fake_passkey(monkeypatch)
+    done = await client.post("/webauthn/register/complete", json={"credential": {}})
+    assert done.status_code == 200, done.text
+    assert len(store.list_credentials(user_id)) == 1
+    assert store.find_user_by_email("someone-else@example.test") is None
+    # Used once: the link is dead.
+    assert store.user_for_invite(token) is None
+    assert (await client.get(f"/invite/{token}")).status_code == 404
+
+
+async def test_a_replaced_or_expired_link_no_longer_works(client, gateway):
+    user_id, first, _ = await _create(client)
+    response = await client.post(f"/admin/users/{user_id}/invite", data={})
+    assert response.headers["location"] == f"/admin/users/{user_id}?notice=invite_renewed"
+    page = await client.get(response.headers["location"])
+    second = re.search(r"/invite/([^<]+)</code>", page.text).group(1)
+    assert second != first
+    store = gateway.store
+    assert store.user_for_invite(first) is None
+    assert store.user_for_invite(second) == user_id
+
+    store.get_user(user_id)["invite_expires_at"] = int(time.time()) - 1
+    assert store.user_for_invite(second) is None
+    gateway.signed_in["uid"] = None
+    refused = await client.post(
+        "/webauthn/register/begin", json={"email": "x@example.test", "invite": second}
+    )
+    assert refused.status_code == 403
+    assert "no longer works" in refused.json()["error"]
+    gateway.signed_in["uid"] = gateway.owner
+    assert "Invitation expired" in (await client.get("/admin")).text
+
+
+async def test_a_user_needs_a_free_valid_address(client, gateway):
+    bad = await client.post("/admin/users/new", data={"email": "not an address", "admin": "1"})
+    assert bad.status_code == 400
+    assert "Enter the person&#x27;s email address" in bad.text
+    assert 'value="not an address"' in bad.text and 'id="new_admin" name="admin" value="1" checked' in bad.text
+
+    taken = await client.post("/admin/users/new", data={"email": "BOB@example.test"})
+    assert taken.status_code == 400
+    assert "There is already an account for BOB@example.test" in taken.text
+    assert len(gateway.store.list_users()) == 2
+
+
+async def test_change_a_users_address_and_rights(client, gateway):
+    form = await client.get(f"/admin/users/{gateway.bob}/edit")
+    assert form.status_code == 200
+    assert 'value="bob@example.test"' in form.text
+    assert "disabled" not in form.text
+
+    response = await client.post(
+        f"/admin/users/{gateway.bob}/edit", data={"email": "robert@example.test", "admin": "1"}
+    )
+    assert response.headers["location"] == f"/admin/users/{gateway.bob}?notice=user_updated"
+    store = gateway.store
+    assert store.get_user(gateway.bob)["email"] == "robert@example.test"
+    assert store.is_admin(gateway.bob)
+
+    # Their session shows the new address from their next page on.
+    session = {"uid": gateway.bob, "epoch": 0, "email": "bob@example.test"}
+    assert REAL_UID(SimpleNamespace(session=session)) == gateway.bob
+    assert session["email"] == "robert@example.test"
+
+    # An administrator now: the admin pages open to them.
+    gateway.signed_in["uid"] = gateway.bob
+    assert (await client.get("/admin")).status_code == 200
+
+    gateway.signed_in["uid"] = gateway.owner
+    await client.post(f"/admin/users/{gateway.bob}/edit", data={"email": "robert@example.test"})
+    assert not store.is_admin(gateway.bob)
+
+    taken = await client.post(
+        f"/admin/users/{gateway.bob}/edit", data={"email": "Owner@example.test"}
+    )
+    assert taken.status_code == 400
+    assert "There is already an account" in taken.text
+    assert store.get_user(gateway.bob)["email"] == "robert@example.test"
+
+
+async def test_the_owner_always_stays_an_administrator(client, gateway):
+    form = await client.get(f"/admin/users/{gateway.owner}/edit")
+    assert "always an administrator" in form.text and "disabled" in form.text
+    await client.post(f"/admin/users/{gateway.owner}/edit", data={"email": "owner@example.test"})
+    assert gateway.store.is_admin(gateway.owner)
+
+
+async def test_an_administrator_cannot_demote_or_delete_themselves(client, gateway):
+    store = gateway.store
+    await store.update_user(gateway.bob, admin=True)
+    carol, _, _ = await _create(client)
+    gateway.signed_in["uid"] = gateway.bob
+
+    await client.post(f"/admin/users/{gateway.bob}/edit", data={"email": "bob@example.test"})
+    assert store.is_admin(gateway.bob)
+    page = await client.get(f"/admin/users/{gateway.bob}")
+    assert "You cannot delete your own account" in page.text
+    await client.post(f"/admin/users/{gateway.bob}/delete", data={"confirm": "yes"})
+    assert store.get_user(gateway.bob) is not None
+    # Nor the owner; another user, yes.
+    await client.post(f"/admin/users/{gateway.owner}/delete", data={"confirm": "yes"})
+    assert store.get_user(gateway.owner) is not None
+    await client.post(f"/admin/users/{carol}/delete", data={"confirm": "yes"})
+    assert store.get_user(carol) is None

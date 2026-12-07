@@ -207,16 +207,37 @@ SECURITY_CHOICES = [("ssl", "SSL/TLS"), ("starttls", "STARTTLS"), ("none", "None
 # ---------------------------------------------------------------------------
 
 
-def register_page(*, invite_required: bool = False, signed_in: bool = False) -> str:
-    """Create the first account, or add a passkey to the one you have."""
+def register_page(
+    *,
+    invite_required: bool = False,
+    signed_in: bool = False,
+    invited_email: str = "",
+    invite: str = "",
+) -> str:
+    """Create the first account, add a passkey to the one you have, or give
+    an account an administrator created its first passkey (``invite``)."""
     code_field = (
         '<label class="field" for="code">Invite code<span class="hint">This gateway asks for one '
         'before it will create an account.</span>'
         '<input id="code" name="code" autocomplete="off" required></label>'
-        if invite_required
+        if invite_required and not invite
         else ""
     )
-    if signed_in:
+    if invite:
+        intro = (
+            "<p>An administrator created an account for you on this gateway. Create "
+            "the passkey that signs in to it: Touch ID, Windows Hello, a security key, "
+            "or your phone. There is no password.</p>"
+        )
+        button = "Create my passkey"
+        email_field = (
+            '<label class="field" for="email">Email<span class="hint">Set by the '
+            "administrator.</span>"
+            f'<input id="email" name="email" type="email" value="{esc(invited_email)}" '
+            'readonly autocomplete="username webauthn"></label>'
+            f'<input type="hidden" id="invite" value="{esc(invite)}">'
+        )
+    elif signed_in:
         intro = (
             "<p>Add a second passkey so losing one device does not lock you out of "
             "your own gateway.</p>"
@@ -255,8 +276,17 @@ def register_page(*, invite_required: bool = False, signed_in: bool = False) -> 
     return page(
         body,
         title="Add a passkey" if signed_in else "Create your account",
-        after="/account" if signed_in else "/",
+        after="/account" if signed_in and not invite else "/",
     )
+
+
+def invite_gone_page(reason: str) -> str:
+    body = f"""
+{_header("This link no longer works")}
+<p>{esc(reason)}</p>
+<div class="form-foot"><a class="btn" href="/login">Sign in</a></div>
+"""
+    return page(body, title="This link no longer works")
 
 
 def login_page(*, signup_open: bool = True) -> str:
@@ -281,8 +311,8 @@ def signup_closed_page() -> str:
     """What a stranger sees at /register once the gateway has its owner."""
     body = f"""
 {_header("Sign-up is closed")}
-<p>This gateway already has its account, and it does not take new ones.</p>
-<p class="muted">The operator can open sign-up with <code>MAIL_OPEN_REGISTRATION=1</code>.</p>
+<p>This gateway does not take new accounts.</p>
+<p class="muted">Ask its administrator to add you: you will get a link to create your passkey.</p>
 <div class="form-foot"><a class="btn" href="/login">Sign in</a></div>
 """
     return page(body, title="Sign-up is closed")
@@ -545,15 +575,8 @@ def rename_connector_page(connection: dict[str, Any], error: str = "") -> str:
 
 
 def _new_connector_form() -> str:
-    gate = (
-        '<label class="field" for="onboard_code">Invite code<input id="onboard_code" '
-        'name="onboard_code" required autocomplete="off"></label>'
-        if _invite_required()
-        else ""
-    )
-    return f"""
+    return """
   <form method="post" action="/connections/new">
-    {gate}
     <div class="row">
       <label class="field" for="label">Name<input id="label" name="label" required
         autocomplete="off" placeholder="Claude on my laptop"></label>
@@ -904,12 +927,6 @@ def _utc(stamp: float) -> str:
     import time as _time
 
     return _time.strftime("%Y-%m-%d %H:%M:%S UTC", _time.gmtime(stamp))
-
-
-def _invite_required() -> bool:
-    import os
-
-    return bool(os.environ.get("MAIL_ONBOARD_CODE"))
 
 
 def credentials_page(
@@ -1550,9 +1567,8 @@ SIGNUP_STATES = {
     "closed": (
         "Closed",
         "good",
-        "Only the accounts listed here can sign in. To let someone else create "
-        "an account, set MAIL_OPEN_REGISTRATION=1 and MAIL_ONBOARD_CODE in the "
-        "deployment, then give them the code.",
+        "Only the accounts listed here can sign in. To let someone in, add them "
+        "with Add a user: they get a link to create their passkey.",
     ),
     "invite": (
         "Open with an invite code",
@@ -1573,6 +1589,26 @@ SIGNUP_STATES = {
 def _env_names(text: str) -> str:
     """Escape a sentence, then set the environment variables it names as code."""
     return re.sub(r"(MAIL_[A-Z_]+(?:=1)?)", r"<code>\1</code>", esc(text))
+
+
+def _user_badges(user: dict[str, Any], me: str, now: float) -> str:
+    """Owner or Administrator, You, and where an invited account stands."""
+    out = ""
+    if user["is_owner"]:
+        out += _badge("Owner", "default")
+    elif user.get("admin"):
+        out += _badge("Administrator", "default")
+    if user["user_id"] == me:
+        out += _badge("You", "idle")
+    if not user["passkeys"]:
+        expires = user.get("invite_expires_at", 0)
+        if expires and expires > now:
+            out += _badge("Invited", "attn")
+        elif expires:
+            out += _badge("Invitation expired", "bad")
+        else:
+            out += _badge("No passkey", "bad")
+    return out
 
 
 def _user_messages(user: dict[str, Any]) -> str:
@@ -1610,6 +1646,8 @@ def admin_page(
     signup: str,
     now: float,
     notice: str = "",
+    error: str = "",
+    new_user: dict[str, Any] | None = None,
 ) -> str:
     """Every account on the gateway, the mail they hold, and the index."""
     mailboxes = sum(len(user["mailboxes"]) for user in users)
@@ -1651,9 +1689,7 @@ def admin_page(
 
     rows = []
     for user in users:
-        badges = (_badge("Owner", "default") if user["is_owner"] else "") + (
-            _badge("You", "idle") if user["user_id"] == me else ""
-        )
+        badges = _user_badges(user, me, now)
         rows.append(
             "<tr>"
             f'<td><span class="label">User</span><a class="strong" href="/admin/users/'
@@ -1686,8 +1722,31 @@ def admin_page(
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
 
+    typed = new_user or {}
+    add_user = f"""
+<section class="sheet" aria-labelledby="add-user">
+  <div class="sheet-head"><h2 id="add-user">Add a user</h2></div>
+  {_notice(error, "error")}
+  <form method="post" action="/admin/users/new">
+    <label class="field" for="new_email">Email<span class="hint">The address they will sign
+      in with. It is never contacted.</span><input id="new_email" name="email" type="email"
+      required autocomplete="off" placeholder="someone@example.com"
+      value="{esc(typed.get('email', ''))}"></label>
+    <label class="check" for="new_admin">
+      <input type="checkbox" id="new_admin" name="admin" value="1"{" checked" if typed.get("admin") else ""}>
+      <span><strong>Administrator.</strong> Can see every account on this page, and
+      create, change and delete users.</span>
+    </label>
+    <div class="form-foot">
+      <div class="actions"><button type="submit" data-busy="Creating">Create user</button></div>
+      <p class="muted">You get a link to send them. They open it to create their
+      passkey; it works once, for 7 days.</p>
+    </div>
+  </form>
+</section>"""
+
     body = f"""
-{_header("Administration")}
+{_header("Administration", '<a class="btn" href="#add-user">Add a user</a>')}
 {_notice(notice, "ok")}
 <dl class="figures" aria-label="Key figures">{kpis}</dl>
 
@@ -1704,6 +1763,7 @@ def admin_page(
   folder but virtual ones such as Gmail's All Mail and Starred, which repeat mail
   stored elsewhere. Counts are kept for an hour.</p>
 </section>
+{add_user}
 
 {_index_section(index, now)}
 
@@ -1848,11 +1908,11 @@ def admin_user_page(
     me: str,
     now: float,
     notice: str = "",
+    invite_link: str = "",
+    can_delete: bool = True,
 ) -> str:
     """One account: what it has set up, the mail it holds, what can be done to it."""
-    badges = (_badge("Owner", "default") if user["is_owner"] else "") + (
-        _badge("You", "idle") if user["user_id"] == me else ""
-    )
+    badges = _user_badges(user, me, now)
     user_id = esc(user["user_id"])
 
     kpis = "".join(
@@ -1991,6 +2051,8 @@ def admin_user_page(
             '<p class="muted">The owner of the gateway cannot be deleted: it is the '
             "account that administers it.</p>"
         )
+    elif not can_delete:
+        delete = '<p class="muted">You cannot delete your own account.</p>'
     else:
         delete = (
             '<div class="actions"><a class="btn danger" '
@@ -2000,10 +2062,49 @@ def admin_user_page(
             "lose access at once.</p>"
         )
 
+    rights = (
+        "Sees every account and manages users."
+        if user["is_owner"] or user.get("admin")
+        else "Sees and manages only their own connectors."
+    )
+    if invite_link:
+        invitation = f"""
+<section class="sheet" aria-labelledby="invitation">
+  <div class="sheet-head"><h2 id="invitation">Link to send</h2></div>
+  <p>Send this link to {esc(user["email"])}. Opening it lets them create their
+  passkey for this account. It works once, for 7 days, and is not shown again.</p>
+  <dl class="slip">
+    <div><dt>Invitation link</dt>
+      <dd><code id="invite-link">{esc(invite_link)}</code>
+        <button class="small secondary" type="button" data-action="copy" data-copy="invite-link">Copy</button></dd></div>
+  </dl>
+  <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+</section>"""
+    elif not user["passkeys"]:
+        expires = user.get("invite_expires_at", 0)
+        if expires and expires > now:
+            state = f"Waiting for them to create their passkey. The link works until {_date(expires)}."
+        elif expires:
+            state = "The link expired before they created their passkey."
+        else:
+            state = "This account has no passkey, so nobody can sign in to it."
+        invitation = f"""
+<section class="sheet" aria-labelledby="invitation">
+  <div class="sheet-head"><h2 id="invitation">Invitation</h2></div>
+  <p>{esc(state)}</p>
+  <form method="post" action="/admin/users/{user_id}/invite">
+    <button class="secondary" data-busy="Creating">Create a new link</button>
+  </form>
+  <p class="muted small-text">A new link replaces the previous one, which stops working.</p>
+</section>"""
+    else:
+        invitation = ""
+
     body = f"""
 {_header(user["email"], '<a class="btn secondary" href="/admin">All users</a>')}
-<p class="lead">{badges}Account added {esc(_date(user["created_at"]))}.</p>
+<p class="lead">{badges}{esc(rights)} Account added {esc(_date(user["created_at"]))}.</p>
 {_notice(notice, "ok")}
+{invitation}
 <dl class="figures" aria-label="Key figures">{kpis}</dl>
 
 <section class="sheet" aria-labelledby="mailboxes">
@@ -2025,7 +2126,10 @@ def admin_user_page(
 
 <section class="sheet" aria-labelledby="manage">
   <div class="sheet-head"><h2 id="manage">Manage this account</h2></div>
-  <div class="actions"><a class="btn secondary" href="/admin/users/{user_id}/signout">Sign out everywhere</a></div>
+  <div class="actions">
+    <a class="btn secondary" href="/admin/users/{user_id}/edit">Change email or rights</a>
+    <a class="btn secondary" href="/admin/users/{user_id}/signout">Sign out everywhere</a>
+  </div>
   <p class="muted small-text">Closes every browser session of this account. Its
   connectors keep working: agents hold their own credentials.</p>
   {delete}
@@ -2038,3 +2142,51 @@ def _plain_ago(stamp: float, now: float) -> str:
     from mail_mcp.activity import humanise_age
 
     return humanise_age(stamp, now) if stamp else "never"
+
+
+def admin_user_form_page(
+    email: str,
+    *,
+    user_id: str,
+    values: dict[str, Any],
+    rights_locked: str = "",
+    error: str = "",
+) -> str:
+    """Change an account's address and whether it is an administrator."""
+    checked = " checked" if values.get("admin") else ""
+    if rights_locked:
+        rights = (
+            '<label class="check" for="admin">'
+            f'<input type="checkbox" id="admin" name="admin" value="1"{checked} disabled>'
+            f"<span><strong>Administrator.</strong> {esc(rights_locked)}</span></label>"
+        )
+    else:
+        rights = (
+            '<label class="check" for="admin">'
+            f'<input type="checkbox" id="admin" name="admin" value="1"{checked}>'
+            "<span><strong>Administrator.</strong> Can see every account on the admin "
+            "page, and create, change and delete users.</span></label>"
+        )
+    body = f"""
+{_header("Change a user")}
+{_notice(error, "error")}
+<form method="post" action="/admin/users/{esc(user_id)}/edit">
+  <div class="sheet">
+    <label class="field" for="email">Email<span class="hint">The address they sign in
+      with. Their passkey keeps working; the name their device shows for it does not
+      change.</span><input id="email" name="email" type="email" required
+      autocomplete="off" value="{esc(values.get("email", ""))}"></label>
+  </div>
+  <fieldset class="scope">
+    <legend>Rights</legend>
+    {rights}
+  </fieldset>
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" data-busy="Saving">Save changes</button>
+      <a class="btn secondary" href="/admin/users/{esc(user_id)}">Cancel</a>
+    </div>
+  </div>
+</form>
+"""
+    return page(body, title="Change a user", email=email, current="admin")

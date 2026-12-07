@@ -44,6 +44,7 @@ logger = logging.getLogger("mail-mcp.store")
 
 DEFAULT_STORE_PATH = "/data/mail_connections.json"
 MAX_CODES_PER_CLIENT = 20
+INVITE_SECONDS = 7 * 86400  # how long a link to create one's passkey works
 
 
 # ---------------------------------------------------------------------------
@@ -796,6 +797,86 @@ class ConnectionStore:
     def get_user(self, user_id: str) -> dict[str, Any] | None:
         return self._data["users"].get(user_id)
 
+    def is_admin(self, user_id: str) -> bool:
+        """The owner, and anyone an administrator made one."""
+        user = self._data["users"].get(user_id)
+        return user is not None and (bool(user.get("admin")) or user_id == self.owner_id())
+
+    async def create_invited_user(
+        self, email: str, *, admin: bool = False
+    ) -> tuple[str, str]:
+        """An account with no passkey yet, and the one-time token to give it one.
+
+        Only the token's hash is kept. It expires after ``INVITE_SECONDS``.
+        """
+        token = secrets.token_urlsafe(32)
+        async with self._lock:
+            user_id = "usr_" + secrets.token_hex(8)
+            self._data["users"][user_id] = {
+                "email": email,
+                "created_at": int(time.time()),
+                "admin": bool(admin),
+                "invite_hash": self._hash(token),
+                "invite_expires_at": int(time.time()) + INVITE_SECONDS,
+            }
+            await self._save()
+        return user_id, token
+
+    async def renew_invite(self, user_id: str) -> str | None:
+        """A new invitation token for an account (the previous one stops working)."""
+        token = secrets.token_urlsafe(32)
+        async with self._lock:
+            user = self._data["users"].get(user_id)
+            if user is None:
+                return None
+            user["invite_hash"] = self._hash(token)
+            user["invite_expires_at"] = int(time.time()) + INVITE_SECONDS
+            await self._save()
+        return token
+
+    def user_for_invite(self, token: str) -> str | None:
+        """The account a still-valid invitation token belongs to."""
+        if not token:
+            return None
+        wanted = self._hash(token)
+        now = time.time()
+        for user_id, user in self._data["users"].items():
+            stored = user.get("invite_hash", "")
+            if stored and hmac.compare_digest(stored, wanted):
+                return user_id if user.get("invite_expires_at", 0) > now else None
+        return None
+
+    async def finish_invite(self, user_id: str) -> None:
+        """The invitation was used: its token stops working."""
+        async with self._lock:
+            user = self._data["users"].get(user_id)
+            if user is not None and ("invite_hash" in user or "invite_expires_at" in user):
+                user.pop("invite_hash", None)
+                user.pop("invite_expires_at", None)
+                await self._save()
+
+    async def update_user(
+        self, user_id: str, *, email: str | None = None, admin: bool | None = None
+    ) -> str:
+        """Change an account's address or rights: "" when done, else why not.
+
+        The owner always stays an administrator.
+        """
+        async with self._lock:
+            user = self._data["users"].get(user_id)
+            if user is None:
+                return "missing"
+            if email is not None and email.lower() != user.get("email", "").lower():
+                for other_id, other in self._data["users"].items():
+                    if other_id != user_id and other.get("email", "").lower() == email.lower():
+                        return "taken"
+            if email is not None:
+                user["email"] = email
+            if admin is not None and user_id != self.owner_id():
+                user["admin"] = bool(admin)
+            await self._save()
+            return ""
+
     def owner_id(self) -> str | None:
         """The first account created on this gateway: its owner and admin."""
         users = self._data["users"]
@@ -806,11 +887,16 @@ class ConnectionStore:
 
     def list_users(self) -> list[dict[str, Any]]:
         """Every account, oldest first, with its id (never anything secret)."""
+        owner = self.owner_id()
         out = [
             {
                 "user_id": user_id,
                 "email": record.get("email", ""),
                 "created_at": record.get("created_at", 0),
+                "admin": bool(record.get("admin")) or user_id == owner,
+                "invite_expires_at": record.get("invite_expires_at", 0)
+                if record.get("invite_hash")
+                else 0,
             }
             for user_id, record in self._data["users"].items()
         ]
