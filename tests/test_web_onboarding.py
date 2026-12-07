@@ -288,6 +288,29 @@ async def test_the_assets_are_served_with_a_cacheable_fingerprint(client):
     assert js.headers["content-type"].startswith("text/javascript")
 
 
+async def test_every_typeface_the_stylesheet_names_is_served(client):
+    """A font URL that 404s would silently fall back to the system face."""
+    import re
+
+    from mail_mcp import assets
+
+    urls = re.findall(r'url\("(/assets/fonts/[^"?]+)\?v=([0-9a-f]+)"\)', assets.APP_CSS)
+    assert len(urls) == 4  # two families, Latin and Latin Extended each
+    for path, version in urls:
+        response = await client.get(f"{path}?v={version}")
+        assert response.status_code == 200, path
+        assert response.headers["content-type"] == "font/woff2"
+        assert "immutable" in response.headers["cache-control"]
+        assert response.headers["etag"] == f'"{version}"'
+        assert response.content[:4] == b"wOF2"
+
+
+async def test_only_the_shipped_typefaces_can_be_fetched(client):
+    for name in ("app.css", "..%2Fweb.py", "OFL-atkinson-hyperlegible-next.txt", "x.woff2"):
+        response = await client.get(f"/assets/fonts/{name}")
+        assert response.status_code == 404, name
+
+
 async def test_the_session_cookie_is_secure_by_default(monkeypatch):
     from starlette.middleware.sessions import SessionMiddleware
 
