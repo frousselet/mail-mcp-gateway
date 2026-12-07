@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from mail_mcp import mutf7, netguard
+from mail_mcp import bodystructure, mutf7, netguard
 from mail_mcp.accounts import AUTH_XOAUTH2, SECURITY_NONE, SECURITY_SSL, MailAccount
 from mail_mcp.xoauth2 import TokenError, access_token_for, sasl_xoauth2_raw
 
@@ -611,6 +611,125 @@ class ImapClient:
             "It may have been moved or deleted."
         )
 
+    # --- full-text index -----------------------------------------------------
+
+    async def folder_uids(self, raw: str) -> tuple[int, list[int]]:
+        """``(UIDVALIDITY, every UID)`` of one folder, named by its raw name.
+
+        The index compares this with what it holds: a UID it lacks is new mail,
+        a UID it holds that is gone was deleted or moved away. A UIDVALIDITY of
+        0 means the server did not say.
+        """
+
+        def _uids(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            _, validity = conn.response("UIDVALIDITY")
+            status, data = conn.uid("SEARCH", "ALL")
+            return status, data, validity
+
+        status, data, validity = await self._call(_uids)
+        if status != "OK":
+            raise ImapError(
+                f"Could not list the messages of {mutf7.decode(raw)!r}.", detail=_first(data)
+            )
+        uidvalidity = 0
+        for value in validity or []:
+            text = value.decode(errors="replace") if isinstance(value, bytes) else str(value)
+            if text.strip().isdigit():
+                uidvalidity = int(text.strip())
+        return uidvalidity, sorted(int(u) for u in (data[0] or b"").split())
+
+    async def fetch_for_index(
+        self, raw: str, uids: list[int], max_bytes: int
+    ) -> list[dict[str, Any]]:
+        """The first ``max_bytes`` of each message, without marking it read.
+
+        Headers and text parts come first in nearly every message, so a
+        partial fetch is enough to index them without downloading attachments.
+        """
+        if not uids:
+            return []
+        spec = f"(UID RFC822.SIZE INTERNALDATE BODY.PEEK[]<0.{int(max_bytes)}>)"
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("FETCH", _uid_set(uids), spec)
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError("Could not fetch messages to index.", detail=_first(data))
+        return _parse_index_items(data)
+
+    async def fetch_structures(self, raw: str, uids: list[int]) -> dict[int, Any]:
+        """The parsed BODYSTRUCTURE of each message, by UID."""
+        if not uids:
+            return {}
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("FETCH", _uid_set(uids), "(UID BODYSTRUCTURE)")
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError("Could not read the structure of messages.", detail=_first(data))
+        out: dict[int, Any] = {}
+        for entry in bodystructure.parse_fetch(data):
+            uid = entry.get("UID")
+            if isinstance(uid, bytes) and uid.isdigit() and "BODYSTRUCTURE" in entry:
+                out[int(uid)] = entry["BODYSTRUCTURE"]
+        return out
+
+    async def fetch_sections(
+        self, raw: str, uid: int, wanted: dict[str, int | None]
+    ) -> dict[str, bytes]:
+        """Some parts of one message, as stored (still base64 or quoted-printable).
+
+        ``wanted`` maps a section number to the bytes to read from its start,
+        or ``None`` for the whole part. Nothing is marked read.
+        """
+        items = []
+        for section, limit in wanted.items():
+            if not re.fullmatch(r"\d+(\.\d+)*", section):
+                continue  # only numbers computed from the structure go out
+            items.append(
+                f"BODY.PEEK[{section}]" + (f"<0.{int(limit)}>" if limit else "")
+            )
+        if not items:
+            return {}
+        spec = "(UID " + " ".join(items) + ")"
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("FETCH", str(int(uid)), spec)
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError(f"Could not fetch the attachments of {uid}.", detail=_first(data))
+        out: dict[str, bytes] = {}
+        for entry in bodystructure.parse_fetch(data):
+            out.update(bodystructure.sections(entry))
+        return out
+
     # --- mutations -----------------------------------------------------------
 
     def _guard_read_only(self, action: str) -> None:
@@ -847,3 +966,42 @@ def _parse_fetch_item(item: Any) -> dict[str, Any] | None:
         ),
         "headers_raw": payload,
     }
+
+
+def _parse_index_items(data: list[Any]) -> list[dict[str, Any]]:
+    """Read ``UID``, ``RFC822.SIZE``, ``INTERNALDATE`` and the body of a FETCH.
+
+    A server may send the attributes after the literal rather than before it,
+    and imaplib then hands them over as a separate item: both are read.
+    """
+    records: list[list[Any]] = []  # [preamble + tail, payload]
+    for item in data or []:
+        if isinstance(item, tuple) and len(item) > 1:
+            records.append([item[0] or b"", item[1] or b""])
+        elif isinstance(item, bytes) and records:
+            records[-1][0] += b" " + item
+    out: list[dict[str, Any]] = []
+    for attributes, payload in records:
+        uid_match = _UID_RE.search(attributes)
+        if not uid_match:
+            continue
+        size_match = _SIZE_RE.search(attributes)
+        date_match = _INTERNALDATE_RE.search(attributes)
+        internal_date = None
+        if date_match:
+            try:
+                parsed = imaplib.Internaldate2tuple(
+                    b'INTERNALDATE "' + date_match.group(1) + b'"'
+                )
+                internal_date = time.mktime(parsed) if parsed else None
+            except Exception:
+                internal_date = None
+        out.append(
+            {
+                "uid": int(uid_match.group(1)),
+                "size": int(size_match.group(1)) if size_match else len(payload),
+                "internal_date": internal_date,
+                "raw": payload,
+            }
+        )
+    return out

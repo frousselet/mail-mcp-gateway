@@ -1,0 +1,103 @@
+# Mail MCP Gateway, built from the sources of this checkout (development).
+#
+#   MAIL_PUBLIC_URL=http://localhost:8000 docker compose -f docker-compose.dev.yml up -d --build
+#
+# Same services as docker-compose.yml, built locally (image mail-mcp-gateway:dev)
+# instead of pulled from ghcr.io. The project name below keeps its data volume
+# apart from the one docker-compose.yml uses, and the key lives in ./secrets-dev,
+# so a development run never touches production data.
+
+name: mail-mcp-gateway-dev
+
+services:
+  # Multi-user onboarding UI + OAuth-protected MCP endpoint (default).
+  mail-mcp:
+    build: .
+    image: mail-mcp-gateway:dev
+    entrypoint: ["mail-mcp-web"]
+    environment:
+      # Required: the origin the gateway is reached at, with no path.
+      MAIL_PUBLIC_URL: ${MAIL_PUBLIC_URL:-}
+      # The encryption key, outside the data volume (see the volumes below).
+      MAIL_SECRET_KEY_FILE: /run/mail-mcp-key/secret.key
+      # Optional: the key itself, which takes precedence over the file.
+      MAIL_SECRET_KEY: ${MAIL_SECRET_KEY:-}
+      MAIL_RP_NAME: ${MAIL_RP_NAME:-Mail MCP Gateway}
+      MAIL_ONBOARD_CODE: ${MAIL_ONBOARD_CODE:-}
+      MAIL_OPEN_REGISTRATION: ${MAIL_OPEN_REGISTRATION:-}
+      MAIL_OAUTH_REDIRECT_URIS: ${MAIL_OAUTH_REDIRECT_URIS:-}
+      MAIL_ALLOWED_HOSTS: ${MAIL_ALLOWED_HOSTS:-}
+      MAIL_STORE: /data/mail_connections.json
+      MAIL_ACTIVITY_LOG: /data/mail_activity.jsonl
+      MAIL_ACTIVITY_MAX_ENTRIES: ${MAIL_ACTIVITY_MAX_ENTRIES:-5000}
+      # Full-text index: in memory, sealed snapshot here (see the README).
+      MAIL_INDEX_PATH: /data/mail_index.enc
+      MAIL_INDEX_INTERVAL: ${MAIL_INDEX_INTERVAL:-900}
+      MAIL_INDEX_WORKERS: ${MAIL_INDEX_WORKERS:-1}
+      MAIL_LOG_LEVEL: ${MAIL_LOG_LEVEL:-INFO}
+    ports:
+      - "${MCP_PORT:-8000}:8000"
+    volumes:
+      - mail-data:/data
+      # A key of its own, apart from the one in ./secrets.
+      - ./secrets-dev:/run/mail-mcp-key
+    restart: unless-stopped
+    healthcheck:
+      # No curl in the slim image; the venv's python is on PATH.
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/.well-known/oauth-protected-resource')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  # One mailbox from the environment, served over HTTP. Opt-in:
+  #   docker compose -f docker-compose.dev.yml --profile single up --build
+  #
+  # WARNING: this profile has NO authentication. Whoever reaches the port can
+  # read the mailbox and send mail as its owner. It is therefore published on
+  # this machine's loopback only (127.0.0.1); do not change that to expose it.
+  # For anything reachable from elsewhere, use the default service above,
+  # which puts OAuth in front of the MCP endpoint.
+  mail-mcp-single:
+    build: .
+    image: mail-mcp-gateway:dev
+    command: ["--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      # Inside the container the server must listen on all interfaces for the
+      # port mapping to reach it; the mapping below keeps it on loopback.
+      MAIL_INSECURE_HTTP: "1"
+      MAIL_ADDRESS: ${MAIL_ADDRESS:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_IMAP_HOST: ${MAIL_IMAP_HOST:-}
+      MAIL_IMAP_PORT: ${MAIL_IMAP_PORT:-993}
+      MAIL_IMAP_SECURITY: ${MAIL_IMAP_SECURITY:-ssl}
+      MAIL_SMTP_HOST: ${MAIL_SMTP_HOST:-}
+      MAIL_SMTP_PORT: ${MAIL_SMTP_PORT:-587}
+      MAIL_SMTP_SECURITY: ${MAIL_SMTP_SECURITY:-starttls}
+      MAIL_READ_ONLY: ${MAIL_READ_ONLY:-}
+      MAIL_ACCOUNTS_FILE: ${MAIL_ACCOUNTS_FILE:-}
+      MAIL_CALDAV_ADDRESS: ${MAIL_CALDAV_ADDRESS:-}
+      MAIL_CALDAV_PASSWORD: ${MAIL_CALDAV_PASSWORD:-}
+      MAIL_CALDAV_URL: ${MAIL_CALDAV_URL:-}
+      MAIL_CALDAV_TIMEZONE: ${MAIL_CALDAV_TIMEZONE:-UTC}
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8000}:8000"
+    restart: unless-stopped
+    profiles: ["single"]
+
+  # One mailbox over stdio (an agent spawning the server itself). Opt-in:
+  #   docker compose -f docker-compose.dev.yml run --rm --build mail-mcp-stdio
+  mail-mcp-stdio:
+    build: .
+    image: mail-mcp-gateway:dev
+    environment:
+      MAIL_ADDRESS: ${MAIL_ADDRESS:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_IMAP_HOST: ${MAIL_IMAP_HOST:-}
+      MAIL_SMTP_HOST: ${MAIL_SMTP_HOST:-}
+    stdin_open: true
+    profiles: ["stdio"]
+
+volumes:
+  mail-data:

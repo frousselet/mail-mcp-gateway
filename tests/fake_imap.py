@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 import socketserver
 import threading
-from email.message import EmailMessage
+from email import message_from_bytes, policy
+from email.message import EmailMessage, Message
 
 CAPABILITIES = "IMAP4rev1 LITERAL+ UIDPLUS MOVE"
 
@@ -26,12 +27,86 @@ def _message(uid: int, subject: str, sender: str, to: str, date: str, body: str)
     return message.as_bytes()
 
 
+def _atom(value: str | None) -> bytes:
+    """A string as IMAP sends it: quoted, or as a literal when it is not ASCII."""
+    if value is None:
+        return b"NIL"
+    data = value.encode("utf-8")
+    if data.isascii() and '"' not in value and "\\" not in value:
+        return b'"' + data + b'"'
+    return b"{%d}\r\n" % len(data) + data
+
+
+def _payload(part: Message) -> bytes:
+    payload = part.get_payload()
+    if isinstance(payload, str):
+        return payload.encode("utf-8", errors="surrogateescape")
+    return b""
+
+
+def body_structure(part: Message) -> bytes:
+    """BODYSTRUCTURE of a parsed message (RFC 3501, 7.4.2), enough for the gateway."""
+    if part.get_content_type() == "message/rfc822":
+        inner = part.get_payload()[0]
+        return (
+            b'("MESSAGE" "RFC822" NIL NIL NIL "7BIT" %d NIL ' % len(inner.as_bytes())
+            + body_structure(inner)
+            + b" 1 NIL NIL NIL NIL)"
+        )
+    if part.is_multipart():
+        children = b"".join(body_structure(child) for child in part.get_payload())
+        return (
+            b"(" + children + b" " + _atom(part.get_content_subtype().upper())
+            + b' ("BOUNDARY" ' + _atom(part.get_boundary()) + b") NIL NIL NIL)"
+        )
+    params = []
+    if part.get_param("charset"):
+        params += [b'"CHARSET"', _atom(part.get_param("charset"))]
+    filename = part.get_filename()
+    if filename:
+        params += [b'"NAME"', _atom(filename)]
+    param_text = b"(" + b" ".join(params) + b")" if params else b"NIL"
+    encoding = (part.get("Content-Transfer-Encoding") or "7BIT").upper()
+    disposition = part.get_content_disposition()
+    if disposition:
+        disposition_text = b"(" + _atom(disposition.upper()) + (
+            b' ("FILENAME" ' + _atom(filename) + b"))" if filename else b" NIL)"
+        )
+    else:
+        disposition_text = b"NIL"
+    payload = _payload(part)
+    head = (
+        b"(" + _atom(part.get_content_maintype().upper()) + b" "
+        + _atom(part.get_content_subtype().upper()) + b" " + param_text
+        + b" NIL NIL " + _atom(encoding) + b" %d" % len(payload)
+    )
+    if part.get_content_maintype() == "text":
+        head += b" %d" % payload.count(b"\n")
+    return head + b" NIL " + disposition_text + b" NIL NIL)"
+
+
+def section_of(message: Message, section: str) -> Message | None:
+    """The part an IMAP section number names."""
+    part = message
+    for number in section.split("."):
+        if not part.is_multipart():
+            return part if number == "1" else None
+        children = part.get_payload()
+        index = int(number) - 1
+        if not 0 <= index < len(children):
+            return None
+        part = children[index]
+    return part
+
+
 class Mailbox:
     def __init__(self, name: str, flags: str = "\\HasNoChildren"):
         self.name = name
         self.flags = flags
         self.messages: dict[int, tuple[bytes, set[str]]] = {}
         self.next_uid = 1
+        # A server renumbers a folder by changing this (RFC 3501, 2.3.1.1).
+        self.uidvalidity = 1
 
     def add(self, raw: bytes, flags: set[str] | None = None) -> int:
         uid = self.next_uid
@@ -55,6 +130,10 @@ class FakeIMAPState:
             "Archives/&AMk-t&AOk- 2024": Mailbox("Archives/&AMk-t&AOk- 2024"),
         }
         self.appended: list[tuple[str, bytes]] = []
+        # Every UID FETCH, as (folder, uid set, items), for tests that count them.
+        self.fetches: list[tuple[str, str, str]] = []
+        # Some servers send UID after the message literal rather than before.
+        self.uid_after_literal = False
         # Tests downgrade this to exercise the fallbacks of older servers.
         self.capabilities = CAPABILITIES
         inbox = self.folders["INBOX"]
@@ -161,7 +240,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 self.selected = mailbox
                 self._send(f"* {len(mailbox.messages)} EXISTS")
                 self._send("* 0 RECENT")
-                self._send("* OK [UIDVALIDITY 1] UIDs valid")
+                self._send(f"* OK [UIDVALIDITY {mailbox.uidvalidity}] UIDs valid")
                 mode = "READ-ONLY" if command == "EXAMINE" else "READ-WRITE"
                 self._send(f"{tag} OK [{mode}] {command} completed")
         elif command == "STATUS":
@@ -175,7 +254,8 @@ class _Handler(socketserver.StreamRequestHandler):
                 )
                 self._send(
                     f'* STATUS "{mailbox.name}" (MESSAGES {len(mailbox.messages)} '
-                    f"UNSEEN {unseen} RECENT 0 UIDNEXT {mailbox.next_uid} UIDVALIDITY 1)"
+                    f"UNSEEN {unseen} RECENT 0 UIDNEXT {mailbox.next_uid} "
+                    f"UIDVALIDITY {mailbox.uidvalidity})"
                 )
                 self._send(f"{tag} OK STATUS completed")
         elif command == "CREATE":
@@ -315,10 +395,45 @@ class _Handler(socketserver.StreamRequestHandler):
     def _fetch(self, tag: str, rest: str, mailbox: Mailbox) -> None:
         uid_set, _, spec = rest.partition(" ")
         spec_upper = spec.upper()
+        self.state.fetches.append((mailbox.name, uid_set, spec))
+        partial = re.search(r"BODY\.PEEK\[\]<0\.(\d+)>", spec, re.IGNORECASE)
+        sections = re.findall(r"BODY\.PEEK\[([0-9.]+)\](?:<0\.(\d+)>)?", spec, re.IGNORECASE)
         for sequence, uid in enumerate(self._uids(uid_set, mailbox), start=1):
             raw, flags = mailbox.messages[uid]
             flag_text = " ".join(sorted(flags))
-            if "HEADER.FIELDS" in spec_upper:
+            if "BODYSTRUCTURE" in spec_upper:
+                parsed = message_from_bytes(raw, policy=policy.default)
+                self._send_bytes(
+                    b"* %d FETCH (UID %d BODYSTRUCTURE " % (sequence, uid)
+                    + body_structure(parsed) + b")\r\n"
+                )
+            elif sections:
+                parsed = message_from_bytes(raw, policy=policy.default)
+                out = b"* %d FETCH (UID %d" % (sequence, uid)
+                for section, limit in sections:
+                    part = section_of(parsed, section)
+                    content = _payload(part) if part is not None else b""
+                    if limit:
+                        content = content[: int(limit)]
+                        out += b" BODY[%s]<0> {%d}\r\n" % (section.encode(), len(content))
+                    else:
+                        out += b" BODY[%s] {%d}\r\n" % (section.encode(), len(content))
+                    out += content
+                self._send_bytes(out + b")\r\n")
+            elif partial:
+                body = raw[: int(partial.group(1))]
+                head = (
+                    f"* {sequence} FETCH (RFC822.SIZE {len(raw)} "
+                    f'INTERNALDATE "22-Sep-2026 10:00:00 +0000" '
+                )
+                if self.state.uid_after_literal:
+                    preamble = head + f"BODY[]<0> {{{len(body)}}}\r\n"
+                    tail = f" UID {uid})\r\n"
+                else:
+                    preamble = head + f"UID {uid} BODY[]<0> {{{len(body)}}}\r\n"
+                    tail = ")\r\n"
+                self._send_bytes(preamble.encode() + body + tail.encode())
+            elif "HEADER.FIELDS" in spec_upper:
                 header_block = raw.split(b"\r\n\r\n")[0].split(b"\n\n")[0] + b"\r\n\r\n"
                 preamble = (
                     f"* {sequence} FETCH (UID {uid} FLAGS ({flag_text}) "

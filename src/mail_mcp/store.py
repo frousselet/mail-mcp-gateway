@@ -32,7 +32,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from mail_mcp.accounts import AccountSet, MailAccount
 from mail_mcp.calendars import CalendarAccount, CalendarSet
@@ -48,36 +51,59 @@ MAX_CODES_PER_CLIENT = 20
 # ---------------------------------------------------------------------------
 
 
-def _load_fernet(key_path: Path) -> Fernet:
-    """Build the cipher used to encrypt secrets at rest.
+KEY_FILE_ENV = "MAIL_SECRET_KEY_FILE"
+LEGACY_KEY_NAME = "secret.key"
+# scrypt cost for a passphrase in MAIL_SECRET_KEY: about 32 MiB and a fraction
+# of a second, paid once at start-up.
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**15, 8, 1
 
-    1. ``MAIL_SECRET_KEY`` env: a Fernet key, or any passphrase (hashed to one).
-    2. Otherwise a key file next to the store, generated on first run so
-       ``docker compose up`` needs no configuration yet survives restarts.
-    """
-    raw = os.environ.get("MAIL_SECRET_KEY", "")
-    if raw:
-        try:
-            return Fernet(raw)
-        except (ValueError, TypeError):
-            digest = hashlib.sha256(raw.encode()).digest()
-            return Fernet(base64.urlsafe_b64encode(digest))
 
-    if key_path.exists():
-        return Fernet(key_path.read_bytes().strip())
-    key = Fernet.generate_key()
-    key_path.parent.mkdir(parents=True, exist_ok=True)
-    key_path.write_bytes(key)
+class StoreKeyError(RuntimeError):
+    """The encryption key cannot be found or used; starting would lose secrets."""
+
+
+@dataclass
+class _Keys:
+    """The key that seals new secrets, and older ones still able to open them."""
+
+    primary: Fernet
+    fallbacks: list[Fernet]
+    # A key file left on the data volume, removed once nothing needs it.
+    legacy_file: Path | None
+    where: str
+
+
+def _fernet_from_passphrase(passphrase: str, salt: bytes) -> Fernet:
+    kdf = Scrypt(salt=salt, length=32, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P)
+    return Fernet(base64.urlsafe_b64encode(kdf.derive(passphrase.encode())))
+
+
+def _fernet_from_passphrase_sha256(passphrase: str) -> Fernet:
+    """How earlier releases turned a passphrase into a key: kept only to re-seal."""
+    digest = hashlib.sha256(passphrase.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def _read_key_file(path: Path) -> Fernet:
     try:
-        key_path.chmod(0o600)
+        return Fernet(path.read_bytes().strip())
+    except (OSError, ValueError, TypeError) as e:
+        raise StoreKeyError(f"The encryption key in {path} cannot be used ({e}).") from e
+
+
+def _write_key_file(path: Path, key: bytes) -> None:
+    """Create a key file readable by its owner only, never overwriting one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(key + b"\n")
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
     except OSError:
-        pass
-    logger.info(
-        "Generated and persisted an encryption key at %s. Keep this file (and the "
-        "data volume) safe; set MAIL_SECRET_KEY to override.",
-        key_path,
-    )
-    return Fernet(key)
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +169,6 @@ class ConnectionStore:
         self._path = Path(
             path or os.environ.get("MAIL_STORE", "") or DEFAULT_STORE_PATH
         )
-        self._fernet = _load_fernet(self._path.with_name("secret.key"))
         self._lock = asyncio.Lock()
         self._data: dict[str, Any] = {}
         self._load()
@@ -152,6 +177,13 @@ class ConnectionStore:
             "settings",
         ):
             self._data.setdefault(key, {})
+        keys = self._resolve_keys()
+        self._fernet = keys.primary
+        self._fallbacks = list(keys.fallbacks)
+        self._crypto = MultiFernet([keys.primary, *keys.fallbacks])
+        self.key_location = keys.where
+        if self._reseal(keys) and keys.legacy_file is not None:
+            self._retire_key_file(keys.legacy_file)
         self._migrate()
 
     # --- persistence ---
@@ -216,12 +248,174 @@ class ConnectionStore:
             self._write(json.dumps(self._data, indent=2))
             logger.info("Encrypted the OAuth client secrets left in clear in the store.")
 
+    # --- the encryption key ---
+
+    def _resolve_keys(self) -> _Keys:
+        """Find the key that seals secrets, and any older key still in use.
+
+        In order: ``MAIL_SECRET_KEY`` (a Fernet key, or a passphrase run
+        through scrypt), then the file named by ``MAIL_SECRET_KEY_FILE``, then,
+        as before, a ``secret.key`` next to the store. That last place is the
+        data volume, so a copy of the volume (a backup) opened every secret in
+        it: with ``MAIL_SECRET_KEY_FILE`` set, a key found there is moved out.
+        """
+        legacy_path = self._path.with_name(LEGACY_KEY_NAME)
+        raw = os.environ.get("MAIL_SECRET_KEY", "").strip()
+        key_file = os.environ.get(KEY_FILE_ENV, "").strip()
+
+        if key_file and not raw:
+            path = Path(key_file)
+            if _same_file(path, legacy_path):
+                logger.warning(
+                    "%s points at %s, which is next to the store it protects. "
+                    "Point it outside the data volume.",
+                    KEY_FILE_ENV,
+                    path,
+                )
+                legacy_path = None  # it is the key, not a copy to retire
+        legacy = (
+            _read_key_file(legacy_path)
+            if legacy_path is not None and legacy_path.exists()
+            else None
+        )
+        legacy_file = legacy_path if legacy is not None else None
+
+        if raw:
+            try:
+                return _Keys(
+                    Fernet(raw),
+                    [legacy] if legacy else [],
+                    legacy_file,
+                    "MAIL_SECRET_KEY",
+                )
+            except (ValueError, TypeError):
+                fallbacks = [_fernet_from_passphrase_sha256(raw)]
+                if legacy:
+                    fallbacks.append(legacy)
+                return _Keys(
+                    _fernet_from_passphrase(raw, self._kdf_salt()),
+                    fallbacks,
+                    legacy_file,
+                    "MAIL_SECRET_KEY",
+                )
+
+        if key_file:
+            path = Path(key_file)
+            if path.exists():
+                return _Keys(
+                    _read_key_file(path), [legacy] if legacy else [], legacy_file, str(path)
+                )
+            if legacy is not None:
+                # Same key, new place: nothing to re-encrypt.
+                _write_key_file(path, legacy_path.read_bytes().strip())
+                if _read_key_file(path)._signing_key != legacy._signing_key:
+                    raise StoreKeyError(f"Could not copy the encryption key to {path}.")
+                logger.warning(
+                    "Moved the encryption key from %s to %s.", legacy_path, path
+                )
+                return _Keys(legacy, [], legacy_file, str(path))
+            if self._has_sealed_secrets():
+                raise StoreKeyError(
+                    f"{path} does not exist, but the store at {self._path} holds "
+                    "encrypted passwords. Restore that key file (or set "
+                    "MAIL_SECRET_KEY): a new key would make every one of them "
+                    "unreadable."
+                )
+            key = Fernet.generate_key()
+            _write_key_file(path, key)
+            logger.info("Generated an encryption key at %s.", path)
+            return _Keys(Fernet(key), [], None, str(path))
+
+        # Neither is set: the key lives beside the secrets, as in earlier releases.
+        if legacy is None:
+            key = Fernet.generate_key()
+            _write_key_file(self._path.with_name(LEGACY_KEY_NAME), key)
+            legacy = Fernet(key)
+        logger.warning(
+            "The encryption key is stored at %s, next to the secrets it protects: "
+            "anyone with a copy of that directory, a backup for instance, can read "
+            "every stored password. Set %s to a path outside the data volume; the "
+            "key is moved there on the next start.",
+            self._path.with_name(LEGACY_KEY_NAME),
+            KEY_FILE_ENV,
+        )
+        return _Keys(legacy, [], None, str(self._path.with_name(LEGACY_KEY_NAME)))
+
+    def _kdf_salt(self) -> bytes:
+        """The salt scrypt uses for a passphrase key, created once per store."""
+        settings = self._data["settings"]
+        if not settings.get("kdf_salt"):
+            settings["kdf_salt"] = base64.b64encode(secrets.token_bytes(16)).decode()
+            self._write(json.dumps(self._data, indent=2))
+        return base64.b64decode(settings["kdf_salt"])
+
+    def _sealed_fields(self):
+        """Every (record, field) that holds an encrypted secret."""
+        for connection in self._data.get("connections", {}).values():
+            yield connection, "client_secret_enc"
+            for account in connection.get("accounts", {}).values():
+                yield account, "secret_enc"
+                yield account, "oauth_client_secret_enc"
+            for calendar in connection.get("calendars", {}).values():
+                yield calendar, "secret_enc"
+
+    def _has_sealed_secrets(self) -> bool:
+        return any(record.get(name) for record, name in self._sealed_fields())
+
+    def _reseal(self, keys: _Keys) -> bool:
+        """Re-encrypt under the primary key what an older key sealed.
+
+        True when no secret is left that only an older key could open, which is
+        what makes it safe to delete that older key.
+        """
+        if not keys.fallbacks:
+            return True
+        resealed = unreadable = 0
+        for record, name in self._sealed_fields():
+            token = record.get(name)
+            if not token:
+                continue
+            try:
+                keys.primary.decrypt(token.encode())
+                continue
+            except InvalidToken:
+                pass
+            try:
+                record[name] = self._crypto.rotate(token.encode()).decode()
+                resealed += 1
+            except InvalidToken:
+                unreadable += 1
+        if resealed:
+            self._write(json.dumps(self._data, indent=2))
+            logger.info("Re-encrypted %d stored secret(s) under the current key.", resealed)
+        if unreadable:
+            logger.error(
+                "%d stored secret(s) cannot be decrypted with any known key. "
+                "Re-add the affected mailboxes.",
+                unreadable,
+            )
+        return unreadable == 0
+
+    @staticmethod
+    def _retire_key_file(path: Path) -> None:
+        """Delete a key file the store no longer needs from the data volume."""
+        try:
+            path.unlink()
+        except OSError as e:
+            logger.error("Could not delete the old key file %s (%s). Delete it.", path, e)
+            return
+        logger.warning(
+            "Deleted the old key file %s from the data volume. Backups taken "
+            "before today still contain it.",
+            path,
+        )
+
     def _enc(self, value: str) -> str:
         return self._fernet.encrypt(value.encode()).decode()
 
     def _dec(self, value: str) -> str:
         try:
-            return self._fernet.decrypt(value.encode()).decode()
+            return self._crypto.decrypt(value.encode()).decode()
         except InvalidToken:
             logger.error(
                 "A stored secret could not be decrypted: the encryption key changed. "
@@ -240,6 +434,24 @@ class ConnectionStore:
         material = self._fernet._signing_key + self._fernet._encryption_key
         return hmac.new(material, b"mail-mcp session cookie", hashlib.sha256).hexdigest()
 
+    def derived_keys(self, purpose: bytes) -> list[bytes]:
+        """32-byte keys for ``purpose``: from the current key, then older ones.
+
+        Each is an HKDF expansion of a store key, so what they seal (the
+        full-text index) opens with the store's key and nothing else, and one
+        derived key reveals neither the store key nor the other derived keys.
+        """
+        out: list[bytes] = []
+        for fernet in [self._fernet, *self._fallbacks]:
+            material = fernet._signing_key + fernet._encryption_key
+            hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=purpose)
+            out.append(hkdf.derive(material))
+        return out
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
     @staticmethod
     def _hash(token: str) -> str:
         """Hash a bearer secret for storage.
@@ -249,19 +461,6 @@ class ConnectionStore:
         touches the disk.
         """
         return hashlib.sha256(token.encode()).hexdigest()
-
-    # --- deployment settings ---
-
-    def pinned_origin(self) -> str:
-        """The origin passkeys were first used on, when it was not configured."""
-        return str(self._data["settings"].get("origin", ""))
-
-    async def pin_origin(self, origin: str) -> None:
-        async with self._lock:
-            if self._data["settings"].get("origin"):
-                return
-            self._data["settings"]["origin"] = origin
-            await self._save()
 
     # --- connections ---
 

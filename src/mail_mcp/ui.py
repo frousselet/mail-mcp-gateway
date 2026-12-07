@@ -207,7 +207,12 @@ def register_page(*, invite_required: bool = False, signed_in: bool = False) -> 
     )
 
 
-def login_page() -> str:
+def login_page(*, signup_open: bool = True) -> str:
+    signup = (
+        '<p class="muted">No account yet? <a href="/register">Create one</a>.</p>'
+        if signup_open
+        else ""
+    )
     body = f"""
 {_header("Sign in")}
 <p class="muted">Use the passkey you created when you set this gateway up.</p>
@@ -215,9 +220,20 @@ def login_page() -> str:
 <div class="card">
   <p><button type="button" data-action="login">Sign in with a passkey</button></p>
 </div>
-<p class="muted">No account yet? <a href="/register">Create one</a>.</p>
+{signup}
 """
     return page(body, title="Sign in")
+
+
+def signup_closed_page() -> str:
+    """What a stranger sees at /register once the gateway has its owner."""
+    body = f"""
+{_header("Sign-up is closed")}
+<p>This gateway already has its account, and it does not take new ones.</p>
+<p class="muted">The operator can open sign-up with <code>MAIL_OPEN_REGISTRATION=1</code>.</p>
+<p><a href="/login">Sign in</a></p>
+"""
+    return page(body, title="Sign-up is closed")
 
 
 def account_page(
@@ -267,8 +283,9 @@ def account_page(
     )
     registration = (
         _notice(
-            "Anyone who can reach this address can create their own account here. "
-            "Set MAIL_ONBOARD_CODE to require an invite code.",
+            "Anyone who can reach this address can create their own account here "
+            "(MAIL_OPEN_REGISTRATION is on). Set MAIL_ONBOARD_CODE to require an "
+            "invite code, or turn MAIL_OPEN_REGISTRATION off.",
             "warn",
         )
         if open_registration
@@ -324,7 +341,13 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             f'<td><span class="label">Mailbox</span><strong>{esc(box["address"])}</strong>'
             f"{identity}"
             f'<div class="muted small-text">{esc(box["imap"])} &middot; {esc(box["smtp"])}'
-            f' &middot; {esc(box["auth"])}</div></td>'
+            f' &middot; {esc(box["auth"])}</div>'
+            + (
+                f'<div class="muted small-text">{esc(box["index"])}</div>'
+                if box.get("index")
+                else ""
+            )
+            + "</td>"
             f'<td><span class="label">Access</span>{access_badge(box["read_only"])}</td>'
             f'<td><span class="label">Default</span>{default}</td>'
             '<td><div class="actions">'
@@ -702,8 +725,9 @@ def home_page(
     if open_registration:
         attention.append(
             f"<li>{_badge('Open sign-up', 'attn')} Anyone who can reach this gateway "
-            "can create an account on it. Set <code>MAIL_ONBOARD_CODE</code> to "
-            "require an invite code.</li>"
+            "can create an account on it (<code>MAIL_OPEN_REGISTRATION</code> is on). "
+            "Set <code>MAIL_ONBOARD_CODE</code> to require an invite code, or turn "
+            "<code>MAIL_OPEN_REGISTRATION</code> off.</li>"
         )
     attention_html = (
         f'<ul class="feed">{"".join(attention)}</ul>'
@@ -1031,6 +1055,25 @@ def mailbox_form_page(
       <input type="checkbox" id="read_only" name="read_only" value="1"{_checked(values, "read_only")}>
       <span><strong>Read only.</strong> The agent can read and search this mailbox,
       but never send, move or delete. Leave this off and it can do all of that.</span>
+    </label>
+  </fieldset>
+
+  <fieldset class="scope">
+    <legend>Full-text index</legend>
+    <label class="check" for="index">
+      <input type="checkbox" id="index" name="index" value="1"{_checked(values, "index")}>
+      <span><strong>Index this mailbox.</strong> The gateway keeps the text of every
+      message except Trash and Junk, in memory and in a file encrypted with its key,
+      and the agent searches it with search_fulltext: all folders at once, accents
+      ignored. Turn this off to delete that copy.</span>
+    </label>
+    <label class="check" for="index_attachments">
+      <input type="checkbox" id="index_attachments" name="index_attachments" value="1"{_checked(values, "index_attachments")}>
+      <span><strong>Index attachments too.</strong> Text files, PDF with a text layer,
+      Word, Excel, PowerPoint and OpenDocument files up to 10 MB, read in an isolated
+      process. Scans and images are not read (no OCR); encrypted files, programs,
+      scripts and documents with macros are skipped. Needs the box above. Changing
+      this reads the mailbox again.</span>
     </label>
   </fieldset>
 

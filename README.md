@@ -3,11 +3,12 @@
 An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox
 and any calendar** to an AI agent. Point it at an IMAP/SMTP account and a CalDAV
 server and the agent can read, search, sort and send mail, and read and write
-calendars, through **28 tools**.
+calendars, through **30 tools**.
 
 It is built to be run once and shared:
 
-- **many users** self-register with passkeys and only ever see their own things;
+- **many users** sign in with passkeys and only ever see their own things (sign-up
+  closes after the owner's account unless `MAIL_OPEN_REGISTRATION` opens it);
 - **many connectors**, so you can hand an agent one MCP connection per address;
 - **many mail servers**, because a connector can serve several mailboxes at
   once (work, personal, a shared box) and every tool takes an `account`
@@ -31,6 +32,7 @@ them.
 | `folder_status`    | Message counts for a folder, plus quota when the server reports it |
 | `list_messages`    | The most recent messages in a folder, newest first              |
 | `search_messages`  | Search by sender, recipient, subject, body, date, flags, size   |
+| `search_fulltext`  | Search the gateway's own index: every folder, accents ignored   |
 | `get_message`      | Read one message in full, with its attachment list              |
 | `get_thread`       | The other messages of a conversation, here and in Sent          |
 | `get_attachment`   | Download one attachment (text inline, anything else base64)     |
@@ -110,6 +112,59 @@ Times are forgiving on input: `2026-09-24T10:00`, `2026-09-24`, `today`,
 `tomorrow`, `+7d`. A time written without an offset is read in the calendar
 account's own timezone, which is set per account.
 
+### Full-text index
+
+`search_messages` asks the mail server, one folder at a time, and IMAP SEARCH is
+only as good as each provider makes it: some do not fold accents, some do not
+search bodies, some read every message again for each query. Tick **Index this
+mailbox** on a mailbox (off by default) and the gateway keeps its own index of
+it, which `search_fulltext` searches: every folder at once, case and accents
+ignored, ranked by relevance, with an excerpt of the text around the match.
+
+- **What is indexed**: for every message outside Trash and Junk, the subject,
+  the addresses, the attachment names and up to 20,000 characters of text.
+  Only the first 256 KiB of each message is fetched, read-only, so attachments
+  mostly stay on the server and nothing is marked read. On Gmail, "All Mail"
+  alone is indexed, since it already holds every message once.
+- **Attachments, if you want them**: a second option, **Index attachments
+  too**, adds up to 50,000 characters per message read from the attached files.
+  Only an allow-list is read: text files (plain text, CSV, Markdown, HTML,
+  calendars, contact cards, JSON, XML), PDF with a text layer, Word, Excel and
+  PowerPoint (`.docx`, `.xlsx`, `.pptx`) and OpenDocument files, up to 10 MB
+  each and ten per message. There is no OCR, so scans and images give nothing;
+  legacy `.doc`/`.xls`/`.ppt` files are not read either. Encrypted files (PDF
+  with an `/Encrypt` dictionary, encrypted Office or OpenDocument files, PGP
+  and S/MIME) are skipped, and programs, scripts and documents with macros are
+  refused by name, declared type and first bytes. In a large message,
+  `BODYSTRUCTURE` says where those files are and only they are fetched.
+  Changing the option reads the mailbox again. Files are read one at a time by
+  default; `MAIL_INDEX_WORKERS` (1 to 16) sets how many are read at once, each
+  in its own reader process with its own limits (see Security), so the worst
+  case is that many times 1 GiB.
+- **Where it lives**: in memory, in a SQLite FTS5 database. The disk only ever
+  holds a snapshot sealed with AES-256-GCM, under a key derived with HKDF from
+  the store's key, which lives off the data volume. SQLite writes nothing to
+  disk for an in-memory database, so no part of the index is ever written in
+  clear, not even a temporary file. The snapshot is `MAIL_INDEX_PATH`
+  (`/data/mail_index.enc` in the compose file).
+- **What it costs**: memory, about twice the text it holds (a few hundred MB
+  for tens of thousands of messages), and a whole-file write of the snapshot at
+  most once an hour, when the gateway stops, and right away when a mailbox
+  leaves the index.
+- **How it stays current**: every `MAIL_INDEX_INTERVAL` seconds (900 by
+  default) and right after a mailbox is added, changed or removed, the UIDs of
+  each folder are compared with the index. New UIDs are fetched, 500 messages
+  per mailbox and per round until the backlog is read; vanished UIDs are
+  dropped; a new UIDVALIDITY re-reads the folder. Mail that arrived since the
+  last round is not in it yet, which the tool says.
+- **Turning it off** deletes that mailbox's mail from memory and from the
+  snapshot at once (the file itself goes when no mailbox is indexed). A
+  snapshot the key cannot open is replaced, and the index is rebuilt from the
+  mail servers: it is a cache, so it can be left out of backups.
+
+The connectors page shows, under each indexed mailbox, how many messages the
+index holds, what is left to read and when it last ran.
+
 ## Dashboard
 
 The home page answers two questions: is everything working, and what have the
@@ -159,12 +214,31 @@ a server middleware, so a tool added later is covered without touching it.
 ## Quick start
 
 ```bash
-git clone https://github.com/frousselet/mail-mcp-gateway
-cd mail-mcp-gateway
-docker compose up -d
+mkdir mail-mcp-gateway && cd mail-mcp-gateway
+curl -fsSLO https://raw.githubusercontent.com/frousselet/mail-mcp-gateway/main/docker-compose.yml
+MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
 ```
 
-Open `http://localhost:8000/`, create your account with a passkey, then:
+The compose file runs the published image,
+`ghcr.io/frousselet/mail-mcp-gateway:latest`, which GitHub Actions rebuilds at
+every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`). Update
+with `docker compose pull && docker compose up -d`. To run your own changes
+instead, build from a checkout with the development compose file, which keeps
+its data volume and its key (`./secrets-dev`) apart:
+
+```bash
+git clone https://github.com/frousselet/mail-mcp-gateway
+cd mail-mcp-gateway
+MAIL_PUBLIC_URL=http://localhost:8000 docker compose -f docker-compose.dev.yml up -d --build
+```
+
+`MAIL_PUBLIC_URL` is the one required setting: the origin the gateway is
+reached at. It refuses to start without it. The encryption key is generated in
+`./secrets/secret.key`, outside the data volume: keep a copy somewhere safe,
+since the stored passwords cannot be read without it.
+
+Open `http://localhost:8000/`, create your account with a passkey (the first
+account is the owner's; sign-up closes after it), then:
 
 1. **Create a connector** and give it a name. You get an MCP URL, an OAuth
    client ID and a client secret (shown once).
@@ -179,7 +253,9 @@ Open `http://localhost:8000/`, create your account with a passkey, then:
    the same one.
 
 For anything public, put an HTTPS reverse proxy in front and set
-`MAIL_PUBLIC_URL`: passkeys require HTTPS outside localhost.
+`MAIL_PUBLIC_URL` to its `https://` origin: passkeys require HTTPS outside
+localhost. Create your account before the gateway becomes reachable, or set
+`MAIL_ONBOARD_CODE`, since the first visitor becomes the owner.
 
 ## Setting up a mailbox
 
@@ -245,11 +321,11 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp          28 tools, per-request     │───▶ IMAP
+                 │  /mcp          30 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  └──────────────────────────────────────────┘
-                          encrypted store (Fernet)
+              encrypted store (Fernet), sealed full-text index
 ```
 
 One process serves everything on one port. A tool call arrives with an OAuth
@@ -271,14 +347,24 @@ picks the one to act on.
 | `message.py`        | Parsing: encoded headers, multipart, HTML, attachments     |
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
+| `fulltext.py`       | The full-text index, its sealed snapshot and its rounds    |
+| `extract.py`        | Text of attached files, PDF and office in a confined child |
+| `bodystructure.py`  | IMAP BODYSTRUCTURE parsing, to fetch only those files      |
 | `discovery.py`      | Provider settings lookup                                   |
 | `mutf7.py`          | Modified UTF-7 for non-ASCII folder names                  |
 
 ## Security
 
 - Mailbox passwords, OAuth refresh tokens and connector client secrets are
-  encrypted at rest with Fernet; the key is generated on first run and kept on
-  the data volume (`MAIL_SECRET_KEY` overrides it).
+  encrypted at rest with Fernet. The key is kept off the data volume, in
+  `MAIL_SECRET_KEY_FILE` (the compose file uses `./secrets/secret.key`), so a
+  copy of the volume, a backup for instance, opens nothing. A key an earlier
+  release left next to the store is moved there and deleted from the volume.
+  If the key file is missing while the store holds secrets, the gateway stops
+  instead of starting over with a new key. `MAIL_SECRET_KEY` can hold the key
+  itself, or a passphrase that is stretched with scrypt (secrets sealed with
+  the older SHA-256 derivation are re-encrypted on start). Without either, the
+  key is written next to the store and a warning is logged on every start.
 - Access tokens, refresh tokens and authorization codes are stored as SHA-256
   hashes, never in usable form.
 - Each user only sees and can only delete their own connectors and mailboxes;
@@ -300,21 +386,44 @@ picks the one to act on.
   the one in the browser doing it.
 - Connection tests report why they failed without echoing the remote server's
   response, which would otherwise make them a way to read internal pages.
-- `MAIL_ONBOARD_CODE` gates self-registration when the gateway is reachable
-  from the internet; without it, anyone who can open the page can create an
-  account, and the UI says so on the Passkeys page.
+- Sign-up closes once the owner's account exists: `/register` then answers
+  that it is closed, and a passkey ceremony started before cannot finish.
+  `MAIL_OPEN_REGISTRATION=1` lets other people create accounts; the UI warns
+  when that is on without an invite code.
+- `MAIL_ONBOARD_CODE` requires an invite code to create an account (the
+  owner's first one too) and a connector. It is compared in constant time, and
+  a source that gives five wrong codes waits 15 minutes.
 - The session cookie is `Secure` by default, because the documented deployment
   terminates TLS at a reverse proxy and forwards plain HTTP. Set
   `MAIL_INSECURE_COOKIE=1` only for a plain-HTTP LAN address; localhost is
   already treated as a secure origin by browsers.
 - The cookie signing key is derived from the store's persisted encryption key,
-  so a restart no longer signs everyone out.
+  never the key itself (even when it comes from `MAIL_SECRET_KEY`), so a
+  restart no longer signs everyone out.
 - Pages carry no inline script or style and are served under a strict
   Content-Security-Policy (`script-src 'self'`), so an escaping mistake cannot
   become code execution. Destructive actions are confirmed on a server-rendered
   page rather than by a `confirm()` dialog.
 - A mailbox can be attached read-only, which is enforced before anything is
   composed, sent or written.
+- The full-text index (off by default, per mailbox) is the only place the
+  gateway keeps mail content. It sits in memory; on disk there is only an
+  AES-256-GCM snapshot under a key derived from the store's key, written with
+  owner-only permissions, and a mailbox taken out of the index is removed from
+  it at once. Search queries are matched as quoted text, so FTS5 syntax typed
+  by an agent (or planted in a message it read) is never run as syntax, and
+  results only ever come from the mailboxes of the connector asking. SQLite
+  tokenizes text written by strangers there: pull a recent image regularly to
+  pick up its security fixes (the image is rebuilt at each push to `main`).
+- Attached PDF and office files are parsed in a child process started for each
+  file (`python -I -m mail_mcp.extract`), which caps its own CPU time (20 s),
+  memory (1 GiB) and file writes (none), drops root for `nobody` before reading
+  the file, and is killed after 30 seconds: a file built to hang or exhaust the
+  parser costs that child, not the gateway. These limits apply to each file;
+  `MAIL_INDEX_WORKERS` (1 by default) says how many such processes may run at
+  once. Office XML is read by pattern, never
+  by an XML parser, so entities are never expanded, and archive members are
+  read through a 32 MB cap. Nothing attached is ever run.
 - Mail and invitations are written by other people, sometimes to steer the
   agent. Bodies and event descriptions come back fenced between
   `<<<untrusted-content>>>` markers the content cannot forge, one-line fields
@@ -328,9 +437,10 @@ picks the one to act on.
   Proton Mail Bridge. Connection tests are limited to ten a minute per user.
 - Every form carries a per-session anti-forgery token, and state-changing
   requests a browser marks as cross-site or cross-origin are refused.
-- Passkeys are bound to `MAIL_PUBLIC_URL`, or, when it is not set, to the origin
-  of the first successful sign-in, never to whatever Host header a request
-  brings. Setting `MAIL_PUBLIC_URL` also turns on the Host check of `/mcp`.
+- `MAIL_PUBLIC_URL` is required, and it alone decides the origin: passkeys,
+  the OAuth metadata and the cross-origin check never read a `Host` or
+  `X-Forwarded-Host` header, so a forged one changes nothing. It also turns on
+  the Host check of `/mcp`.
 - A refresh token is single use: presenting one a second time revokes every
   token of that authorization (RFC 9700) and shows in the activity log.
 - The OAuth client secret of an XOAUTH2 mailbox is encrypted like the rest.
