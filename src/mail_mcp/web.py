@@ -1189,6 +1189,9 @@ def _account_from_form(form: Any) -> MailAccount:
         except ValueError:
             return 0
 
+    # One choice in the form; the two checkboxes it replaced still work.
+    access = ui.mailbox_access(dict(form))
+
     return MailAccount(
         address=field("address"),
         from_name=field("from_name"),
@@ -1209,8 +1212,8 @@ def _account_from_form(form: Any) -> MailAccount:
         oauth_client_secret=field("oauth_client_secret"),
         oauth_tenant=field("oauth_tenant", "common"),
         verify_ssl=bool(form.get("verify_ssl")),
-        read_only=bool(form.get("read_only")),
-        drafts_only=bool(form.get("drafts_only")),
+        read_only=access == "read",
+        drafts_only=access == "drafts",
         allowed_recipients=field("allowed_recipients"),
         send_limit_day=count("send_limit_day"),
         send_limit_minute=count("send_limit_minute"),
@@ -1685,6 +1688,8 @@ async def calendar_stats(request: Request) -> Response:
     view = {
         "address": calendar.address,
         "connector": connection.label,
+        "connection_id": connection.connection_id,
+        "calendar_id": calendar.account_id,
         "url": calendar.entry_point(),
         "timezone": calendar.timezone,
         "read_only": calendar.read_only,
@@ -2406,6 +2411,7 @@ async def admin_user_edit(request: Request) -> Response:
             user_id=user_id,
             values={"email": user.get("email", ""), "admin": store.is_admin(user_id)},
             rights_locked=_rights_locked(store, user_id, uid),
+            current_email=user.get("email", ""),
         )
     )
 
@@ -2443,6 +2449,7 @@ async def admin_user_update(request: Request) -> Response:
                 values={"email": str(form.get("email", "")), "admin": admin_rights},
                 rights_locked=locked,
                 error=message,
+                current_email=(store.get_user(user_id) or {}).get("email", ""),
             ),
             status_code=400,
         )

@@ -96,6 +96,25 @@ async def test_settings_change_and_an_empty_password_keeps_the_stored_one(
     assert after.revision > before.revision  # live connections are rebuilt
 
 
+@pytest.mark.parametrize(
+    ("access", "flags"),
+    [("drafts", (False, True)), ("read", (True, False)), ("full", (False, False))],
+)
+async def test_the_access_choice_is_saved(client, imap_server, access, flags):
+    connection_id, account_id = await _attached(client, imap_server)
+    response = await client.post(
+        "/mailboxes/update",
+        data=_edit_form(imap_server, connection_id, account_id, access=access),
+    )
+    assert response.status_code == 303, response.text
+    box = server.STORE.get_connection(connection_id).accounts[0]
+    assert (box.read_only, box.drafts_only) == flags
+    page = await client.get(
+        f"/mailboxes/edit?connection_id={connection_id}&account_id={account_id}"
+    )
+    assert f'name="access" value="{access}" checked' in page.text
+
+
 async def test_settings_that_do_not_connect_change_nothing(client, imap_server):
     connection_id, account_id = await _attached(client, imap_server)
     response = await client.post(

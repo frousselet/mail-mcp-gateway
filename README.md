@@ -55,9 +55,11 @@ them.
 | `delete_messages`  | Move to Trash, or expunge permanently when asked                |
 | `create_folder`    | Create a folder                                                 |
 
-Outgoing mail is copied to the Sent folder, replies keep `In-Reply-To` and
-`References` so threads hold together, and a mailbox can be attached
-**read-only** so an agent can read it but never send, move or delete.
+Outgoing mail is copied to the Sent folder, and replies keep `In-Reply-To` and
+`References` so threads hold together. Each mailbox gets one of three access
+levels: **Send and delete** (everything), **Drafts only** (everything but
+sending: you send the drafts yourself) or **Read only** (never send, move or
+delete).
 
 ### Sending guardrails
 
@@ -215,10 +217,18 @@ account of the signed-in user: the same figures as each one's own page (see
 Statistics), the message curves summed day by day (a mailbox added later shows
 as a step up). The page reloads itself once a first reading is in.
 
+Long pages (this one, a mailbox's statistics, the administration page) keep an
+index of their sections at the top of the window while scrolling, with the
+section on screen marked. Pages further down (a mailbox form, a statistics
+page, a user) show the way back up above their title: Connectors, then the
+connector, for instance.
+
 ## Statistics
 
 Every mailbox and calendar account has a **Statistics** page, from its row on
-`/connectors`; administrators open any mailbox's page from `/admin`.
+`/connectors` (its address or the Statistics button); administrators open any
+mailbox's page from `/admin`. The page links to the settings of what it
+describes (**Edit settings**).
 
 - **Mailboxes**: messages, change over 7 and 30 days, unread mail, Junk,
   storage and the average message, the curve of how many messages it holds,
@@ -335,7 +345,8 @@ failures stacked on top, in columns of an hour, a day, a week or a month
 depending on the length of the period, and the tools the agents actually reach
 for. Below come a weekday by hour grid of when agents call, and the time each
 tool takes: median, 95th percentile and slowest call, measured on the gateway
-so it includes the mail server's share. A refresh token presented twice (see
+so it includes the mail server's share. The list of calls is grouped by day,
+in the reader's own time zone. A refresh token presented twice (see
 Security) is recorded here too.
 
 The charts are server-rendered HTML, not a charting library: no script runs, the
@@ -418,7 +429,7 @@ nothing is trusted until the connection test passes.
 
 A mailbox already attached can be changed later with **Edit** on the Connectors
 page: servers, ports, security, usernames, password, display name, sending
-addresses, read-only, authentication. The form starts from the current
+addresses, access level, authentication. The form starts from the current
 settings; the password field left empty keeps the stored password, so fixing a
 port does not mean typing it again. The new settings are saved only once IMAP
 and SMTP both answer with them, and the agent uses them from its next call.

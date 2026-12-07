@@ -205,6 +205,37 @@ button.linklike:hover { background: none; color: var(--stamp-hover); }
   gap: var(--s3) var(--s5); margin: 0 0 var(--s5);
 }
 .lead { color: var(--ink-2); margin: calc(-1 * var(--s3)) 0 var(--s5); }
+
+/* Where a page sits, like the routing line of an address: each step a link
+   back up, the page itself last and unlinked. */
+.crumbs { margin: 0 0 var(--s2); font-size: var(--t-sm); }
+.crumbs ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s1) 0; }
+.crumbs li { display: inline-flex; align-items: center; color: var(--ink-2); min-width: 0; }
+.crumbs li + li::before {
+  content: ""; width: .45rem; height: .45rem; margin: 0 var(--s3) 0 var(--s2);
+  border-top: 1.5px solid var(--rule-strong); border-right: 1.5px solid var(--rule-strong);
+  transform: rotate(45deg); flex: none;
+}
+.crumbs a { color: var(--ink-2); font-weight: 700; text-decoration: none; }
+.crumbs a:hover { color: var(--stamp); text-decoration: underline; }
+.crumbs [aria-current] { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The index of a long page: it stays in view while the page scrolls, and the
+   section on screen is marked, so the way back up is never a long scroll. */
+.jump {
+  position: sticky; top: 0; z-index: 5; display: flex; gap: var(--s1);
+  margin: 0 calc(-1 * var(--s2)) var(--s5); padding: var(--s2);
+  background: var(--paper); border-bottom: 1px solid var(--rule);
+  overflow-x: auto; scrollbar-width: none;
+}
+.jump a {
+  flex: none; padding: var(--s1) var(--s3); border-radius: var(--r-button);
+  color: var(--ink-2); font-size: var(--t-sm); font-weight: 700; text-decoration: none;
+  white-space: nowrap; border: 1.5px solid transparent;
+}
+.jump a:hover { color: var(--ink); border-color: var(--rule-strong); }
+.jump a[aria-current="true"] { color: var(--stamp); border-color: var(--stamp); background: var(--stamp-wash); }
+[id] { scroll-margin-top: 4.5rem; }
 .section-head {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
   gap: var(--s2) var(--s4); margin: var(--s7) 0 var(--s3);
@@ -241,6 +272,12 @@ button:active, .btn:active { transform: translateY(1px); }
 .danger:hover { background: var(--frank-wash); color: var(--frank-hover); border-color: var(--frank-hover); }
 button:disabled, .btn[aria-disabled="true"] { opacity: .55; cursor: not-allowed; transform: none; }
 .small { min-height: 36px; padding: .35rem .75rem; font-size: var(--t-sm); white-space: nowrap; }
+/* A destructive action repeated on every row: red words, no red box, until
+   it is pointed at. The confirmation page still guards it. */
+.danger.quiet { border-color: transparent; background: transparent; }
+.danger.quiet:hover, .danger.quiet:focus-visible { border-color: var(--frank); background: var(--frank-wash); }
+.secondary.quiet { border-color: transparent; background: transparent; color: var(--stamp); }
+.secondary.quiet:hover { border-color: var(--rule-strong); background: var(--sheet); color: var(--stamp-hover); }
 @media (pointer: coarse) { button.small, .btn.small { min-height: 44px; padding-inline: .9rem; } }
 .actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .actions form { margin: 0; }
@@ -308,6 +345,21 @@ input, select, textarea {
 }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--s3); }
 @media (max-width: 40rem) { .grid { grid-template-columns: 1fr; } }
+/* One server per line: its name, then the port and the security that go with it. */
+.server { display: grid; grid-template-columns: minmax(0, 1fr) 7rem 12rem; gap: 0 var(--s3); }
+.server-name { padding: 0; margin: 0; font-size: var(--t-sm); font-weight: 700; color: var(--ink); }
+@media (max-width: 40rem) {
+  .server { grid-template-columns: 1fr 1fr; }
+  .server > :first-child { grid-column: 1 / -1; }
+}
+.scope[data-inactive] > :not(legend):not(.inactive-note) { opacity: .5; }
+.inactive-note { font-size: var(--t-sm); font-weight: 700; color: var(--ink-2); margin: var(--s2) 0 0; }
+.check:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.check:has(input:disabled) input { cursor: not-allowed; }
+.check[data-inactive] { opacity: .55; }
+.server-group { border: 0; margin: 0; padding: 0; min-width: 0; }
+.server-group + .server-group { margin-top: var(--s4); }
+.check input[type="radio"] { border-radius: 50%; }
 .row { display: flex; gap: var(--s2); align-items: stretch; flex-wrap: wrap; }
 .row > * { flex: 1 1 14rem; }
 .row > button, .row > .btn { flex: 0 0 auto; margin-top: var(--s3); }
@@ -362,12 +414,21 @@ thead th {
 tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 th.num { text-align: right; }
+/* The activity register, one day at a time. */
+tr.day th {
+  padding: var(--s5) 0 var(--s2); font-size: var(--t-sm); color: var(--ink);
+  border-bottom: 1.5px solid var(--rule-strong); background: var(--sheet);
+}
+tbody:first-of-type tr.day th { padding-top: var(--s2); }
 .stack tbody td .label { display: none; }
 @media (max-width: 40rem) {
   .stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .stack tbody tr { display: block; border-bottom: 1px solid var(--rule); padding: var(--s3) 0; }
   .stack tbody tr:last-child { border-bottom: 0; }
+  .stack tbody tr.day { padding: 0; border-bottom: 0; }
+  .stack tbody tr.day th { display: block; }
   .stack tbody td { display: block; border: 0; padding: var(--s1) 0; }
+  .stack tbody td.num { text-align: left; }
   .stack tbody td .label {
     display: inline-block; min-width: 5.5rem; color: var(--ink-2);
     font-size: var(--t-xs); font-weight: 700;
@@ -937,6 +998,42 @@ function localiseTimestamps() {
   }
 }
 
+// The activity register, one day at a time: a heading row for each day, in
+// the reader's own time zone, and the time alone on each call. Without
+// scripting every row keeps its full date.
+function groupByDay() {
+  for (const table of document.querySelectorAll('table.logs')) {
+    const body = table.tBodies[0];
+    if (!body || table.tBodies.length > 1) continue;
+    const columns = table.tHead ? table.tHead.rows[0].cells.length : 1;
+    let group = null;
+    let last = '';
+    for (const row of Array.from(body.rows)) {
+      const cell = row.querySelector('[data-ts]');
+      const ms = cell ? Number(cell.getAttribute('data-ts')) * 1000 : NaN;
+      if (Number.isNaN(ms)) continue;
+      const moment = new Date(ms);
+      const day = moment.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      if (day !== last) {
+        group = document.createElement('tbody');
+        const head = document.createElement('tr');
+        head.className = 'day';
+        const th = document.createElement('th');
+        th.colSpan = columns;
+        th.scope = 'rowgroup';
+        th.textContent = day;
+        head.appendChild(th);
+        group.appendChild(head);
+        table.insertBefore(group, body);
+        last = day;
+      }
+      cell.textContent = moment.toLocaleTimeString();
+      group.appendChild(row);
+    }
+    if (!body.rows.length) body.remove();
+  }
+}
+
 // --- wiring ----------------------------------------------------------------
 const ACTIONS = {
   register: doRegister,
@@ -957,8 +1054,66 @@ document.addEventListener('click', function (event) {
   handler(trigger);
 });
 
+// --- mailbox form: show which settings apply --------------------------------
+// Sending limits mean nothing for a mailbox the agent cannot send from, and
+// attachments are read only for an indexed mailbox. The limits stay in the
+// form (dimmed, still sent) so switching back does not lose them.
+function onScopeChange() {
+  const access = document.querySelector('input[name="access"]:checked');
+  const limits = $('sending_limits');
+  if (access && limits) {
+    const sends = access.value === 'full';
+    limits.toggleAttribute('data-inactive', !sends);
+    const note = $('sending_limits_note');
+    if (note) note.hidden = sends;
+  }
+  const index = $('index');
+  const files = $('index_attachments_label');
+  if (index && files) files.toggleAttribute('data-inactive', !index.checked);
+}
+
+// --- long pages: mark the section on screen in the page index -----------------
+// The current section is the last one whose top has passed the upper third of
+// the window; at the very bottom of the page, the last one.
+function watchSections() {
+  const links = Array.from(document.querySelectorAll('.jump a[href^="#"]'));
+  const pairs = links
+    .map(function (link) { return [link, document.getElementById(link.getAttribute('href').slice(1))]; })
+    .filter(function (pair) { return pair[1]; });
+  if (!pairs.length) return;
+  let queued = false;
+  function mark() {
+    queued = false;
+    const line = window.innerHeight / 3;
+    let current = null;
+    for (const pair of pairs) {
+      if (pair[1].getBoundingClientRect().top <= line) current = pair[0];
+    }
+    const bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    if (bottom) current = pairs[pairs.length - 1][0];
+    for (const pair of pairs) {
+      if (pair[0] === current) pair[0].setAttribute('aria-current', 'true');
+      else pair[0].removeAttribute('aria-current');
+    }
+    // On a phone the index scrolls sideways: keep the marked link in view.
+    const bar = current && current.parentElement;
+    if (bar && bar.scrollWidth > bar.clientWidth) {
+      bar.scrollLeft = Math.max(0, current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2);
+    }
+  }
+  function queue() {
+    if (queued) return;
+    queued = true;
+    window.requestAnimationFrame(mark);
+  }
+  window.addEventListener('scroll', queue, { passive: true });
+  window.addEventListener('resize', queue);
+  mark();
+}
+
 document.addEventListener('change', function (event) {
   if (event.target.id === 'auth') onAuthChange();
+  if (event.target.name === 'access' || event.target.id === 'index') onScopeChange();
   if (event.target.id === 'default_calendar_pick') {
     const target = $('default_calendar');
     if (target) target.value = event.target.value;
@@ -996,8 +1151,11 @@ function pollCounts() {
 
 document.addEventListener('DOMContentLoaded', function () {
   localiseTimestamps();
+  groupByDay();
   pollCounts();
   onAuthChange();
+  onScopeChange();
+  watchSections();
   // These panels render visible so the form still works without scripting;
   // hide them only once we know scripting is available to bring them back.
   for (const id of ['oauth_fields', 'default_calendar_pick_label']) {
