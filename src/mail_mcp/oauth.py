@@ -16,13 +16,16 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import secrets
 import time
+from urllib.parse import urlparse
 
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    AuthorizeError,
     OAuthAuthorizationServerProvider,
     RefreshToken,
     construct_redirect_uri,
@@ -51,6 +54,17 @@ def _redirect_uris() -> list[str]:
     if raw.strip():
         return [uri.strip() for uri in raw.split(",") if uri.strip()]
     return list(_DEFAULT_REDIRECTS)
+
+
+_CONNECTOR_PATH = re.compile(r"/mcp/([^/]+)/?")
+
+
+def connector_in_resource(resource: str | None) -> str | None:
+    """The connector a resource indicator names (``…/mcp/{id}``), else None."""
+    if not resource:
+        return None
+    match = _CONNECTOR_PATH.fullmatch(urlparse(resource).path)
+    return match.group(1) if match else None
 
 
 class MailOAuthProvider(
@@ -87,6 +101,7 @@ class MailOAuthProvider(
     async def authorize(
         self, client: OAuthClientInformationFull, params: AuthorizationParams
     ) -> str:
+        self._check_resource(client, params.resource)
         code = "code_" + secrets.token_urlsafe(24)
         await self._store.save_code(
             OAuthCode(
@@ -104,6 +119,34 @@ class MailOAuthProvider(
         return construct_redirect_uri(
             str(params.redirect_uri), code=code, state=params.state
         )
+
+    def _check_resource(
+        self, client: OAuthClientInformationFull, resource: str | None
+    ) -> None:
+        """Refuse the MCP URL of one connector with the client of another.
+
+        The token would be bound to the client's connector and refused at the
+        other's URL, so the agent would sign in again and again. Refusing here
+        (RFC 8707 §2, ``invalid_target``) shows the mistake in the agent's
+        dialog instead. A resource naming no connector, such as the shared
+        ``/mcp``, is accepted as before.
+        """
+        named = connector_in_resource(resource)
+        if named is None:
+            return
+        connection = self._store.get_connection_by_client_id(client.client_id)
+        if connection is None or connection.connection_id != named:
+            logger.warning(
+                "Refused to authorize %s for the MCP URL of connector %s",
+                client.client_id,
+                named,
+            )
+            raise AuthorizeError(
+                "invalid_target",
+                "This client ID belongs to another connector than the MCP "
+                "server URL. Use the URL, client ID and secret shown together "
+                "on the connector's page.",
+            )
 
     async def load_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: str

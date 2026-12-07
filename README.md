@@ -282,8 +282,8 @@ since the stored passwords cannot be read without it.
 Open `http://localhost:8000/`, create your account with a passkey (the first
 account is the owner's; sign-up closes after it), then:
 
-1. **Create a connector** and give it a name. You get an MCP URL, an OAuth
-   client ID and a client secret (shown once).
+1. **Create a connector** and give it a name. You get its own MCP URL
+   (`/mcp/con_…`), an OAuth client ID and a client secret.
 2. **Add a mailbox**: type the address, hit *Detect settings*, enter the
    password, hit *Test connection*. The mailbox is only saved once IMAP **and**
    SMTP actually answered.
@@ -292,7 +292,10 @@ account is the owner's; sign-up closes after it), then:
    is only saved once the server answered.
 3. In Claude, **Settings → Connectors → Add custom connector** and paste the
    three values. Repeat step 1 for a second connector, or add more mailboxes to
-   the same one.
+   the same one. Claude refuses two connectors with the same URL, which is why
+   each connector has its own; a token only works at its own connector's URL.
+   The shared `/mcp` still answers, for agents connected before, and there the
+   token alone picks the connector.
 
 For anything public, put an HTTPS reverse proxy in front and set
 `MAIL_PUBLIC_URL` to its `https://` origin: passkeys require HTTPS outside
@@ -363,7 +366,7 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp          30 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     30 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  └──────────────────────────────────────────┘
@@ -483,7 +486,10 @@ picks the one to act on.
 - `MAIL_PUBLIC_URL` is required, and it alone decides the origin: passkeys,
   the OAuth metadata and the cross-origin check never read a `Host` or
   `X-Forwarded-Host` header, so a forged one changes nothing. It also turns on
-  the Host check of `/mcp`.
+  the Host check of the MCP endpoints.
+- A connector's MCP URL accepts only the tokens issued to that connector, and
+  `/authorize` refuses a `resource` naming another connector's URL
+  (`invalid_target`, RFC 8707).
 - A refresh token is single use: presenting one a second time revokes every
   token of that authorization (RFC 9700) and shows in the activity log.
 - The OAuth client secret of an XOAUTH2 mailbox is encrypted like the rest.
