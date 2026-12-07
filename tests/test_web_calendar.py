@@ -172,6 +172,8 @@ async def test_registering_a_known_email_again_is_refused(client, monkeypatch):
     store = server.STORE
     await store.create_user("taken@example.test")
 
+    # Sign-up has to be open for a stranger to get as far as the email check.
+    monkeypatch.setenv("MAIL_OPEN_REGISTRATION", "1")
     monkeypatch.setattr(web, "_uid", lambda request: None)
     response = await client.post(
         "/webauthn/register/begin", json={"email": "taken@example.test"}

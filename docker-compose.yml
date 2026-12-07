@@ -1,12 +1,17 @@
 # Mail MCP Gateway.
 #
-# The default service is the multi-user web UI. `docker compose up` needs NO
-# configuration:
-#   - the encryption key is generated and persisted on the data volume,
-#   - the public URL is detected from each request.
-# Users self-register with passkeys at http://<host>:${MCP_PORT}/, create their
-# own connectors and attach their own mailboxes. Put an HTTPS reverse proxy in
-# front for public use (passkeys require HTTPS except on localhost).
+# The default service is the multi-user web UI. It needs ONE setting,
+# MAIL_PUBLIC_URL, the origin it is reached at (in .env, or on the command line:
+#   MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
+# ); it refuses to start without it.
+#   - The encryption key is generated on first run in ./secrets/secret.key on
+#     the host, OFF the data volume, so a copy of the volume is useless without
+#     it. A key left on the volume by an earlier release is moved there.
+#   - The first visitor creates the owner account with a passkey at
+#     ${MAIL_PUBLIC_URL}/register; sign-up then closes (MAIL_OPEN_REGISTRATION=1
+#     reopens it to others).
+# Put an HTTPS reverse proxy in front for public use (passkeys require HTTPS
+# except on localhost).
 #
 # The single-mailbox modes below are opt-in, behind profiles.
 
@@ -16,12 +21,15 @@ services:
     build: .
     entrypoint: ["mail-mcp-web"]
     environment:
-      # All optional. In production set MAIL_PUBLIC_URL to the public https
-      # origin so the OAuth metadata matches exactly.
+      # Required: the origin the gateway is reached at, with no path.
       MAIL_PUBLIC_URL: ${MAIL_PUBLIC_URL:-}
+      # The encryption key, outside the data volume (see the volumes below).
+      MAIL_SECRET_KEY_FILE: /run/mail-mcp-key/secret.key
+      # Optional: the key itself, which takes precedence over the file.
       MAIL_SECRET_KEY: ${MAIL_SECRET_KEY:-}
       MAIL_RP_NAME: ${MAIL_RP_NAME:-Mail MCP Gateway}
       MAIL_ONBOARD_CODE: ${MAIL_ONBOARD_CODE:-}
+      MAIL_OPEN_REGISTRATION: ${MAIL_OPEN_REGISTRATION:-}
       MAIL_OAUTH_REDIRECT_URIS: ${MAIL_OAUTH_REDIRECT_URIS:-}
       MAIL_ALLOWED_HOSTS: ${MAIL_ALLOWED_HOSTS:-}
       MAIL_STORE: /data/mail_connections.json
@@ -32,6 +40,9 @@ services:
       - "${MCP_PORT:-8000}:8000"
     volumes:
       - mail-data:/data
+      # Keep ./secrets out of the backups of the data volume, and keep a copy
+      # of the key somewhere safe: without it the stored passwords are lost.
+      - ./secrets:/run/mail-mcp-key
     restart: unless-stopped
     healthcheck:
       # No curl in the slim image; the venv's python is on PATH.

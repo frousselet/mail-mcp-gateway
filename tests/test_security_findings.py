@@ -267,20 +267,6 @@ async def test_signing_out_needs_a_post(client):
     assert 'action="/logout"' in page.text and 'method="post"' in page.text
 
 
-async def test_the_passkey_origin_is_not_taken_from_the_request_once_pinned(
-    client, monkeypatch
-):
-    monkeypatch.delenv("MAIL_PUBLIC_URL", raising=False)
-    monkeypatch.setattr(server.STORE, "pinned_origin", lambda: "https://gateway.test")
-    response = await client.post(
-        "/webauthn/register/begin",
-        json={"email": "rp@example.test"},
-        headers={"X-Forwarded-Host": "evil.attacker.test", "Host": "evil.attacker.test"},
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["rp"]["id"] == "gateway.test"
-
-
 async def test_the_public_url_decides_the_passkey_origin(client, monkeypatch):
     monkeypatch.setenv("MAIL_PUBLIC_URL", "https://mail.example.org")
     response = await client.post(

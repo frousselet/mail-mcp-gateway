@@ -208,5 +208,6 @@ __marimo__/
 
 # Local data
 /data/
+/secrets/
 *.key
 mail_connections.json

@@ -207,7 +207,12 @@ def register_page(*, invite_required: bool = False, signed_in: bool = False) -> 
     )
 
 
-def login_page() -> str:
+def login_page(*, signup_open: bool = True) -> str:
+    signup = (
+        '<p class="muted">No account yet? <a href="/register">Create one</a>.</p>'
+        if signup_open
+        else ""
+    )
     body = f"""
 {_header("Sign in")}
 <p class="muted">Use the passkey you created when you set this gateway up.</p>
@@ -215,9 +220,20 @@ def login_page() -> str:
 <div class="card">
   <p><button type="button" data-action="login">Sign in with a passkey</button></p>
 </div>
-<p class="muted">No account yet? <a href="/register">Create one</a>.</p>
+{signup}
 """
     return page(body, title="Sign in")
+
+
+def signup_closed_page() -> str:
+    """What a stranger sees at /register once the gateway has its owner."""
+    body = f"""
+{_header("Sign-up is closed")}
+<p>This gateway already has its account, and it does not take new ones.</p>
+<p class="muted">The operator can open sign-up with <code>MAIL_OPEN_REGISTRATION=1</code>.</p>
+<p><a href="/login">Sign in</a></p>
+"""
+    return page(body, title="Sign-up is closed")
 
 
 def account_page(
@@ -267,8 +283,9 @@ def account_page(
     )
     registration = (
         _notice(
-            "Anyone who can reach this address can create their own account here. "
-            "Set MAIL_ONBOARD_CODE to require an invite code.",
+            "Anyone who can reach this address can create their own account here "
+            "(MAIL_OPEN_REGISTRATION is on). Set MAIL_ONBOARD_CODE to require an "
+            "invite code, or turn MAIL_OPEN_REGISTRATION off.",
             "warn",
         )
         if open_registration
@@ -702,8 +719,9 @@ def home_page(
     if open_registration:
         attention.append(
             f"<li>{_badge('Open sign-up', 'attn')} Anyone who can reach this gateway "
-            "can create an account on it. Set <code>MAIL_ONBOARD_CODE</code> to "
-            "require an invite code.</li>"
+            "can create an account on it (<code>MAIL_OPEN_REGISTRATION</code> is on). "
+            "Set <code>MAIL_ONBOARD_CODE</code> to require an invite code, or turn "
+            "<code>MAIL_OPEN_REGISTRATION</code> off.</li>"
         )
     attention_html = (
         f'<ul class="feed">{"".join(attention)}</ul>'

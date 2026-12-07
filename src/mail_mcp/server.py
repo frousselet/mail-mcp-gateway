@@ -299,18 +299,18 @@ def _build_mcp() -> MCPServer:
         "middleware": [_activity_middleware],
     }
     if _MULTITENANT:
+        from mail_mcp.config import public_url as configured_public_url
         from mail_mcp.oauth import SCOPE, MailOAuthProvider
         from mail_mcp.store import ConnectionStore, MailboxRegistry
+
+        # Before the store: a gateway that cannot start must not write its key.
+        public_url = configured_public_url()
 
         global STORE, REGISTRY, OAUTH_PROVIDER
         STORE = ConnectionStore()
         REGISTRY = MailboxRegistry(STORE)
         OAUTH_PROVIDER = MailOAuthProvider(STORE, on_reuse=_record_refresh_reuse)
 
-        # Startup fallback only: the web app serves request-derived metadata.
-        public_url = (
-            os.environ.get("MAIL_PUBLIC_URL") or "http://localhost:8000"
-        ).rstrip("/")
         kwargs["auth_server_provider"] = OAUTH_PROVIDER
         kwargs["auth"] = AuthSettings(
             issuer_url=public_url,  # type: ignore[arg-type]

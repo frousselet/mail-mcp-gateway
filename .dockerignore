@@ -11,4 +11,5 @@ __pycache__/
 tests/
 .env
 data/
+secrets/
 *.log

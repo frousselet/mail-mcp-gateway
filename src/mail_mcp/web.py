@@ -1,7 +1,7 @@
 """Multi-user onboarding web app plus the OAuth-protected MCP endpoint.
 
-``mail-mcp-web`` serves everything on a single port, with no configuration
-required:
+``mail-mcp-web`` serves everything on a single port. It needs one setting,
+``MAIL_PUBLIC_URL``, the address people and agents reach it at:
 
 - ``/register`` / ``/login``      passwordless accounts (WebAuthn passkeys)
 - ``/``                           the signed-in user's connectors
@@ -15,11 +15,12 @@ required:
 - ``/mcp``                        the shared, OAuth-protected MCP endpoint
 - ``/authorize`` ``/token`` ``/.well-known/oauth-*``   the OAuth 2.1 server
 
-Anyone can self-register (optionally gated by ``MAIL_ONBOARD_CODE``). Each user
-owns as many connectors as they like, each connector serves as many mailboxes
-as they like, and both can be revoked at any time. The public base URL is
-derived from the request and the encryption key is generated on first run, so
-``docker compose up`` works out of the box.
+The first visitor creates the owner account (gated by ``MAIL_ONBOARD_CODE``
+when it is set); after that sign-up is closed unless ``MAIL_OPEN_REGISTRATION``
+opens it to others. Each user owns as many connectors as they like, each
+connector serves as many mailboxes as they like, and both can be revoked at any
+time. The encryption key is generated on first run, in ``MAIL_SECRET_KEY_FILE``
+when it is set.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from urllib.parse import urlparse
 
 # The web app is inherently multi-user; the server module reads this at import.
 os.environ.setdefault("MAIL_MULTITENANT", "1")
+
 
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
@@ -67,6 +69,7 @@ from mail_mcp import activity, assets, discovery, server, smtp_client, ui
 from mail_mcp.accounts import AccountConfigError, MailAccount
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError
+from mail_mcp.config import public_url
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
 from mail_mcp.smtp_client import SmtpError
@@ -83,10 +86,10 @@ def _session_secret() -> str:
     encryption key, so derive from that; a random per-process key is only the
     last resort when there is no store at all.
     """
-    configured = os.environ.get("MAIL_SECRET_KEY")
-    if configured:
-        return configured
     if server.STORE is not None:
+        # Derived from the encryption key, never the key itself (even when it
+        # comes from MAIL_SECRET_KEY): signing cookies and sealing passwords
+        # are different jobs.
         return server.STORE.session_secret()
     return secrets.token_urlsafe(32)
 
@@ -117,49 +120,12 @@ def _forget(client_id: str) -> None:
 
 
 def _base_url(request: Request) -> str:
-    """The public base URL: configured, pinned, or (first time only) derived.
-
-    Passkeys are bound to this origin, so it must not come from whoever sends
-    the request: a look-alike domain proxying to the gateway would otherwise
-    get ceremonies issued for itself. ``MAIL_PUBLIC_URL`` decides when set.
-    Without it, the origin of the first successful passkey ceremony is
-    pinned in the store and used from then on.
-    """
-    configured = os.environ.get("MAIL_PUBLIC_URL")
-    if configured:
-        return configured.rstrip("/")
-    store = _store()
-    pinned = store.pinned_origin() if store is not None else ""
-    if pinned:
-        return pinned
-    return _derived_base_url(request)
-
-
-def _derived_base_url(request: Request) -> str:
-    """What the request says the public URL is (honouring proxies)."""
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-    host = (
-        request.headers.get("x-forwarded-host")
-        or request.headers.get("host")
-        or request.url.netloc
-    )
-    return f"{proto}://{host}"
+    """The public base URL, from ``MAIL_PUBLIC_URL`` alone; ``request`` is ignored."""
+    return public_url()
 
 
 def _rp_id(request: Request) -> str:
     return urlparse(_base_url(request)).hostname or "localhost"
-
-
-async def _pin_origin(request: Request) -> None:
-    """Remember the origin a passkey ceremony just succeeded on."""
-    store = _store()
-    if store is None or os.environ.get("MAIL_PUBLIC_URL") or store.pinned_origin():
-        return
-    origin = _derived_base_url(request)
-    await store.pin_origin(origin)
-    logger.info(
-        "Passkeys are now bound to %s. Set MAIL_PUBLIC_URL to change it.", origin
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -219,10 +185,8 @@ class BrowserGuard:
         if site and site not in ("same-origin", "none"):
             return f"the request came from another site ({site})"
         origin = request.headers.get("origin", "")
-        if origin and origin != "null":
-            allowed = {_base_url(request).rstrip("/"), _derived_base_url(request)}
-            if origin.rstrip("/") not in allowed:
-                return "the request came from another origin"
+        if origin and origin != "null" and origin.rstrip("/") != _base_url(request):
+            return "the request came from another origin"
         content_type = request.headers.get("content-type", "").split(";")[0].strip()
         if content_type and content_type.lower() not in _BODY_TYPES:
             return f"unexpected body type {content_type}"
@@ -356,7 +320,7 @@ async def _dashboard(request: Request, error: str = "", notice: str = "") -> HTM
             connections,
             error=error,
             notice=notice,
-            open_registration=not os.environ.get("MAIL_ONBOARD_CODE"),
+            open_registration=_signup_open_to_anyone(_store()),
         ),
         status_code=400 if error else 200,
     )
@@ -369,6 +333,76 @@ def _redirect(path: str, notice: str = "") -> RedirectResponse:
 
 
 # ---------------------------------------------------------------------------
+# Who may create an account
+# ---------------------------------------------------------------------------
+
+# Wrong invite codes allowed per source before it has to wait.
+INVITE_FAILURES_ALLOWED = 5
+INVITE_WINDOW_SECONDS = 15 * 60
+_invite_failures: dict[str, list[float]] = {}
+
+
+def _open_registration() -> bool:
+    """``MAIL_OPEN_REGISTRATION``: let people other than the owner sign up."""
+    return os.environ.get("MAIL_OPEN_REGISTRATION", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _signup_open(store) -> bool:
+    """Whether someone who is not signed in may create an account now.
+
+    The first account is the owner's. After it, sign-up stays closed unless
+    the operator opens it, so a gateway reachable from the internet does not
+    hand an account (and outgoing connections from its address) to anyone.
+    """
+    return store is not None and (not store.has_user() or _open_registration())
+
+
+def _signup_open_to_anyone(store) -> bool:
+    """Open sign-up with no invite code: what the dashboard warns about."""
+    return _signup_open(store) and not os.environ.get("MAIL_ONBOARD_CODE")
+
+
+def _invite_check(source: str, supplied: str) -> str:
+    """"" when the invite code is right or none is set, else "invalid" or "locked".
+
+    The comparison takes the same time whatever the guess, and a source that
+    keeps guessing wrong is made to wait, so the code cannot be found by trying.
+    """
+    gate = os.environ.get("MAIL_ONBOARD_CODE", "")
+    if not gate:
+        return ""
+    now = time.monotonic()
+    if len(_invite_failures) > 1000:
+        for key in [k for k, v in _invite_failures.items() if now - v[-1] >= INVITE_WINDOW_SECONDS]:
+            del _invite_failures[key]
+    recent = [t for t in _invite_failures.get(source, []) if now - t < INVITE_WINDOW_SECONDS]
+    if len(recent) >= INVITE_FAILURES_ALLOWED:
+        _invite_failures[source] = recent
+        return "locked"
+    if hmac.compare_digest(supplied.encode(), gate.encode()):
+        return ""
+    recent.append(now)
+    _invite_failures[source] = recent
+    return "invalid"
+
+
+INVITE_LOCKED = "Too many wrong invite codes. Wait 15 minutes, then try again."
+SIGNUP_CLOSED = (
+    "Sign-up is closed: this gateway already has its account. Sign in with "
+    "your passkey."
+)
+
+
+def _client_source(request: Request) -> str:
+    return "ip:" + (request.client.host if request.client else "")
+
+
+# ---------------------------------------------------------------------------
 # Accounts (passkeys)
 # ---------------------------------------------------------------------------
 
@@ -376,10 +410,13 @@ def _redirect(path: str, notice: str = "") -> RedirectResponse:
 @mcp.custom_route("/register", methods=["GET"])
 async def register_get(request: Request) -> Response:
     """Create an account, or add a passkey to the one you are signed in to."""
+    signed_in = bool(_uid(request))
+    if not signed_in and not _signup_open(_store()):
+        return HTMLResponse(ui.signup_closed_page(), status_code=403)
     return HTMLResponse(
         ui.register_page(
             invite_required=bool(os.environ.get("MAIL_ONBOARD_CODE")),
-            signed_in=bool(_uid(request)),
+            signed_in=signed_in,
         )
     )
 
@@ -391,15 +428,20 @@ async def register_begin(request: Request) -> JSONResponse:
         return JSONResponse({"error": "server misconfigured"}, status_code=500)
     body = await request.json()
 
-    gate = os.environ.get("MAIL_ONBOARD_CODE")
-    if gate and str(body.get("code", "")) != gate:
+    uid = _uid(request)
+    if uid is None and not _signup_open(store):
+        return JSONResponse({"error": SIGNUP_CLOSED}, status_code=403)
+
+    problem = _invite_check(_client_source(request), str(body.get("code", "")))
+    if problem == "locked":
+        return JSONResponse({"error": INVITE_LOCKED}, status_code=429)
+    if problem:
         return JSONResponse({"error": "invalid invite code"}, status_code=403)
 
     email = str(body.get("email", "")).strip() or request.session.get("email", "")
     if not email:
         return JSONResponse({"error": "email required"}, status_code=400)
 
-    uid = _uid(request)
     existing = store.find_user_by_email(email)
     if uid is None and existing is not None:
         # Registering the same email again used to mint a second, empty account
@@ -449,6 +491,10 @@ async def register_complete(request: Request) -> JSONResponse:
     if not challenge or not email:
         return JSONResponse({"error": "no registration in progress"}, status_code=400)
 
+    if _uid(request) is None and not _signup_open(store):
+        # Begun while sign-up was open, finished after the owner signed up.
+        return JSONResponse({"error": SIGNUP_CLOSED}, status_code=403)
+
     body = await request.json()
     try:
         verification = verify_registration_response(
@@ -473,7 +519,6 @@ async def register_complete(request: Request) -> JSONResponse:
     request.session["uid"] = uid
     request.session["email"] = email
     request.session["epoch"] = (store.get_user(uid) or {}).get("session_epoch", 0)
-    await _pin_origin(request)
     logger.info("Registered a passkey for %s", email)
     return JSONResponse({"ok": True})
 
@@ -485,7 +530,7 @@ async def login_get(request: Request) -> Response:
     store = _store()
     if store is None or not store.has_user():
         return RedirectResponse("/register", status_code=303)
-    return HTMLResponse(ui.login_page())
+    return HTMLResponse(ui.login_page(signup_open=_signup_open(store)))
 
 
 @mcp.custom_route("/webauthn/login/begin", methods=["POST"])
@@ -533,7 +578,6 @@ async def login_complete(request: Request) -> JSONResponse:
     request.session["uid"] = record["user_id"]
     request.session["email"] = user["email"] if user else ""
     request.session["epoch"] = (user or {}).get("session_epoch", 0)
-    await _pin_origin(request)
     return JSONResponse({"ok": True})
 
 
@@ -562,7 +606,7 @@ async def account(request: Request) -> Response:
         ui.account_page(
             request.session.get("email", ""),
             credentials,
-            open_registration=not os.environ.get("MAIL_ONBOARD_CODE"),
+            open_registration=_signup_open_to_anyone(_store()),
         )
     )
 
@@ -626,7 +670,7 @@ async def home(request: Request) -> Response:
             connections=connections,
             overview=overview,
             now=time.time(),
-            open_registration=not os.environ.get("MAIL_ONBOARD_CODE"),
+            open_registration=_signup_open_to_anyone(_store()),
             notice=NOTICES.get(request.query_params.get("notice", ""), ""),
         )
     )
@@ -651,8 +695,10 @@ async def connection_new(request: Request) -> Response:
     form = await _form(request)
     if form is None:
         return _expired()
-    gate = os.environ.get("MAIL_ONBOARD_CODE")
-    if gate and str(form.get("onboard_code", "")) != gate:
+    problem = _invite_check(f"user:{uid}", str(form.get("onboard_code", "")))
+    if problem == "locked":
+        return await _dashboard(request, error=INVITE_LOCKED)
+    if problem:
         return await _dashboard(request, error="Invalid invite code.")
     label = str(form.get("label", "")).strip()
     if not label:
@@ -1613,6 +1659,14 @@ def build_app():
             "mail_mcp.server was imported without MAIL_MULTITENANT=1, so the MCP "
             "endpoint would be served without OAuth. Import mail_mcp.web first, "
             "or set MAIL_MULTITENANT=1 in the environment."
+        )
+    origin = public_url()  # refuse to start without it
+    if not server.STORE.has_user() and not os.environ.get("MAIL_ONBOARD_CODE"):
+        logger.warning(
+            "No account exists yet and MAIL_ONBOARD_CODE is not set: whoever "
+            "opens %s/register first becomes the owner. Create your account "
+            "before exposing the gateway, or set MAIL_ONBOARD_CODE.",
+            origin,
         )
     app = mcp.streamable_http_app(transport_security=server.transport_security())
     _with_housekeeping(app)

@@ -7,7 +7,8 @@ calendars, through **28 tools**.
 
 It is built to be run once and shared:
 
-- **many users** self-register with passkeys and only ever see their own things;
+- **many users** sign in with passkeys and only ever see their own things (sign-up
+  closes after the owner's account unless `MAIL_OPEN_REGISTRATION` opens it);
 - **many connectors**, so you can hand an agent one MCP connection per address;
 - **many mail servers**, because a connector can serve several mailboxes at
   once (work, personal, a shared box) and every tool takes an `account`
@@ -161,10 +162,16 @@ a server middleware, so a tool added later is covered without touching it.
 ```bash
 git clone https://github.com/frousselet/mail-mcp-gateway
 cd mail-mcp-gateway
-docker compose up -d
+MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
 ```
 
-Open `http://localhost:8000/`, create your account with a passkey, then:
+`MAIL_PUBLIC_URL` is the one required setting: the origin the gateway is
+reached at. It refuses to start without it. The encryption key is generated in
+`./secrets/secret.key`, outside the data volume: keep a copy somewhere safe,
+since the stored passwords cannot be read without it.
+
+Open `http://localhost:8000/`, create your account with a passkey (the first
+account is the owner's; sign-up closes after it), then:
 
 1. **Create a connector** and give it a name. You get an MCP URL, an OAuth
    client ID and a client secret (shown once).
@@ -179,7 +186,9 @@ Open `http://localhost:8000/`, create your account with a passkey, then:
    the same one.
 
 For anything public, put an HTTPS reverse proxy in front and set
-`MAIL_PUBLIC_URL`: passkeys require HTTPS outside localhost.
+`MAIL_PUBLIC_URL` to its `https://` origin: passkeys require HTTPS outside
+localhost. Create your account before the gateway becomes reachable, or set
+`MAIL_ONBOARD_CODE`, since the first visitor becomes the owner.
 
 ## Setting up a mailbox
 
@@ -277,8 +286,15 @@ picks the one to act on.
 ## Security
 
 - Mailbox passwords, OAuth refresh tokens and connector client secrets are
-  encrypted at rest with Fernet; the key is generated on first run and kept on
-  the data volume (`MAIL_SECRET_KEY` overrides it).
+  encrypted at rest with Fernet. The key is kept off the data volume, in
+  `MAIL_SECRET_KEY_FILE` (the compose file uses `./secrets/secret.key`), so a
+  copy of the volume, a backup for instance, opens nothing. A key an earlier
+  release left next to the store is moved there and deleted from the volume.
+  If the key file is missing while the store holds secrets, the gateway stops
+  instead of starting over with a new key. `MAIL_SECRET_KEY` can hold the key
+  itself, or a passphrase that is stretched with scrypt (secrets sealed with
+  the older SHA-256 derivation are re-encrypted on start). Without either, the
+  key is written next to the store and a warning is logged on every start.
 - Access tokens, refresh tokens and authorization codes are stored as SHA-256
   hashes, never in usable form.
 - Each user only sees and can only delete their own connectors and mailboxes;
@@ -300,15 +316,20 @@ picks the one to act on.
   the one in the browser doing it.
 - Connection tests report why they failed without echoing the remote server's
   response, which would otherwise make them a way to read internal pages.
-- `MAIL_ONBOARD_CODE` gates self-registration when the gateway is reachable
-  from the internet; without it, anyone who can open the page can create an
-  account, and the UI says so on the Passkeys page.
+- Sign-up closes once the owner's account exists: `/register` then answers
+  that it is closed, and a passkey ceremony started before cannot finish.
+  `MAIL_OPEN_REGISTRATION=1` lets other people create accounts; the UI warns
+  when that is on without an invite code.
+- `MAIL_ONBOARD_CODE` requires an invite code to create an account (the
+  owner's first one too) and a connector. It is compared in constant time, and
+  a source that gives five wrong codes waits 15 minutes.
 - The session cookie is `Secure` by default, because the documented deployment
   terminates TLS at a reverse proxy and forwards plain HTTP. Set
   `MAIL_INSECURE_COOKIE=1` only for a plain-HTTP LAN address; localhost is
   already treated as a secure origin by browsers.
 - The cookie signing key is derived from the store's persisted encryption key,
-  so a restart no longer signs everyone out.
+  never the key itself (even when it comes from `MAIL_SECRET_KEY`), so a
+  restart no longer signs everyone out.
 - Pages carry no inline script or style and are served under a strict
   Content-Security-Policy (`script-src 'self'`), so an escaping mistake cannot
   become code execution. Destructive actions are confirmed on a server-rendered
@@ -328,9 +349,10 @@ picks the one to act on.
   Proton Mail Bridge. Connection tests are limited to ten a minute per user.
 - Every form carries a per-session anti-forgery token, and state-changing
   requests a browser marks as cross-site or cross-origin are refused.
-- Passkeys are bound to `MAIL_PUBLIC_URL`, or, when it is not set, to the origin
-  of the first successful sign-in, never to whatever Host header a request
-  brings. Setting `MAIL_PUBLIC_URL` also turns on the Host check of `/mcp`.
+- `MAIL_PUBLIC_URL` is required, and it alone decides the origin: passkeys,
+  the OAuth metadata and the cross-origin check never read a `Host` or
+  `X-Forwarded-Host` header, so a forged one changes nothing. It also turns on
+  the Host check of `/mcp`.
 - A refresh token is single use: presenting one a second time revokes every
   token of that authorization (RFC 9700) and shows in the activity log.
 - The OAuth client secret of an XOAUTH2 mailbox is encrypted like the rest.

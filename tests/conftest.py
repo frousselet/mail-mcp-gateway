@@ -18,6 +18,9 @@ os.environ["MAIL_MULTITENANT"] = "1"
 # default; the tests of that refusal turn this off for themselves.
 os.environ["MAIL_ALLOW_PRIVATE_TARGETS"] = "1"
 os.environ.setdefault("MAIL_LOG_LEVEL", "WARNING")
+# The web app refuses to start without its public address; the tests reach it
+# as https://gateway.test.
+os.environ["MAIL_PUBLIC_URL"] = "https://gateway.test"
 _TEST_DATA = Path(tempfile.mkdtemp(prefix="mail-mcp-tests-"))
 os.environ["MAIL_STORE"] = str(_TEST_DATA / "store.json")
 
@@ -58,6 +61,7 @@ def account(imap_server) -> MailAccount:
 def store_path(tmp_path, monkeypatch) -> str:
     """A throwaway store file for tests that build their own store."""
     monkeypatch.delenv("MAIL_SECRET_KEY", raising=False)
+    monkeypatch.delenv("MAIL_SECRET_KEY_FILE", raising=False)
     return str(tmp_path / "store.json")
 
 
