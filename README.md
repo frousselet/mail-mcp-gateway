@@ -295,7 +295,8 @@ Open `http://localhost:8000/`, create your account with a passkey (the first
 account is the owner's; sign-up closes after it), then:
 
 1. **Create a connector** and give it a name. You get its own MCP URL
-   (`/mcp/con_…`), an OAuth client ID and a client secret.
+   (`/mcp/con_…`), an OAuth client ID and a client secret. The secret is
+   shown once; to see it again, confirm with your passkey.
 2. **Add a mailbox**: type the address, hit *Detect settings*, enter the
    password, hit *Test connection*. The mailbox is only saved once IMAP **and**
    SMTP actually answered.
@@ -427,6 +428,10 @@ picks the one to act on.
   hashes, never in usable form.
 - Passkeys must verify the person (PIN, fingerprint or face): a security key
   that only proves it is present is refused, at sign-up and at sign-in.
+- A connector's client secret is shown once, when it is made or replaced.
+  After that the page shows it only within five minutes of a confirmation
+  with one of your own passkeys, so a session left open on a shared computer
+  is not enough to copy it.
 - Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
   `idempotentHint`, `openWorldHint`), so a client can let the fifteen reading
   tools through and ask before the others. Sending, replying, forwarding and

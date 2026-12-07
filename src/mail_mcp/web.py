@@ -793,6 +793,7 @@ async def connection_new(request: Request) -> Response:
 
     connection = await store.create_connection(owner_id=uid, label=label)
     logger.info("User %s created connector %s (%r)", uid, connection.connection_id, label)
+    request.session[_SHOW_SECRET] = connection.connection_id
     return RedirectResponse(
         f"/connections/{connection.connection_id}/credentials?fresh=1", status_code=303
     )
@@ -847,13 +848,28 @@ async def connection_rename(request: Request) -> Response:
     return _redirect("/connectors", "connector_renamed")
 
 
+# The client secret is shown once, right after it is made (a new connector, a
+# new secret), then only to someone who has just confirmed with a passkey: a
+# session left open on a shared computer is not enough to copy it.
+_SHOW_SECRET = "show_secret"
+_REAUTH_AT = "reauth_at"
+REAUTH_SECONDS = 300
+
+
+def _may_see_secret(request: Request, connection_id: str) -> bool:
+    if request.session.get(_SHOW_SECRET) == connection_id:
+        request.session.pop(_SHOW_SECRET, None)  # once
+        return True
+    confirmed = request.session.get(_REAUTH_AT, 0)
+    return 0 <= time.time() - confirmed < REAUTH_SECONDS
+
+
 @mcp.custom_route("/connections/{connection_id}/credentials", methods=["GET"])
 async def connection_credentials(request: Request) -> Response:
     """What to paste into the agent.
 
-    The secret is shown again on demand rather than once: it is stored
-    encrypted, not hashed, so pretending it was unrecoverable only cost people
-    a needless rotation and a reconnect.
+    The secret is stored encrypted, not hashed, so it can be shown again, but
+    only after a passkey confirmation (see :func:`_may_see_secret`).
     """
     uid = _uid(request)
     if not uid:
@@ -863,14 +879,66 @@ async def connection_credentials(request: Request) -> Response:
     if connection is None or connection.owner_id != uid:
         return await _dashboard(request, error="That connector no longer exists.")
     base_url = _base_url(request)
+    shown = _may_see_secret(request, connection.connection_id)
     return HTMLResponse(
         ui.credentials_page(
             base_url,
             _connection_view(connection, base_url, email=request.session.get("email", "")),
-            connection.client_secret,
+            connection.client_secret if shown else None,
             fresh=request.query_params.get("fresh") == "1",
         )
     )
+
+
+@mcp.custom_route("/webauthn/reauth/begin", methods=["POST"])
+async def reauth_begin(request: Request) -> JSONResponse:
+    """Ask the signed-in person to confirm with one of their own passkeys."""
+    uid = _uid(request)
+    store = _store()
+    if not uid or store is None:
+        return JSONResponse({"error": "sign in first"}, status_code=401)
+    options = generate_authentication_options(
+        rp_id=_rp_id(request),
+        allow_credentials=[
+            PublicKeyCredentialDescriptor(id=base64url_to_bytes(record["credential_id"]))
+            for record in store.list_credentials(uid)
+        ],
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    request.session["wa_reauth_challenge"] = bytes_to_base64url(options.challenge)
+    return JSONResponse(_json_options(options))
+
+
+@mcp.custom_route("/webauthn/reauth/complete", methods=["POST"])
+async def reauth_complete(request: Request) -> JSONResponse:
+    uid = _uid(request)
+    store = _store()
+    if not uid or store is None:
+        return JSONResponse({"error": "sign in first"}, status_code=401)
+    challenge = request.session.pop("wa_reauth_challenge", None)
+    if not challenge:
+        return JSONResponse({"error": "no confirmation in progress"}, status_code=400)
+    credential = (await request.json()).get("credential") or {}
+    record = store.get_credential(str(credential.get("id", "")))
+    # Only a passkey of the person signed in counts.
+    if record is None or record.get("user_id") != uid:
+        return JSONResponse({"error": "that passkey is not yours"}, status_code=400)
+    try:
+        verification = verify_authentication_response(
+            credential=credential,
+            expected_challenge=base64url_to_bytes(challenge),
+            expected_rp_id=_rp_id(request),
+            expected_origin=_base_url(request),
+            credential_public_key=base64url_to_bytes(record["public_key"]),
+            credential_current_sign_count=record.get("sign_count", 0),
+            require_user_verification=True,
+        )
+    except Exception as e:
+        logger.warning("Passkey confirmation failed for %s: %s", uid, e)
+        return JSONResponse({"error": "verification failed"}, status_code=400)
+    await store.update_sign_count(credential["id"], verification.new_sign_count)
+    request.session[_REAUTH_AT] = time.time()
+    return JSONResponse({"ok": True})
 
 
 @mcp.custom_route("/connections/remove", methods=["GET"])
@@ -971,6 +1039,7 @@ async def connection_rotate(request: Request) -> Response:
     existing = store.get_connection(connection_id)
     if existing is not None:
         _forget(existing.client_id)
+    request.session[_SHOW_SECRET] = connection_id
     return RedirectResponse(
         f"/connections/{connection_id}/credentials", status_code=303
     )

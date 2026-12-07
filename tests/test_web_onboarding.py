@@ -193,13 +193,73 @@ async def test_rotating_the_secret_is_confirmed_then_shown(client):
     assert after in page.text
 
 
-async def test_the_client_secret_can_be_looked_up_again(client):
-    """It is stored encrypted, not hashed, so pretending otherwise only hurt."""
-    connection_id = await _new_connector(client)
+async def _confirm_with_passkey(client, monkeypatch, user_id=USER_ID):
+    """Go through /webauthn/reauth with a passkey of ``user_id``."""
+    from types import SimpleNamespace
+
+    from webauthn.helpers import bytes_to_base64url
+
+    credential_id = bytes_to_base64url(f"passkey-of-{user_id}".encode())
+    if server.STORE.get_credential(credential_id) is None:
+        await server.STORE.add_credential(
+            user_id=user_id, credential_id=credential_id, public_key="AAAA", sign_count=0
+        )
+    checked = {}
+
+    def verify(**kwargs):
+        checked.update(kwargs)
+        return SimpleNamespace(new_sign_count=1)
+
+    monkeypatch.setattr(web, "verify_authentication_response", verify)
+    begin = await client.post("/webauthn/reauth/begin", json={})
+    assert begin.status_code == 200, begin.text
+    assert begin.json()["userVerification"] == "required"
+    done = await client.post(
+        "/webauthn/reauth/complete", json={"credential": {"id": credential_id}}
+    )
+    return begin.json(), done, checked, credential_id
+
+
+async def test_the_client_secret_needs_a_passkey_to_be_seen_again(client, monkeypatch):
+    """Shown once when it is made; after that, only to someone who just confirmed."""
+    connection_id = await _new_connector(client)  # it saw the secret once
     secret = server.STORE.get_connection(connection_id).client_secret
     page = await client.get(f"/connections/{connection_id}/credentials")
     assert page.status_code == 200
+    assert secret not in page.text
+    assert 'data-action="reveal-secret"' in page.text
+
+    options, done, checked, credential_id = await _confirm_with_passkey(client, monkeypatch)
+    assert [c["id"] for c in options["allowCredentials"]] == [credential_id]
+    assert done.json() == {"ok": True}
+    assert checked["require_user_verification"] is True
+    page = await client.get(f"/connections/{connection_id}/credentials")
     assert secret in page.text
+
+
+async def test_a_passkey_of_someone_else_does_not_reveal_the_secret(client, monkeypatch):
+    connection_id = await _new_connector(client)
+    secret = server.STORE.get_connection(connection_id).client_secret
+    _, done, _, _ = await _confirm_with_passkey(client, monkeypatch, user_id="usr_somebody")
+    assert done.status_code == 400
+    page = await client.get(f"/connections/{connection_id}/credentials")
+    assert secret not in page.text
+
+
+async def test_a_confirmation_needs_a_challenge_first(client):
+    done = await client.post("/webauthn/reauth/complete", json={"credential": {"id": "x"}})
+    assert done.status_code == 400
+
+
+async def test_a_new_secret_is_shown_once(client):
+    connection_id = await _new_connector(client)
+    response = await client.post(
+        "/connections/rotate", data={"connection_id": connection_id, "confirm": "yes"}
+    )
+    assert response.status_code == 303
+    secret = server.STORE.get_connection(connection_id).client_secret
+    assert secret in (await client.get(response.headers["location"])).text
+    assert secret not in (await client.get(response.headers["location"])).text
 
 
 async def test_test_endpoint_reports_failures_without_saving(client, imap_server, smtp_ok):

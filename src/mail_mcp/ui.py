@@ -932,11 +932,11 @@ def _utc(stamp: float) -> str:
 def credentials_page(
     base_url: str,
     connection: dict[str, Any],
-    client_secret: str,
+    client_secret: str | None,
     *,
     fresh: bool = False,
 ) -> str:
-    """What to paste into the agent. Not one-shot: the secret is recoverable."""
+    """What to paste into the agent. ``client_secret`` is None when it is hidden."""
     redirects = ", ".join(esc(uri) for uri in connection.get("redirect_uris", []))
     intro = (
         "<p>Your connector is ready. In Claude, open <strong>Settings &rarr; "
@@ -945,6 +945,18 @@ def credentials_page(
         if fresh
         else "<p>Paste these into the agent's custom-connector dialog.</p>"
     )
+    if client_secret is None:
+        secret_cell = (
+            '<span class="muted">Hidden</span>\n'
+            '      <button class="small secondary" type="button" '
+            'data-action="reveal-secret">Show with my passkey</button>'
+        )
+    else:
+        secret_cell = (
+            f'<code id="client-secret">{esc(client_secret)}</code>\n'
+            '      <button class="small secondary" type="button" '
+            'data-action="copy" data-copy="client-secret">Copy</button>'
+        )
     body = f"""
 {_header(connection['label'] or 'Connector')}
 {intro}
@@ -956,12 +968,12 @@ def credentials_page(
     <dd><code id="client-id">{esc(connection['client_id'])}</code>
       <button class="small secondary" type="button" data-action="copy" data-copy="client-id">Copy</button></dd></div>
   <div><dt>OAuth client secret</dt>
-    <dd><code id="client-secret">{esc(client_secret)}</code>
-      <button class="small secondary" type="button" data-action="copy" data-copy="client-secret">Copy</button></dd></div>
+    <dd>{secret_cell}</dd></div>
 </dl>
 <p id="copy-status" class="status" role="status" aria-live="polite"></p>
-<p class="muted">You can come back to this page whenever you need it. If the
-secret has leaked, issue a new one: the agent will have to reconnect.</p>
+<p class="muted">The secret is shown once. To see it again, confirm with your
+passkey. If it has leaked, issue a new one: the agent will have to
+reconnect.</p>
 <p class="muted">Each connector has its own MCP server URL, so Claude accepts
 several. An agent already connected to {esc(base_url)}/mcp keeps working.</p>
 <div class="actions">
