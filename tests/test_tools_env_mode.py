@@ -64,8 +64,11 @@ async def test_unread_filter_and_search(tools):
     assert "Déjeuner" not in found
 
 
-async def test_get_message_can_mark_as_read(tools, imap_server):
-    await tools.get_message(uid=2, mark_as_read=True)
+async def test_get_message_leaves_the_message_unread(tools, imap_server):
+    """It is annotated read-only, so it must not touch the flags."""
+    await tools.get_message(uid=2)
+    assert "\\Seen" not in imap_server.state.folders["INBOX"].messages[2][1]
+    await tools.mark_messages(uids=[2], action="read")
     assert "\\Seen" in imap_server.state.folders["INBOX"].messages[2][1]
 
 

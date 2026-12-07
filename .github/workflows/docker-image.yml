@@ -5,6 +5,9 @@
 #   tag vX.Y.Z        -> X.Y.Z, X.Y, sha-<commit>
 #   pull request      -> built and started, never pushed
 #   run by hand       -> <branch>, sha-<commit>
+#   every Monday      -> main rebuilt without cache on a freshly pulled base
+#                        image, so Debian and Python security fixes reach
+#                        latest even when no commit lands; same uv.lock
 #
 # Every run first passes the test suite on the versions in uv.lock, then
 # starts the image and asks the web service for its OAuth metadata, before
@@ -17,6 +20,8 @@ on:
     tags: ["v*.*.*"]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "23 4 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -82,6 +87,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: mail-mcp-gateway:test
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -124,5 +131,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          pull: true
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -273,7 +273,9 @@ MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
 The compose file runs the web service alone (add as many mailboxes as you like
 in its web UI) from the published image,
 `ghcr.io/frousselet/mail-mcp-gateway:latest`, which GitHub Actions rebuilds at
-every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`). Update
+every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`), and
+every Monday from a freshly pulled base image, so system security fixes arrive
+even without a commit; the Python packages stay those of `uv.lock`. Update
 with `docker compose pull && docker compose up -d`. To run your own changes
 instead, build from a checkout with the development compose file, which keeps
 its data volume and its key (`./secrets-dev`) apart:
@@ -423,6 +425,13 @@ picks the one to act on.
   key is written next to the store and a warning is logged on every start.
 - Access tokens, refresh tokens and authorization codes are stored as SHA-256
   hashes, never in usable form.
+- Passkeys must verify the person (PIN, fingerprint or face): a security key
+  that only proves it is present is refused, at sign-up and at sign-in.
+- Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`), so a client can let the fifteen reading
+  tools through and ask before the others. Sending, replying, forwarding and
+  calendar changes are marked open world: people outside the mailbox hear
+  about them.
 - Each user only sees and can only delete their own connectors and mailboxes;
   every write checks ownership.
 - Deleting a connector, or issuing it a new secret, immediately revokes the

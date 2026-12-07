@@ -28,6 +28,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
 
 from mail_mcp import activity, formatting, mutf7, smtp_client
 from mail_mcp.accounts import AccountConfigError, AccountSet, MailAccount
@@ -573,11 +574,44 @@ async def _summaries(
 
 
 # ---------------------------------------------------------------------------
+# Tool annotations (MCP ToolAnnotations): what each tool can do, so a client
+# can let reads through and ask before the rest. Destructive means it can
+# lose or overwrite something; open world means people outside the mailbox
+# hear about it (a sent message, a calendar invitation).
+# ---------------------------------------------------------------------------
+
+READ = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+SEND = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+)
+ADD = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
+)
+REWRITE = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False
+)
+FLAG = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+INVITE = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+)
+RESCHEDULE = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+)
+ANSWER = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True
+)
+
+
+# ---------------------------------------------------------------------------
 # Tools: discovery
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def list_accounts() -> str:
     """List the mailboxes and calendar accounts this connection can use.
 
@@ -602,7 +636,7 @@ async def list_accounts() -> str:
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def check_account(account: str | None = None) -> str:
     """Test that a mailbox really connects: IMAP login, folders, SMTP login.
 
@@ -631,7 +665,7 @@ async def check_account(account: str | None = None) -> str:
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def list_folders(account: str | None = None) -> str:
     """List the folders of a mailbox, with their role (sent, trash, drafts...).
 
@@ -651,7 +685,7 @@ async def list_folders(account: str | None = None) -> str:
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def folder_status(folder: str = "INBOX", account: str | None = None) -> str:
     """Message counts for one folder, plus mailbox quota when the server reports it.
 
@@ -685,7 +719,7 @@ async def folder_status(folder: str = "INBOX", account: str | None = None) -> st
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def list_messages(
     folder: str = "INBOX",
     limit: int = 25,
@@ -716,7 +750,7 @@ async def list_messages(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def search_messages(
     query: str | None = None,
     sender: str | None = None,
@@ -790,7 +824,7 @@ def _day_start(value: str | None, *, next_day: bool = False) -> float | None:
     return time.mktime(day.timetuple())
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def search_fulltext(
     query: str,
     folder: str | None = None,
@@ -863,23 +897,22 @@ async def search_fulltext(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def get_message(
     uid: int,
     folder: str = "INBOX",
     max_chars: int = 8000,
     include_html: bool = False,
-    mark_as_read: bool = False,
     account: str | None = None,
 ) -> str:
-    """Read one message in full, by its UID in a folder.
+    """Read one message in full, by its UID in a folder. It stays unread: use
+    mark_messages to mark it read.
 
     Args:
         uid: The message UID, as shown by list_messages or search_messages.
         folder: The folder that UID belongs to (UIDs are per-folder).
         max_chars: Truncate the body beyond this many characters (0 = no limit).
         include_html: Also return the raw HTML part when there is one.
-        mark_as_read: Set the \\Seen flag after reading (default: leave it alone).
         account: Which mailbox to read (address, label or id).
     """
     try:
@@ -894,8 +927,6 @@ async def get_message(
         summaries = await client.fetch_summaries(folder, [uid])
         if summaries:
             flags = summaries[0].get("flags", [])
-        if mark_as_read:
-            await client.store_flags(folder, [uid], ["\\Seen"], add=True)
         return formatting.format_message(
             parsed,
             uid=uid,
@@ -909,7 +940,7 @@ async def get_message(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def get_thread(
     uid: int, folder: str = "INBOX", limit: int = 20, account: str | None = None
 ) -> str:
@@ -1010,7 +1041,7 @@ def _attachment_ceiling() -> int:
 MAX_ATTACHMENT_BYTES = _attachment_ceiling()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def get_attachment(
     uid: int,
     part_id: str,
@@ -1107,7 +1138,7 @@ async def _save_copy(
         return "", str(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=SEND)
 async def send_message(
     to: str,
     subject: str,
@@ -1186,7 +1217,7 @@ async def send_message(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=SEND)
 async def reply_message(
     uid: int,
     body: str,
@@ -1266,7 +1297,7 @@ async def reply_message(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=SEND)
 async def forward_message(
     uid: int,
     to: str,
@@ -1339,7 +1370,7 @@ async def forward_message(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ADD)
 async def save_draft(
     to: str,
     subject: str,
@@ -1480,7 +1511,7 @@ _FLAGGED_ONLY = (
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=REWRITE)
 async def edit_message(
     uid: int,
     folder: str = "INBOX",
@@ -1586,7 +1617,7 @@ async def edit_message(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=REWRITE)
 async def update_draft(
     uid: int,
     folder: str = "drafts",
@@ -1679,7 +1710,7 @@ async def update_draft(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=SEND)
 async def send_draft(
     uid: int,
     folder: str = "drafts",
@@ -1754,7 +1785,7 @@ async def send_draft(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=FLAG)
 async def mark_messages(
     uids: list[int],
     action: str,
@@ -1801,7 +1832,7 @@ async def mark_messages(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=REWRITE)
 async def move_messages(
     uids: list[int],
     destination: str,
@@ -1833,7 +1864,7 @@ async def move_messages(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=REWRITE)
 async def delete_messages(
     uids: list[int],
     folder: str = "INBOX",
@@ -1917,7 +1948,7 @@ async def delete_messages(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ADD)
 async def create_folder(name: str, account: str | None = None) -> str:
     """Create a folder. Use the server's delimiter for nesting (e.g. "Clients/Acme").
 
@@ -1953,7 +1984,7 @@ def _ensure_calendar_writable(account: CalendarAccount, action: str) -> None:
         raise error
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def list_calendars(account: str | None = None) -> str:
     """List the calendars of a calendar account, and whether they are writable.
 
@@ -1968,7 +1999,7 @@ async def list_calendars(account: str | None = None) -> str:
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def list_events(
     start: str = "today",
     end: str = "+7d",
@@ -2005,7 +2036,7 @@ async def list_events(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def search_events(
     query: str,
     start: str = "-30d",
@@ -2060,7 +2091,7 @@ async def search_events(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def get_event(
     uid: str, calendar: str | None = None, account: str | None = None
 ) -> str:
@@ -2081,7 +2112,7 @@ async def get_event(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=INVITE)
 async def create_event(
     summary: str,
     start: str,
@@ -2153,7 +2184,7 @@ async def create_event(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=RESCHEDULE)
 async def update_event(
     uid: str,
     summary: str | None = None,
@@ -2240,7 +2271,7 @@ async def update_event(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=RESCHEDULE)
 async def delete_event(
     uid: str,
     calendar: str | None = None,
@@ -2276,7 +2307,7 @@ async def delete_event(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ANSWER)
 async def respond_to_event(
     uid: str,
     response: str,
@@ -2316,7 +2347,7 @@ async def respond_to_event(
         return _handle(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 async def find_free_time(
     start: str = "today",
     end: str = "+7d",

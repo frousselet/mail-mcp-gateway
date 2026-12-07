@@ -316,3 +316,39 @@ async def test_a_post_from_the_forged_origin_is_refused(monkeypatch):
             headers={"Origin": "https://evil.example", "X-Forwarded-Host": "evil.example"},
         )
     assert response.status_code == 403
+
+
+# --- passkeys verify the person ---------------------------------------------------
+
+
+async def test_passkeys_must_verify_the_person(anonymous, monkeypatch):
+    """A tap on a security key is not enough: PIN, fingerprint or face is required."""
+    _owner_exists(monkeypatch, False)
+    begin = await anonymous.post(
+        "/webauthn/register/begin", json={"email": "owner@first.test"}
+    )
+    assert begin.json()["authenticatorSelection"]["userVerification"] == "required"
+
+    seen = {}
+
+    def verify(**kwargs):
+        seen.update(kwargs)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(web, "verify_registration_response", verify)
+    await anonymous.post("/webauthn/register/complete", json={"credential": {}})
+    assert seen.get("require_user_verification") is True
+
+    _owner_exists(monkeypatch, True)
+    login = await anonymous.post("/webauthn/login/begin", json={})
+    assert login.json()["userVerification"] == "required"
+
+    seen.clear()
+    monkeypatch.setattr(web, "verify_authentication_response", verify)
+    monkeypatch.setattr(
+        server.STORE,
+        "get_credential",
+        lambda credential_id: {"user_id": "usr_x", "public_key": "AAAA", "sign_count": 0},
+    )
+    await anonymous.post("/webauthn/login/complete", json={"credential": {"id": "abc"}})
+    assert seen.get("require_user_verification") is True

@@ -551,7 +551,7 @@ def _registration_options(request: Request, store, email: str, owner: str | None
         exclude_credentials=known,
         authenticator_selection=AuthenticatorSelectionCriteria(
             resident_key=ResidentKeyRequirement.PREFERRED,
-            user_verification=UserVerificationRequirement.PREFERRED,
+            user_verification=UserVerificationRequirement.REQUIRED,
         ),
     )
     request.session["wa_challenge"] = bytes_to_base64url(options.challenge)
@@ -584,6 +584,9 @@ async def register_complete(request: Request) -> JSONResponse:
             expected_challenge=base64url_to_bytes(challenge),
             expected_rp_id=_rp_id(request),
             expected_origin=_base_url(request),
+            # The passkey must have checked the person (PIN, fingerprint,
+            # face), not only that a device was present.
+            require_user_verification=True,
         )
     except Exception as e:
         logger.warning("Passkey registration failed: %s", e)
@@ -627,7 +630,7 @@ async def login_begin(request: Request) -> JSONResponse:
     # Usernameless: let the authenticator offer any resident passkey for this RP.
     options = generate_authentication_options(
         rp_id=_rp_id(request),
-        user_verification=UserVerificationRequirement.PREFERRED,
+        user_verification=UserVerificationRequirement.REQUIRED,
     )
     request.session["wa_challenge"] = bytes_to_base64url(options.challenge)
     return JSONResponse(_json_options(options))
@@ -654,6 +657,7 @@ async def login_complete(request: Request) -> JSONResponse:
             expected_origin=_base_url(request),
             credential_public_key=base64url_to_bytes(record["public_key"]),
             credential_current_sign_count=record.get("sign_count", 0),
+            require_user_verification=True,
         )
     except Exception as e:
         logger.warning("Passkey login failed: %s", e)
