@@ -119,6 +119,31 @@ def _forget(client_id: str) -> None:
         server.REGISTRY.forget(client_id)
 
 
+def _reindex() -> None:
+    """A mailbox changed: let the index catch up now, not at its next round."""
+    if server.INDEXER is not None:
+        server.INDEXER.wake()
+
+
+def _index_view(account: MailAccount) -> str:
+    """One line on where the full-text index of a mailbox stands."""
+    if not account.index or server.INDEX is None:
+        return ""
+    if not server.INDEX.available:
+        return f"Full-text index unavailable: {server.INDEX.problem}."
+    status = server.INDEX.status(account.account_id)
+    if status is None:
+        return "Full-text index: waiting for its first round."
+    text = f"Full-text index: {status['messages']:,} messages"
+    if status["backlog"]:
+        text += f", {status['backlog']:,} still to read"
+    if status["synced_at"]:
+        text += f", updated {activity.humanise_age(status['synced_at'], time.time())}"
+    if status["error"]:
+        text += f". Last round failed: {status['error']}"
+    return text + "."
+
+
 def _base_url(request: Request) -> str:
     """The public base URL, from ``MAIL_PUBLIC_URL`` alone; ``request`` is ignored."""
     return public_url()
@@ -262,6 +287,7 @@ def _connection_view(
                 "auth": account.auth,
                 "sends_as": account.sending_identities(),
                 "read_only": account.read_only,
+                "index": _index_view(account),
                 "is_default": account.account_id == connection.default_account_id,
             }
             for account in connection.accounts
@@ -784,6 +810,7 @@ async def connection_delete(request: Request) -> Response:
         if ok and existing is not None:
             # Close its open IMAP and CalDAV sessions now, not at restart.
             _forget(existing.client_id)
+            _reindex()
         logger.info("User %s deleted connector %s (ok=%s)", uid, connection_id, ok)
     return _redirect("/connectors", "connector_deleted")
 
@@ -896,6 +923,7 @@ def _account_from_form(form: Any) -> MailAccount:
         oauth_tenant=field("oauth_tenant", "common"),
         verify_ssl=bool(form.get("verify_ssl")),
         read_only=bool(form.get("read_only")),
+        index=bool(form.get("index")),
     )
 
 
@@ -943,6 +971,7 @@ async def mailbox_add(request: Request) -> Response:
     if saved is None:
         return await _dashboard(request, error="Could not attach that mailbox.")
     logger.info("User %s attached %s to %s", uid, account.address, connection_id)
+    _reindex()
     return _redirect("/connectors", "mailbox_added")
 
 
@@ -978,6 +1007,7 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "oauth_tenant": box.oauth_tenant or "common",
         "verify_ssl": box.verify_ssl,
         "read_only": box.read_only,
+        "index": box.index,
     }
 
 
@@ -1059,6 +1089,7 @@ async def mailbox_update(request: Request) -> Response:
     if saved is None:
         return await _dashboard(request, error="That mailbox is no longer there.")
     logger.info("User %s updated %s on %s", uid, account.address, connection.connection_id)
+    _reindex()
     return _redirect("/connectors", "mailbox_updated")
 
 
@@ -1107,6 +1138,7 @@ async def mailbox_delete(request: Request) -> Response:
     account_id = str(form.get("account_id", ""))
     if store and connection_id and account_id:
         await store.remove_account(connection_id, account_id, owner_id=uid)
+        _reindex()
     return _redirect("/connectors", "mailbox_removed")
 
 
@@ -1634,19 +1666,27 @@ async def _maintenance() -> None:
 
 
 def _with_housekeeping(app) -> None:
-    """Run :func:`_maintenance` for the app's lifetime, close clients at the end."""
+    """Run :func:`_maintenance` and the indexer for the app's lifetime.
+
+    At the end the clients are closed and the index snapshot is written.
+    """
     inner = app.router.lifespan_context
 
     @contextlib.asynccontextmanager
     async def lifespan(scope_app):
         async with inner(scope_app) as state:
             task = asyncio.create_task(_maintenance())
+            if server.INDEXER is not None:
+                await server.INDEXER.start()
             try:
                 yield state
             finally:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+                if server.INDEXER is not None:
+                    # Last: it writes the index snapshot if anything changed.
+                    await server.INDEXER.stop()
                 if server.REGISTRY is not None:
                     await server.REGISTRY.aclose()
 

@@ -35,6 +35,9 @@ services:
       MAIL_STORE: /data/mail_connections.json
       MAIL_ACTIVITY_LOG: /data/mail_activity.jsonl
       MAIL_ACTIVITY_MAX_ENTRIES: ${MAIL_ACTIVITY_MAX_ENTRIES:-5000}
+      # Full-text index: in memory, sealed snapshot here (see the README).
+      MAIL_INDEX_PATH: /data/mail_index.enc
+      MAIL_INDEX_INTERVAL: ${MAIL_INDEX_INTERVAL:-900}
       MAIL_LOG_LEVEL: ${MAIL_LOG_LEVEL:-INFO}
     ports:
       - "${MCP_PORT:-8000}:8000"

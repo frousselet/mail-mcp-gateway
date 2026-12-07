@@ -3,7 +3,7 @@
 An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox
 and any calendar** to an AI agent. Point it at an IMAP/SMTP account and a CalDAV
 server and the agent can read, search, sort and send mail, and read and write
-calendars, through **28 tools**.
+calendars, through **30 tools**.
 
 It is built to be run once and shared:
 
@@ -32,6 +32,7 @@ them.
 | `folder_status`    | Message counts for a folder, plus quota when the server reports it |
 | `list_messages`    | The most recent messages in a folder, newest first              |
 | `search_messages`  | Search by sender, recipient, subject, body, date, flags, size   |
+| `search_fulltext`  | Search the gateway's own index: every folder, accents ignored   |
 | `get_message`      | Read one message in full, with its attachment list              |
 | `get_thread`       | The other messages of a conversation, here and in Sent          |
 | `get_attachment`   | Download one attachment (text inline, anything else base64)     |
@@ -110,6 +111,44 @@ occurrences applied. For an all-day event, `end` is the last day, inclusive.
 Times are forgiving on input: `2026-09-24T10:00`, `2026-09-24`, `today`,
 `tomorrow`, `+7d`. A time written without an offset is read in the calendar
 account's own timezone, which is set per account.
+
+### Full-text index
+
+`search_messages` asks the mail server, one folder at a time, and IMAP SEARCH is
+only as good as each provider makes it: some do not fold accents, some do not
+search bodies, some read every message again for each query. Tick **Index this
+mailbox** on a mailbox (off by default) and the gateway keeps its own index of
+it, which `search_fulltext` searches: every folder at once, case and accents
+ignored, ranked by relevance, with an excerpt of the text around the match.
+
+- **What is indexed**: for every message outside Trash and Junk, the subject,
+  the addresses, the attachment names and up to 20,000 characters of text.
+  Only the first 256 KiB of each message is fetched, read-only, so attachments
+  mostly stay on the server and nothing is marked read. On Gmail, "All Mail"
+  alone is indexed, since it already holds every message once.
+- **Where it lives**: in memory, in a SQLite FTS5 database. The disk only ever
+  holds a snapshot sealed with AES-256-GCM, under a key derived with HKDF from
+  the store's key, which lives off the data volume. SQLite writes nothing to
+  disk for an in-memory database, so no part of the index is ever written in
+  clear, not even a temporary file. The snapshot is `MAIL_INDEX_PATH`
+  (`/data/mail_index.enc` in the compose file).
+- **What it costs**: memory, about twice the text it holds (a few hundred MB
+  for tens of thousands of messages), and a whole-file write of the snapshot at
+  most once an hour, when the gateway stops, and right away when a mailbox
+  leaves the index.
+- **How it stays current**: every `MAIL_INDEX_INTERVAL` seconds (900 by
+  default) and right after a mailbox is added, changed or removed, the UIDs of
+  each folder are compared with the index. New UIDs are fetched, 500 messages
+  per mailbox and per round until the backlog is read; vanished UIDs are
+  dropped; a new UIDVALIDITY re-reads the folder. Mail that arrived since the
+  last round is not in it yet, which the tool says.
+- **Turning it off** deletes that mailbox's mail from memory and from the
+  snapshot at once (the file itself goes when no mailbox is indexed). A
+  snapshot the key cannot open is replaced, and the index is rebuilt from the
+  mail servers: it is a cache, so it can be left out of backups.
+
+The connectors page shows, under each indexed mailbox, how many messages the
+index holds, what is left to read and when it last ran.
 
 ## Dashboard
 
@@ -254,11 +293,11 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp          28 tools, per-request     │───▶ IMAP
+                 │  /mcp          30 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  └──────────────────────────────────────────┘
-                          encrypted store (Fernet)
+              encrypted store (Fernet), sealed full-text index
 ```
 
 One process serves everything on one port. A tool call arrives with an OAuth
@@ -280,6 +319,7 @@ picks the one to act on.
 | `message.py`        | Parsing: encoded headers, multipart, HTML, attachments     |
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
+| `fulltext.py`       | The full-text index, its sealed snapshot and its rounds    |
 | `discovery.py`      | Provider settings lookup                                   |
 | `mutf7.py`          | Modified UTF-7 for non-ASCII folder names                  |
 
@@ -336,6 +376,15 @@ picks the one to act on.
   page rather than by a `confirm()` dialog.
 - A mailbox can be attached read-only, which is enforced before anything is
   composed, sent or written.
+- The full-text index (off by default, per mailbox) is the only place the
+  gateway keeps mail content. It sits in memory; on disk there is only an
+  AES-256-GCM snapshot under a key derived from the store's key, written with
+  owner-only permissions, and a mailbox taken out of the index is removed from
+  it at once. Search queries are matched as quoted text, so FTS5 syntax typed
+  by an agent (or planted in a message it read) is never run as syntax, and
+  results only ever come from the mailboxes of the connector asking. SQLite
+  tokenizes text written by strangers there: rebuild the image regularly to
+  pick up its security fixes.
 - Mail and invitations are written by other people, sometimes to steer the
   agent. Bodies and event descriptions come back fenced between
   `<<<untrusted-content>>>` markers the content cannot forge, one-line fields

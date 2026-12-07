@@ -32,6 +32,8 @@ class Mailbox:
         self.flags = flags
         self.messages: dict[int, tuple[bytes, set[str]]] = {}
         self.next_uid = 1
+        # A server renumbers a folder by changing this (RFC 3501, 2.3.1.1).
+        self.uidvalidity = 1
 
     def add(self, raw: bytes, flags: set[str] | None = None) -> int:
         uid = self.next_uid
@@ -55,6 +57,10 @@ class FakeIMAPState:
             "Archives/&AMk-t&AOk- 2024": Mailbox("Archives/&AMk-t&AOk- 2024"),
         }
         self.appended: list[tuple[str, bytes]] = []
+        # Every UID FETCH, as (folder, uid set, items), for tests that count them.
+        self.fetches: list[tuple[str, str, str]] = []
+        # Some servers send UID after the message literal rather than before.
+        self.uid_after_literal = False
         # Tests downgrade this to exercise the fallbacks of older servers.
         self.capabilities = CAPABILITIES
         inbox = self.folders["INBOX"]
@@ -161,7 +167,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 self.selected = mailbox
                 self._send(f"* {len(mailbox.messages)} EXISTS")
                 self._send("* 0 RECENT")
-                self._send("* OK [UIDVALIDITY 1] UIDs valid")
+                self._send(f"* OK [UIDVALIDITY {mailbox.uidvalidity}] UIDs valid")
                 mode = "READ-ONLY" if command == "EXAMINE" else "READ-WRITE"
                 self._send(f"{tag} OK [{mode}] {command} completed")
         elif command == "STATUS":
@@ -175,7 +181,8 @@ class _Handler(socketserver.StreamRequestHandler):
                 )
                 self._send(
                     f'* STATUS "{mailbox.name}" (MESSAGES {len(mailbox.messages)} '
-                    f"UNSEEN {unseen} RECENT 0 UIDNEXT {mailbox.next_uid} UIDVALIDITY 1)"
+                    f"UNSEEN {unseen} RECENT 0 UIDNEXT {mailbox.next_uid} "
+                    f"UIDVALIDITY {mailbox.uidvalidity})"
                 )
                 self._send(f"{tag} OK STATUS completed")
         elif command == "CREATE":
@@ -315,10 +322,25 @@ class _Handler(socketserver.StreamRequestHandler):
     def _fetch(self, tag: str, rest: str, mailbox: Mailbox) -> None:
         uid_set, _, spec = rest.partition(" ")
         spec_upper = spec.upper()
+        self.state.fetches.append((mailbox.name, uid_set, spec))
+        partial = re.search(r"BODY\.PEEK\[\]<0\.(\d+)>", spec, re.IGNORECASE)
         for sequence, uid in enumerate(self._uids(uid_set, mailbox), start=1):
             raw, flags = mailbox.messages[uid]
             flag_text = " ".join(sorted(flags))
-            if "HEADER.FIELDS" in spec_upper:
+            if partial:
+                body = raw[: int(partial.group(1))]
+                head = (
+                    f"* {sequence} FETCH (RFC822.SIZE {len(raw)} "
+                    f'INTERNALDATE "22-Sep-2026 10:00:00 +0000" '
+                )
+                if self.state.uid_after_literal:
+                    preamble = head + f"BODY[]<0> {{{len(body)}}}\r\n"
+                    tail = f" UID {uid})\r\n"
+                else:
+                    preamble = head + f"UID {uid} BODY[]<0> {{{len(body)}}}\r\n"
+                    tail = ")\r\n"
+                self._send_bytes(preamble.encode() + body + tail.encode())
+            elif "HEADER.FIELDS" in spec_upper:
                 header_block = raw.split(b"\r\n\r\n")[0].split(b"\n\n")[0] + b"\r\n\r\n"
                 preamble = (
                     f"* {sequence} FETCH (UID {uid} FLAGS ({flag_text}) "

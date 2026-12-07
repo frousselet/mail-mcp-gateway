@@ -71,6 +71,8 @@ class MailAccount:
 
     verify_ssl: bool = True
     read_only: bool = False
+    # Keep a full-text index of this mailbox on the gateway (search_fulltext).
+    index: bool = False
     timeout: float = 30.0
 
     # Optional overrides; empty means "detect via SPECIAL-USE, then by name".
@@ -208,6 +210,7 @@ class MailAccount:
             "auth": self.auth,
             "sends_as": self.sending_identities(),
             "read_only": self.read_only,
+            "index": self.index,
             "settings_source": self.settings_source,
         }
 

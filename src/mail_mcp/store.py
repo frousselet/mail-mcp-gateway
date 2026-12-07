@@ -33,6 +33,8 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from mail_mcp.accounts import AccountSet, MailAccount
@@ -177,6 +179,7 @@ class ConnectionStore:
             self._data.setdefault(key, {})
         keys = self._resolve_keys()
         self._fernet = keys.primary
+        self._fallbacks = list(keys.fallbacks)
         self._crypto = MultiFernet([keys.primary, *keys.fallbacks])
         self.key_location = keys.where
         if self._reseal(keys) and keys.legacy_file is not None:
@@ -430,6 +433,24 @@ class ConnectionStore:
         """
         material = self._fernet._signing_key + self._fernet._encryption_key
         return hmac.new(material, b"mail-mcp session cookie", hashlib.sha256).hexdigest()
+
+    def derived_keys(self, purpose: bytes) -> list[bytes]:
+        """32-byte keys for ``purpose``: from the current key, then older ones.
+
+        Each is an HKDF expansion of a store key, so what they seal (the
+        full-text index) opens with the store's key and nothing else, and one
+        derived key reveals neither the store key nor the other derived keys.
+        """
+        out: list[bytes] = []
+        for fernet in [self._fernet, *self._fallbacks]:
+            material = fernet._signing_key + fernet._encryption_key
+            hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=purpose)
+            out.append(hkdf.derive(material))
+        return out
+
+    @property
+    def path(self) -> Path:
+        return self._path
 
     @staticmethod
     def _hash(token: str) -> str:

@@ -341,7 +341,13 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             f'<td><span class="label">Mailbox</span><strong>{esc(box["address"])}</strong>'
             f"{identity}"
             f'<div class="muted small-text">{esc(box["imap"])} &middot; {esc(box["smtp"])}'
-            f' &middot; {esc(box["auth"])}</div></td>'
+            f' &middot; {esc(box["auth"])}</div>'
+            + (
+                f'<div class="muted small-text">{esc(box["index"])}</div>'
+                if box.get("index")
+                else ""
+            )
+            + "</td>"
             f'<td><span class="label">Access</span>{access_badge(box["read_only"])}</td>'
             f'<td><span class="label">Default</span>{default}</td>'
             '<td><div class="actions">'
@@ -1049,6 +1055,17 @@ def mailbox_form_page(
       <input type="checkbox" id="read_only" name="read_only" value="1"{_checked(values, "read_only")}>
       <span><strong>Read only.</strong> The agent can read and search this mailbox,
       but never send, move or delete. Leave this off and it can do all of that.</span>
+    </label>
+  </fieldset>
+
+  <fieldset class="scope">
+    <legend>Full-text index</legend>
+    <label class="check" for="index">
+      <input type="checkbox" id="index" name="index" value="1"{_checked(values, "index")}>
+      <span><strong>Index this mailbox.</strong> The gateway keeps the text of every
+      message except Trash and Junk, in memory and in a file encrypted with its key,
+      and the agent searches it with search_fulltext: all folders at once, accents
+      ignored. Turn this off to delete that copy.</span>
     </label>
   </fieldset>
 

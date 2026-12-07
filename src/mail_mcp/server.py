@@ -51,9 +51,10 @@ from mail_mcp.events import (
     set_participation,
 )
 from mail_mcp.events import zone as event_zone
+from mail_mcp.fulltext import QueryError
 from mail_mcp.imap_client import ImapClient, ImapError, Outcome
 from mail_mcp.message import parse_headers, parse_message, truncate
-from mail_mcp.search import SearchError, build_criteria, describe
+from mail_mcp.search import SearchError, build_criteria, describe, parse_day
 from mail_mcp.smtp_client import SmtpError
 
 logging.basicConfig(
@@ -69,6 +70,9 @@ _MULTITENANT = os.environ.get("MAIL_MULTITENANT", "").lower() in ("1", "true", "
 STORE = None  # type: ignore[assignment]
 REGISTRY = None  # type: ignore[assignment]
 OAUTH_PROVIDER = None  # type: ignore[assignment]
+# The full-text index and the task keeping it current (multi-user mode only).
+INDEX = None  # type: ignore[assignment]
+INDEXER = None  # type: ignore[assignment]
 
 INSTRUCTIONS = (
     "Read and send email (IMAP/SMTP) and read and write calendars (CalDAV, "
@@ -77,7 +81,11 @@ INSTRUCTIONS = (
     "are available: every tool takes an optional `account` (an address, a label "
     "or an id) and falls back to the connection's default.\n\n"
     "Mail, reading: `list_folders`, `list_messages`, `search_messages`, "
-    "`get_message`, `get_thread`, `get_attachment`, `folder_status`.\n"
+    "`search_fulltext`, `get_message`, `get_thread`, `get_attachment`, "
+    "`folder_status`.\n"
+    "`search_fulltext` searches the gateway's own index (every indexed folder "
+    "at once, accents ignored) for the mailboxes `list_accounts` marks as "
+    "indexed; `search_messages` asks the mail server, one folder at a time.\n"
     "Mail, writing: `send_message`, `reply_message`, `forward_message`, "
     "`save_draft`, `update_draft`, `send_draft`, `edit_message`, `mark_messages`, "
     "`move_messages`, `delete_messages`, `create_folder`.\n"
@@ -292,6 +300,30 @@ def _record_refresh_reuse(client_id: str) -> None:
     ACTIVITY.append(entry)
 
 
+def _build_index(store):
+    """The full-text index, sealed with a key derived from the store's key."""
+    from mail_mcp.fulltext import DEFAULT_INTERVAL, KEY_PURPOSE, Indexer, MailIndex
+
+    path = os.environ.get("MAIL_INDEX_PATH", "").strip() or str(
+        store.path.with_name("mail_index.enc")
+    )
+    try:
+        interval = float(os.environ.get("MAIL_INDEX_INTERVAL", "").strip() or DEFAULT_INTERVAL)
+    except ValueError:
+        logger.warning("MAIL_INDEX_INTERVAL is not a number of seconds; using the default.")
+        interval = DEFAULT_INTERVAL
+    index = MailIndex(path, store.derived_keys(KEY_PURPOSE))
+
+    def accounts() -> list[MailAccount]:
+        return [
+            account
+            for connection in store.list_connections()
+            for account in connection.accounts
+        ]
+
+    return index, Indexer(index, accounts, interval=interval)
+
+
 def _build_mcp() -> MCPServer:
     """Construct the MCP server, turning on OAuth in multi-user mode."""
     kwargs: dict[str, Any] = {
@@ -306,10 +338,11 @@ def _build_mcp() -> MCPServer:
         # Before the store: a gateway that cannot start must not write its key.
         public_url = configured_public_url()
 
-        global STORE, REGISTRY, OAUTH_PROVIDER
+        global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER
         STORE = ConnectionStore()
         REGISTRY = MailboxRegistry(STORE)
         OAUTH_PROVIDER = MailOAuthProvider(STORE, on_reuse=_record_refresh_reuse)
+        INDEX, INDEXER = _build_index(STORE)
 
         kwargs["auth_server_provider"] = OAUTH_PROVIDER
         kwargs["auth"] = AuthSettings(
@@ -467,6 +500,7 @@ def _handle(error: Exception) -> str:
             ComposeError,
             EventError,
             SearchError,
+            QueryError,
             ToolError,
         ),
     ):
@@ -717,6 +751,86 @@ async def search_messages(
             folder=folder,
             total=total,
             criteria=describe(criteria),
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+def _day_start(value: str | None, *, next_day: bool = False) -> float | None:
+    """Local midnight of a date as the tools accept it, as a timestamp."""
+    if not value:
+        return None
+    day = parse_day(value)
+    if next_day:
+        day += timedelta(days=1)
+    return time.mktime(day.timetuple())
+
+
+@mcp.tool()
+async def search_fulltext(
+    query: str,
+    folder: str | None = None,
+    since: str | None = None,
+    before: str | None = None,
+    newest_first: bool = False,
+    limit: int = 20,
+    account: str | None = None,
+) -> str:
+    """Search the gateway's full-text index: subjects, addresses, attachment names, text.
+
+    Every indexed folder of every indexed mailbox is searched at once, case and
+    accents ignored ("dejeuner" finds "Déjeuner"), ranked by relevance. Only
+    mailboxes marked as indexed in `list_accounts` are covered, never Trash or
+    Junk, and mail that arrived since the last indexing round (every 15
+    minutes by default) is not in it yet: use `search_messages` for those.
+
+    Args:
+        query: The words to find, all of them. "An exact phrase" in double
+            quotes, a trailing * for a prefix (factur*), a leading - to
+            exclude a word (-newsletter).
+        folder: Only this folder (name, or a role such as sent or archive).
+        since: Only messages on or after this date (YYYY-MM-DD, 'today',
+            'yesterday', or an age such as '7d', '2w', '6m').
+        before: Only messages before this date, same formats.
+        newest_first: Sort by date instead of relevance.
+        limit: How many results to return (default 20, at most 100).
+        account: One mailbox (address, label or id). Default: every indexed
+            mailbox of this connection.
+    """
+    try:
+        if INDEX is None or not INDEX.available:
+            reason = f": {INDEX.problem}" if INDEX is not None and INDEX.problem else ""
+            raise ToolError(
+                "The full-text index is only kept by the multi-user gateway "
+                f"(mail-mcp-web){reason}. Use search_messages instead."
+            )
+        account_set = _current_account_set()
+        chosen = [account_set.resolve(account)] if account else list(account_set.accounts)
+        if account:
+            activity.note_account(chosen[0].address)
+        indexed = [box for box in chosen if box.index]
+        if not indexed:
+            names = ", ".join(box.address for box in chosen) or "this connection"
+            raise ToolError(
+                f"{names}: no full-text index. Its owner can turn it on in the web "
+                "UI (Edit mailbox, Full-text index). Use search_messages meanwhile."
+            )
+        hits, total = INDEX.search(
+            query,
+            [box.account_id for box in indexed],
+            folder=folder,
+            since=_day_start(since),
+            before=_day_start(before),
+            limit=min(_limit(limit), 100),
+            newest_first=newest_first,
+        )
+        return formatting.format_index_hits(
+            hits,
+            total=total,
+            query=query,
+            accounts=indexed,
+            statuses={box.account_id: INDEX.status(box.account_id) for box in indexed},
+            not_indexed=[box for box in chosen if not box.index],
         )
     except Exception as e:
         return _handle(e)

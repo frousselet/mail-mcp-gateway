@@ -23,33 +23,39 @@ class SearchError(ValueError):
     """Raised when a search argument cannot be turned into IMAP criteria."""
 
 
-def imap_date(value: str | date | datetime) -> str:
-    """Format a date the way IMAP wants it: ``01-Jan-2024``."""
+def parse_day(value: str | date | datetime) -> date:
+    """Read a date as the tools accept it: ``2026-09-21``, ``today``, ``7d``..."""
     if isinstance(value, datetime):
-        value = value.date()
+        return value.date()
     if isinstance(value, date):
-        return f"{value.day:02d}-{_MONTHS[value.month - 1]}-{value.year}"
+        return value
 
     text = str(value).strip()
     relative = _RELATIVE_RE.match(text)
     if relative:
         amount, unit = int(relative.group(1)), relative.group(2).lower()
         days = {"d": 1, "w": 7, "m": 30, "y": 365}[unit] * amount
-        return imap_date(date.today() - timedelta(days=days))
+        return date.today() - timedelta(days=days)
     lowered = text.lower()
     if lowered == "today":
-        return imap_date(date.today())
+        return date.today()
     if lowered == "yesterday":
-        return imap_date(date.today() - timedelta(days=1))
+        return date.today() - timedelta(days=1)
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%b-%Y", "%Y/%m/%d"):
         try:
-            return imap_date(datetime.strptime(text, fmt).date())
+            return datetime.strptime(text, fmt).date()
         except ValueError:
             continue
     raise SearchError(
         f"{value!r} is not a date I understand. Use YYYY-MM-DD, 'today', "
         "'yesterday', or a relative age such as '7d', '2w', '6m'."
     )
+
+
+def imap_date(value: str | date | datetime) -> str:
+    """Format a date the way IMAP wants it: ``01-Jan-2024``."""
+    day = parse_day(value)
+    return f"{day.day:02d}-{_MONTHS[day.month - 1]}-{day.year}"
 
 
 def _reject_control_characters(value: str, field: str = "value") -> None:

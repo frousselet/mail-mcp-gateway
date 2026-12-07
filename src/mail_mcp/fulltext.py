@@ -1,0 +1,810 @@
+"""Full-text index of the mailboxes, kept by the gateway itself.
+
+IMAP SEARCH is only as good as each provider makes it: some servers read every
+message again for each query, some do not fold accents, some do not search
+bodies at all. For the mailboxes whose owner turns it on, the gateway keeps its
+own index and ``search_fulltext`` answers from it.
+
+What it holds: for every message outside Trash and Junk, the subject, the
+addresses, the attachment names found in the part that was fetched and up to
+:data:`BODY_CHARS` characters of text, in a SQLite FTS5 table whose tokenizer
+folds case and accents ("dejeuner" finds "Déjeuner").
+
+Where: in memory while the gateway runs. The disk only ever holds a snapshot,
+sealed with AES-256-GCM under a key derived from the store's key, which lives
+off the data volume. SQLite writes nothing to disk for an in-memory database,
+so no part of the index is ever written in clear, not even a temporary file.
+
+What it costs: memory, about twice the text it holds, and a whole-file write
+of the snapshot at most once an hour, when the gateway stops, and right away
+when a mailbox leaves the index, so that its mail does not stay on disk.
+
+How it stays current: every ``MAIL_INDEX_INTERVAL`` seconds (15 minutes by
+default) and right after a mailbox is added, changed or removed, the UIDs of
+each folder are compared with the index. UIDs it lacks are fetched (the first
+:data:`FETCH_BYTES` of each message, read-only, so nothing is marked read);
+UIDs that disappeared are dropped; a new UIDVALIDITY means the server
+renumbered the folder, which is then indexed again from scratch.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import logging
+import os
+import re
+import sqlite3
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from mail_mcp.accounts import MailAccount
+from mail_mcp.imap_client import FolderInfo, ImapClient, ImapError
+from mail_mcp.message import parse_message, truncate
+
+logger = logging.getLogger("mail-mcp.index")
+
+# Snapshot file: header, 12-byte nonce, then the AES-GCM ciphertext and tag.
+# The header is also the associated data, so it cannot be swapped.
+HEADER = b"MAIL-MCP-INDEX\x00v1\n"
+NONCE_BYTES = 12
+SCHEMA_VERSION = "1"
+KEY_PURPOSE = b"mail-mcp full-text index v1"
+
+BODY_CHARS = 20_000  # text kept per message
+FETCH_BYTES = 256 * 1024  # bytes fetched per message; attachments mostly stay out
+BATCH = 50  # messages per FETCH
+ROUND = 500  # messages per mailbox before the next mailbox gets its turn
+SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming
+DEFAULT_INTERVAL = 900
+SKIPPED_ROLES = frozenset({"trash", "junk", "flagged", "all"})
+# bm25 weights, in column order: subject, sender, recipients, body, attachments.
+WEIGHTS = (5.0, 3.0, 2.0, 1.0, 2.0)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    synced_at REAL NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    backlog INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS folders (
+    account_id TEXT NOT NULL,
+    raw TEXT NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT '',
+    uidvalidity INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, raw)
+);
+CREATE TABLE IF NOT EXISTS docs (
+    id INTEGER PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    uid INTEGER NOT NULL,
+    date REAL,
+    subject TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (account_id, folder, uid)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
+    subject, sender, recipients, body, attachments,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+"""
+
+
+class QueryError(ValueError):
+    """A search query that cannot be run (nothing to look for, bad syntax)."""
+
+
+# ---------------------------------------------------------------------------
+# Sealing the snapshot
+# ---------------------------------------------------------------------------
+
+
+def seal(key: bytes, plaintext: bytes) -> bytes:
+    nonce = os.urandom(NONCE_BYTES)
+    return HEADER + nonce + AESGCM(key).encrypt(nonce, plaintext, HEADER)
+
+
+def unseal(key: bytes, blob: bytes) -> bytes:
+    """Open a snapshot; raises :class:`InvalidTag` for a wrong key or a damaged file."""
+    if not blob.startswith(HEADER) or len(blob) < len(HEADER) + NONCE_BYTES + 16:
+        raise InvalidTag()
+    nonce = blob[len(HEADER) : len(HEADER) + NONCE_BYTES]
+    return AESGCM(key).decrypt(nonce, blob[len(HEADER) + NONCE_BYTES :], HEADER)
+
+
+def fingerprint(account: MailAccount) -> str:
+    """What makes an index of this mailbox valid: the same server and login."""
+    identity = "|".join(
+        [account.address, account.imap_host, str(account.imap_port), account.imap_username]
+    )
+    return hashlib.sha256(identity.lower().encode()).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Queries
+# ---------------------------------------------------------------------------
+
+_TERM_RE = re.compile(r'(-?)"([^"]*)"?|(\S+)')
+
+
+def fts_query(text: str) -> str:
+    """Turn what an agent types into an FTS5 expression, without its syntax.
+
+    Every word is matched as a quoted string, so FTS5 operators, column
+    filters and stray quotes in the input are only ever text. Supported:
+    ``"an exact phrase"``, a trailing ``*`` for a prefix (``factur*``) and a
+    leading ``-`` to exclude a word or a phrase. All the rest must match.
+    """
+    include: list[str] = []
+    exclude: list[str] = []
+    for match in _TERM_RE.finditer(text or ""):
+        negate, phrase, word = match.groups()
+        prefix = False
+        if word is not None:
+            negate = ""
+            if word.startswith("-") and len(word) > 1:
+                negate, word = "-", word[1:]
+            if word.endswith("*") and len(word.rstrip("*")) >= 2:
+                prefix = True
+            value = word.rstrip("*") if prefix else word
+        else:
+            value = phrase
+        if not any(character.isalnum() for character in value):
+            continue
+        quoted = '"' + value.replace('"', '""') + '"' + ("*" if prefix else "")
+        (exclude if negate else include).append(quoted)
+    if not include:
+        raise QueryError(
+            "Give at least one word to look for. A word that starts with - only "
+            "excludes, it cannot be searched on its own."
+        )
+    return " AND ".join(include) + "".join(f" NOT {item}" for item in exclude)
+
+
+@dataclass
+class Document:
+    uid: int
+    date: float | None
+    subject: str
+    sender: str
+    recipients: str
+    body: str
+    attachments: str
+    message_id: str
+    size: int
+
+
+@dataclass
+class Hit:
+    account_id: str
+    folder: str  # decoded name, as the other tools accept it
+    uid: int
+    subject: str
+    sender: str
+    date: float | None
+    excerpt: str
+
+
+def make_document(item: dict[str, Any]) -> Document:
+    """The text worth indexing in one fetched message (or what is left of it)."""
+    raw = item.get("raw") or b""
+    try:
+        parsed = parse_message(raw)
+        body, _ = truncate(parsed.body, BODY_CHARS)
+        date = parsed.date.timestamp() if parsed.date else item.get("internal_date")
+        return Document(
+            uid=int(item["uid"]),
+            date=date,
+            subject=parsed.subject,
+            sender=parsed.from_,
+            recipients=", ".join([*parsed.to, *parsed.cc, *parsed.bcc]),
+            body=body,
+            attachments=" ".join(a.filename for a in parsed.attachments),
+            message_id=parsed.message_id,
+            size=int(item.get("size") or len(raw)),
+        )
+    except Exception as e:  # a message the parser chokes on is still listed
+        logger.debug("Indexing message %s without its text: %s", item.get("uid"), e)
+        return Document(
+            uid=int(item["uid"]),
+            date=item.get("internal_date"),
+            subject="",
+            sender="",
+            recipients="",
+            body="",
+            attachments="",
+            message_id="",
+            size=int(item.get("size") or len(raw)),
+        )
+
+
+def _documents(items: list[dict[str, Any]]) -> list[Document]:
+    return [make_document(item) for item in items]
+
+
+# ---------------------------------------------------------------------------
+# The index
+# ---------------------------------------------------------------------------
+
+
+class MailIndex:
+    """The SQLite FTS5 database in memory, and its sealed snapshot on disk.
+
+    Every method that touches the database is synchronous and called from the
+    event loop thread, so two of them never interleave; only the sealing and
+    the file I/O run in worker threads, on a copy.
+    """
+
+    def __init__(self, path: str | Path | None, keys: list[bytes]):
+        self.path = Path(path) if path else None
+        self._keys = [key for key in keys if key]
+        self.available = True
+        self.problem = ""
+        self.dirty = False
+        self.saved_at = time.time()
+        self.loaded = False
+        self.db = self._fresh()
+
+    @staticmethod
+    def _connect() -> sqlite3.Connection:
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        # Sorts and other transient tables stay in memory too, never in /tmp.
+        db.execute("PRAGMA temp_store = MEMORY")
+        return db
+
+    def _fresh(self) -> sqlite3.Connection:
+        db = self._connect()
+        try:
+            db.executescript(_SCHEMA)
+            db.execute(
+                "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
+                (SCHEMA_VERSION,),
+            )
+            db.commit()
+        except sqlite3.OperationalError as e:
+            self.available = False
+            self.problem = (
+                f"this SQLite build cannot create the index ({e}); it needs FTS5"
+            )
+            logger.error("Full-text index disabled: %s", self.problem)
+        return db
+
+    # --- snapshot ----------------------------------------------------------
+
+    def _open_blob(self, blob: bytes) -> tuple[bytes | None, int]:
+        """Decrypt with the current key, then with the older ones."""
+        for position, key in enumerate(self._keys):
+            try:
+                return unseal(key, blob), position
+            except InvalidTag:
+                continue
+        return None, -1
+
+    async def load(self) -> str:
+        """Read the snapshot into memory: "none", "loaded" or "unreadable"."""
+        self.loaded = True
+        if not self.available or self.path is None or not self.path.exists():
+            return "none"
+        try:
+            blob = await asyncio.to_thread(self.path.read_bytes)
+        except OSError as e:
+            logger.error("Could not read the index snapshot %s: %s", self.path, e)
+            return "unreadable"
+        data, position = await asyncio.to_thread(self._open_blob, blob)
+        if data is None:
+            logger.warning(
+                "The index snapshot %s cannot be decrypted with the current key. "
+                "Starting with an empty index; the indexed mailboxes are read again "
+                "and the file is replaced at the next save.",
+                self.path,
+            )
+            self.dirty = True
+            return "unreadable"
+        db = self._connect()
+        try:
+            db.deserialize(data)
+            row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
+            if not row or row[0] != SCHEMA_VERSION:
+                raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
+        except sqlite3.DatabaseError as e:
+            db.close()
+            logger.warning("Discarding an index snapshot of another format (%s).", e)
+            self.dirty = True
+            return "unreadable"
+        self.db.close()
+        self.db = db
+        # Sealed under an older key: write it again under the current one.
+        self.dirty = position > 0
+        count = self.db.execute("SELECT count(*) FROM docs").fetchone()[0]
+        logger.info("Loaded the full-text index from %s: %d message(s).", self.path, count)
+        return "loaded"
+
+    async def save(self, *, force: bool = False) -> bool:
+        """Write the snapshot if anything changed (hourly, unless forced)."""
+        if not self.available or self.path is None or not self.dirty or not self._keys:
+            return False
+        if not force and time.time() - self.saved_at < SAVE_SECONDS:
+            return False
+        path = self.path
+        if not self.account_ids():
+            # Nothing indexed any more: no file at all, rather than an empty one.
+            self.dirty, self.saved_at = False, time.time()
+            if path.exists():
+                await asyncio.to_thread(path.unlink, missing_ok=True)
+                logger.info("Removed the index snapshot: no mailbox is indexed any more.")
+            return True
+        data = self.db.serialize()
+        self.dirty, self.saved_at = False, time.time()
+        key = self._keys[0]
+        try:
+            await asyncio.to_thread(_write_sealed, path, key, data)
+        except OSError as e:
+            self.dirty = True
+            logger.error("Could not write the index snapshot %s: %s", path, e)
+            return False
+        logger.info("Saved the full-text index to %s (%d bytes).", path, len(data))
+        return True
+
+    # --- what the index holds -----------------------------------------------
+
+    def account_ids(self) -> set[str]:
+        """Every mailbox the index holds anything of."""
+        return {
+            row[0]
+            for row in self.db.execute(
+                "SELECT account_id FROM accounts UNION SELECT account_id FROM folders "
+                "UNION SELECT DISTINCT account_id FROM docs"
+            )
+        }
+
+    def begin_account(self, account_id: str, print_: str) -> None:
+        """Start a round on a mailbox; one whose server or login changed starts over."""
+        row = self.db.execute(
+            "SELECT fingerprint FROM accounts WHERE account_id = ?", (account_id,)
+        ).fetchone()
+        if row is not None and row[0] == print_:
+            return
+        if row is not None:
+            logger.info("Mailbox %s now points elsewhere: indexing it again.", account_id)
+            self.drop_account(account_id)
+        self.db.execute(
+            "INSERT INTO accounts (account_id, fingerprint) VALUES (?, ?)",
+            (account_id, print_),
+        )
+        self.db.commit()
+        self.dirty = True
+
+    def finish_account(self, account_id: str, *, error: str = "", backlog: int = 0) -> None:
+        if error:
+            self.db.execute(
+                "UPDATE accounts SET error = ? WHERE account_id = ?", (error, account_id)
+            )
+        else:
+            self.db.execute(
+                "UPDATE accounts SET error = '', backlog = ?, synced_at = ? "
+                "WHERE account_id = ?",
+                (backlog, time.time(), account_id),
+            )
+        self.db.commit()
+
+    def drop_account(self, account_id: str) -> int:
+        removed = self._delete_docs("account_id = ?", (account_id,))
+        self.db.execute("DELETE FROM folders WHERE account_id = ?", (account_id,))
+        self.db.execute("DELETE FROM accounts WHERE account_id = ?", (account_id,))
+        self.db.commit()
+        self.dirty = True
+        return removed
+
+    def forget_except(self, keep: set[str]) -> int:
+        """Drop every mailbox not in ``keep``; returns how many were dropped."""
+        gone = self.account_ids() - keep
+        for account_id in gone:
+            self.drop_account(account_id)
+        return len(gone)
+
+    def folder_uidvalidity(self, account_id: str, raw: str) -> int | None:
+        row = self.db.execute(
+            "SELECT uidvalidity FROM folders WHERE account_id = ? AND raw = ?",
+            (account_id, raw),
+        ).fetchone()
+        return None if row is None else int(row[0])
+
+    def set_folder(self, account_id: str, folder: FolderInfo, uidvalidity: int) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO folders (account_id, raw, name, role, uidvalidity) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (account_id, folder.raw_name, folder.name, folder.role, uidvalidity),
+        )
+        self.db.commit()
+
+    def drop_folder(self, account_id: str, raw: str) -> int:
+        removed = self._delete_docs("account_id = ? AND folder = ?", (account_id, raw))
+        self.db.execute(
+            "DELETE FROM folders WHERE account_id = ? AND raw = ?", (account_id, raw)
+        )
+        self.db.commit()
+        self.dirty = True
+        return removed
+
+    def keep_folders(self, account_id: str, raws: set[str]) -> int:
+        """Drop the folders of a mailbox that are no longer indexed."""
+        held = {
+            row[0]
+            for row in self.db.execute(
+                "SELECT raw FROM folders WHERE account_id = ?", (account_id,)
+            )
+        }
+        held |= {
+            row[0]
+            for row in self.db.execute(
+                "SELECT DISTINCT folder FROM docs WHERE account_id = ?", (account_id,)
+            )
+        }
+        return sum(self.drop_folder(account_id, raw) for raw in held - raws)
+
+    def indexed_uids(self, account_id: str, raw: str) -> set[int]:
+        return {
+            row[0]
+            for row in self.db.execute(
+                "SELECT uid FROM docs WHERE account_id = ? AND folder = ?", (account_id, raw)
+            )
+        }
+
+    def remove(self, account_id: str, raw: str, uids: set[int]) -> int:
+        removed = 0
+        ordered = sorted(uids)
+        for start in range(0, len(ordered), 500):
+            chunk = ordered[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            removed += self._delete_docs(
+                f"account_id = ? AND folder = ? AND uid IN ({marks})",
+                (account_id, raw, *chunk),
+            )
+        self.db.commit()
+        if removed:
+            self.dirty = True
+        return removed
+
+    def add(self, account_id: str, raw: str, documents: list[Document]) -> int:
+        added = 0
+        for document in documents:
+            cursor = self.db.execute(
+                "INSERT OR IGNORE INTO docs (account_id, folder, uid, date, subject, "
+                "sender, message_id, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    account_id,
+                    raw,
+                    document.uid,
+                    document.date,
+                    document.subject,
+                    document.sender,
+                    document.message_id,
+                    document.size,
+                ),
+            )
+            if not cursor.rowcount:
+                continue
+            self.db.execute(
+                "INSERT INTO fts (rowid, subject, sender, recipients, body, attachments) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    cursor.lastrowid,
+                    document.subject,
+                    document.sender,
+                    document.recipients,
+                    document.body,
+                    document.attachments,
+                ),
+            )
+            added += 1
+        self.db.commit()
+        if added:
+            self.dirty = True
+        return added
+
+    def _delete_docs(self, where: str, params: tuple[Any, ...]) -> int:
+        ids = [row[0] for row in self.db.execute(f"SELECT id FROM docs WHERE {where}", params)]
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            self.db.execute(f"DELETE FROM fts WHERE rowid IN ({marks})", chunk)
+            self.db.execute(f"DELETE FROM docs WHERE id IN ({marks})", chunk)
+        return len(ids)
+
+    # --- reading ------------------------------------------------------------
+
+    def status(self, account_id: str) -> dict[str, Any] | None:
+        """Where the index of one mailbox stands, for the UI and the tools."""
+        row = self.db.execute(
+            "SELECT synced_at, error, backlog FROM accounts WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        count = self.db.execute(
+            "SELECT count(*) FROM docs WHERE account_id = ?", (account_id,)
+        ).fetchone()[0]
+        return {
+            "messages": int(count),
+            "synced_at": float(row[0] or 0),
+            "error": row[1] or "",
+            "backlog": int(row[2] or 0),
+        }
+
+    def size_bytes(self) -> int:
+        pages = self.db.execute("PRAGMA page_count").fetchone()[0]
+        size = self.db.execute("PRAGMA page_size").fetchone()[0]
+        return int(pages) * int(size)
+
+    def matching_folders(self, account_ids: list[str], folder: str) -> list[tuple[str, str]]:
+        """``(account_id, raw)`` of the indexed folders a name or role designates."""
+        wanted = folder.strip()
+        lowered = wanted.casefold()
+        out: list[tuple[str, str]] = []
+        marks = ",".join("?" * len(account_ids))
+        for account_id, raw, name, role in self.db.execute(
+            f"SELECT account_id, raw, name, role FROM folders WHERE account_id IN ({marks})",
+            account_ids,
+        ):
+            if (
+                raw == wanted
+                or name.casefold() == lowered
+                or (role and role == lowered)
+                or (lowered == "inbox" and raw.upper() == "INBOX")
+            ):
+                out.append((account_id, raw))
+        return out
+
+    def search(
+        self,
+        query: str,
+        account_ids: list[str],
+        *,
+        folder: str | None = None,
+        since: float | None = None,
+        before: float | None = None,
+        limit: int = 20,
+        newest_first: bool = False,
+    ) -> tuple[list[Hit], int]:
+        """``(hits, total)`` for a query over some mailboxes."""
+        if not account_ids:
+            return [], 0
+        expression = fts_query(query)
+        where = [f"d.account_id IN ({','.join('?' * len(account_ids))})"]
+        params: list[Any] = [*account_ids]
+        if folder:
+            pairs = self.matching_folders(account_ids, folder)
+            if not pairs:
+                return [], 0
+            where.append(
+                "(" + " OR ".join("(d.account_id = ? AND d.folder = ?)" for _ in pairs) + ")"
+            )
+            for pair in pairs:
+                params.extend(pair)
+        if since is not None:
+            where.append("d.date >= ?")
+            params.append(since)
+        if before is not None:
+            where.append("d.date < ?")
+            params.append(before)
+        clause = " AND ".join(where)
+        weights = ", ".join(str(weight) for weight in WEIGHTS)
+        order = "d.date DESC" if newest_first else f"bm25(fts, {weights})"
+        # CROSS JOIN keeps the FTS lookup outermost: left to itself, SQLite
+        # may walk every message of the mailbox and test each one instead.
+        # The excerpts are cut afterwards, for the rows kept only: in the
+        # sorted query they would be cut for every match.
+        try:
+            total = self.db.execute(
+                f"SELECT count(*) FROM fts CROSS JOIN docs d ON d.id = fts.rowid "
+                f"WHERE fts MATCH ? AND {clause}",
+                [expression, *params],
+            ).fetchone()[0]
+            rows = self.db.execute(
+                "SELECT d.id, d.account_id, coalesce(f.name, d.folder), d.uid, "
+                "d.subject, d.sender, d.date "
+                "FROM fts CROSS JOIN docs d ON d.id = fts.rowid "
+                "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+                f"WHERE fts MATCH ? AND {clause} ORDER BY {order} LIMIT ?",
+                [expression, *params, max(0, limit)],
+            ).fetchall()
+            hits = []
+            for row in rows:
+                excerpt = self.db.execute(
+                    "SELECT snippet(fts, 3, '**', '**', '…', 24) FROM fts "
+                    "WHERE fts MATCH ? AND rowid = ?",
+                    (expression, row[0]),
+                ).fetchone()
+                hits.append(
+                    Hit(
+                        account_id=row[1],
+                        folder=row[2],
+                        uid=int(row[3]),
+                        subject=row[4],
+                        sender=row[5],
+                        date=row[6],
+                        excerpt=(excerpt[0] if excerpt else "") or "",
+                    )
+                )
+        except sqlite3.OperationalError as e:
+            raise QueryError(f"That query cannot be run: {e}.") from e
+        return hits, int(total)
+
+
+def _write_sealed(path: Path, key: bytes, data: bytes) -> None:
+    """Seal and write atomically, readable by the gateway's user only."""
+    blob = seal(key, data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(blob)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------------------
+# Keeping it current
+# ---------------------------------------------------------------------------
+
+
+def indexed_folders(folders: list[FolderInfo], account: MailAccount) -> list[FolderInfo]:
+    """The folders worth indexing: all mail once, never Trash or Junk.
+
+    A server with an "All Mail" folder (Gmail) holds every message there once,
+    so that folder alone is indexed; anywhere else, every selectable folder but
+    Trash, Junk and the virtual "Flagged" view.
+    """
+    selectable = [folder for folder in folders if folder.selectable]
+    every = [folder for folder in selectable if folder.role == "all"]
+    if every:
+        return every[:1]
+    overridden = {
+        name.casefold()
+        for name in (account.trash_folder, account.junk_folder)
+        if name
+    }
+    return [
+        folder
+        for folder in selectable
+        if folder.role not in SKIPPED_ROLES and folder.name.casefold() not in overridden
+    ]
+
+
+class Indexer:
+    """Runs the index rounds in the background for the web gateway."""
+
+    def __init__(
+        self,
+        index: MailIndex,
+        accounts: Callable[[], list[MailAccount]],
+        *,
+        interval: float = DEFAULT_INTERVAL,
+        client_factory: Callable[[MailAccount], ImapClient] = ImapClient,
+    ):
+        self.index = index
+        self._accounts = accounts
+        self.interval = max(30.0, float(interval))
+        self._client_factory = client_factory
+        self._wake = asyncio.Event()
+        self._task: asyncio.Task | None = None
+
+    def wake(self) -> None:
+        """Run a round now: a mailbox was added, changed or removed."""
+        self._wake.set()
+
+    async def start(self) -> None:
+        if self._task is not None or not self.index.available:
+            return
+        if not self.index.loaded:
+            await self.index.load()
+        self._wake = asyncio.Event()
+        self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        await self.index.save(force=True)
+
+    async def _run(self) -> None:
+        while True:
+            more = False
+            try:
+                more = await self.run_once()
+                await self.index.save()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Index round failed; trying again later")
+            if more:
+                await asyncio.sleep(0)
+                continue
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout=self.interval)
+            self._wake.clear()
+
+    async def run_once(self) -> bool:
+        """One round over every indexed mailbox; True while some have mail left."""
+        wanted: dict[str, MailAccount] = {}
+        for account in self._accounts():
+            if account.index:
+                wanted[account.account_id] = account
+        if self.index.forget_except(set(wanted)):
+            # A mailbox left the index: its mail must not stay on disk.
+            await self.index.save(force=True)
+        more = False
+        for account in wanted.values():
+            if await self.sync_account(account):
+                more = True
+        return more
+
+    async def sync_account(self, account: MailAccount, budget: int = ROUND) -> bool:
+        """Bring one mailbox up to date, fetching at most ``budget`` messages."""
+        index = self.index
+        index.begin_account(account.account_id, fingerprint(account))
+        client = self._client_factory(account)
+        backlog = 0
+        try:
+            folders = indexed_folders(await client.list_folders(refresh=True), account)
+            index.keep_folders(account.account_id, {folder.raw_name for folder in folders})
+            for folder in folders:
+                fetched, left = await self._sync_folder(client, account, folder, budget)
+                budget -= fetched
+                backlog += left
+        except (ImapError, OSError) as e:
+            detail = getattr(e, "message", "") or str(e)
+            logger.warning("Indexing %s failed: %s", account.address, detail)
+            index.finish_account(account.account_id, error=detail)
+            return False
+        finally:
+            with contextlib.suppress(Exception):
+                await client.close()
+        index.finish_account(account.account_id, backlog=backlog)
+        return backlog > 0
+
+    async def _sync_folder(
+        self, client: ImapClient, account: MailAccount, folder: FolderInfo, budget: int
+    ) -> tuple[int, int]:
+        """``(fetched, still missing)`` for one folder."""
+        index = self.index
+        account_id, raw = account.account_id, folder.raw_name
+        uidvalidity, uids = await client.folder_uids(raw)
+        known = index.folder_uidvalidity(account_id, raw)
+        if known and uidvalidity and known != uidvalidity:
+            logger.info("%s in %s was renumbered: indexing it again.", folder.name, account.address)
+            index.drop_folder(account_id, raw)
+        index.set_folder(account_id, folder, uidvalidity)
+        present = set(uids)
+        indexed = index.indexed_uids(account_id, raw)
+        index.remove(account_id, raw, indexed - present)
+        missing = sorted(present - indexed, reverse=True)  # newest first
+        todo = missing[: max(0, budget)]
+        for start in range(0, len(todo), BATCH):
+            batch = todo[start : start + BATCH]
+            items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
+            documents = await asyncio.to_thread(_documents, items)
+            index.add(account_id, raw, documents)
+        return len(todo), len(missing) - len(todo)
