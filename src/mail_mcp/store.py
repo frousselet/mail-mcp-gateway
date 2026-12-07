@@ -62,31 +62,50 @@ class StoreKeyError(RuntimeError):
     """The encryption key cannot be found or used; starting would lose secrets."""
 
 
+@dataclass(frozen=True)
+class _Key:
+    """A Fernet key, and its 32 raw bytes (signing key, then encryption key).
+
+    The raw bytes are kept here, from the key itself, because other keys are
+    derived from them: the Fernet object does not expose them (its private
+    attributes went away when cryptography moved Fernet to Rust).
+    """
+
+    fernet: Fernet
+    material: bytes
+
+
+def _key(token: bytes | str) -> _Key:
+    """The key from its base64 form; ValueError or TypeError if it is not one."""
+    fernet = Fernet(token)  # validates the format and the length
+    return _Key(fernet, base64.urlsafe_b64decode(token))
+
+
 @dataclass
 class _Keys:
     """The key that seals new secrets, and older ones still able to open them."""
 
-    primary: Fernet
-    fallbacks: list[Fernet]
+    primary: _Key
+    fallbacks: list[_Key]
     # A key file left on the data volume, removed once nothing needs it.
     legacy_file: Path | None
     where: str
 
 
-def _fernet_from_passphrase(passphrase: str, salt: bytes) -> Fernet:
+def _fernet_from_passphrase(passphrase: str, salt: bytes) -> _Key:
     kdf = Scrypt(salt=salt, length=32, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P)
-    return Fernet(base64.urlsafe_b64encode(kdf.derive(passphrase.encode())))
+    return _key(base64.urlsafe_b64encode(kdf.derive(passphrase.encode())))
 
 
-def _fernet_from_passphrase_sha256(passphrase: str) -> Fernet:
+def _fernet_from_passphrase_sha256(passphrase: str) -> _Key:
     """How earlier releases turned a passphrase into a key: kept only to re-seal."""
     digest = hashlib.sha256(passphrase.encode()).digest()
-    return Fernet(base64.urlsafe_b64encode(digest))
+    return _key(base64.urlsafe_b64encode(digest))
 
 
-def _read_key_file(path: Path) -> Fernet:
+def _read_key_file(path: Path) -> _Key:
     try:
-        return Fernet(path.read_bytes().strip())
+        return _key(path.read_bytes().strip())
     except (OSError, ValueError, TypeError) as e:
         raise StoreKeyError(f"The encryption key in {path} cannot be used ({e}).") from e
 
@@ -178,9 +197,10 @@ class ConnectionStore:
         ):
             self._data.setdefault(key, {})
         keys = self._resolve_keys()
-        self._fernet = keys.primary
+        self._key = keys.primary
+        self._fernet = keys.primary.fernet
         self._fallbacks = list(keys.fallbacks)
-        self._crypto = MultiFernet([keys.primary, *keys.fallbacks])
+        self._crypto = MultiFernet([key.fernet for key in (keys.primary, *keys.fallbacks)])
         self.key_location = keys.where
         if self._reseal(keys) and keys.legacy_file is not None:
             self._retire_key_file(keys.legacy_file)
@@ -283,7 +303,7 @@ class ConnectionStore:
         if raw:
             try:
                 return _Keys(
-                    Fernet(raw),
+                    _key(raw),
                     [legacy] if legacy else [],
                     legacy_file,
                     "MAIL_SECRET_KEY",
@@ -308,7 +328,7 @@ class ConnectionStore:
             if legacy is not None:
                 # Same key, new place: nothing to re-encrypt.
                 _write_key_file(path, legacy_path.read_bytes().strip())
-                if _read_key_file(path)._signing_key != legacy._signing_key:
+                if _read_key_file(path).material != legacy.material:
                     raise StoreKeyError(f"Could not copy the encryption key to {path}.")
                 logger.warning(
                     "Moved the encryption key from %s to %s.", legacy_path, path
@@ -324,13 +344,13 @@ class ConnectionStore:
             key = Fernet.generate_key()
             _write_key_file(path, key)
             logger.info("Generated an encryption key at %s.", path)
-            return _Keys(Fernet(key), [], None, str(path))
+            return _Keys(_key(key), [], None, str(path))
 
         # Neither is set: the key lives beside the secrets, as in earlier releases.
         if legacy is None:
             key = Fernet.generate_key()
             _write_key_file(self._path.with_name(LEGACY_KEY_NAME), key)
-            legacy = Fernet(key)
+            legacy = _key(key)
         logger.warning(
             "The encryption key is stored at %s, next to the secrets it protects: "
             "anyone with a copy of that directory, a backup for instance, can read "
@@ -376,7 +396,7 @@ class ConnectionStore:
             if not token:
                 continue
             try:
-                keys.primary.decrypt(token.encode())
+                keys.primary.fernet.decrypt(token.encode())
                 continue
             except InvalidToken:
                 pass
@@ -431,8 +451,7 @@ class ConnectionStore:
         the mailbox passwords survive. It is a separate value, not the key
         itself: signing cookies and encrypting credentials are different jobs.
         """
-        material = self._fernet._signing_key + self._fernet._encryption_key
-        return hmac.new(material, b"mail-mcp session cookie", hashlib.sha256).hexdigest()
+        return hmac.new(self._key.material, b"mail-mcp session cookie", hashlib.sha256).hexdigest()
 
     def derived_keys(self, purpose: bytes) -> list[bytes]:
         """32-byte keys for ``purpose``: from the current key, then older ones.
@@ -442,10 +461,9 @@ class ConnectionStore:
         derived key reveals neither the store key nor the other derived keys.
         """
         out: list[bytes] = []
-        for fernet in [self._fernet, *self._fallbacks]:
-            material = fernet._signing_key + fernet._encryption_key
+        for key in [self._key, *self._fallbacks]:
             hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=purpose)
-            out.append(hkdf.derive(material))
+            out.append(hkdf.derive(key.material))
         return out
 
     @property
