@@ -464,7 +464,8 @@ th.num { text-align: right; }
 .axis-ends { justify-content: space-between; }
 
 /* Weekday by hour: one hue, lighter to darker. */
-.heat { border-collapse: separate; border-spacing: 2px; table-layout: fixed; min-width: 21rem; }
+.heat { border-collapse: separate; border-spacing: 2px; table-layout: fixed; }
+@media (max-width: 26rem) { .heat { border-spacing: 1px; } .heat tbody th { width: 2.2rem; } }
 table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
 .heat thead th { font-weight: 400; font-variant-numeric: tabular-nums; }
 .heat tbody th { width: 2.6rem; font-size: var(--t-xs); color: var(--ink-2); font-weight: 400; }
@@ -615,6 +616,9 @@ a.strong { font-weight: 700; }
 .filters .field { margin: 0; flex: 1 1 9rem; }
 .filters .field-narrow { flex: 0 1 6rem; }
 .filters .actions { align-self: center; }
+/* One setting and its button, side by side. */
+.setting { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; margin: var(--s5) 0 var(--s2); }
+.setting .field { margin: 0; flex: 0 1 14rem; }
 .secret {
   display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap;
   background: var(--sheet-2); border: 1px solid var(--rule); border-radius: var(--r-field); padding: var(--s2) var(--s3);

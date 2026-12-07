@@ -2016,10 +2016,10 @@ def _activity_log_section(system: dict[str, Any], now: float) -> str:
   <p>Every tool call agents make is recorded for its user: what ran, on which
   mailbox, and how it went. Calls older than the duration below are deleted.</p>
   <dl class="facts">{facts_html}</dl>
-  <form method="post" action="/admin/activity" class="form-foot">
-    <label class="field field-narrow" for="retention">Keep calls for<select id="retention"
+  <form method="post" action="/admin/activity" class="setting">
+    <label class="field" for="retention">Keep calls for<select id="retention"
       name="retention">{_option_list(RETENTION_OPTIONS, retention)}</select></label>
-    <div class="actions"><button type="submit" data-busy="Saving">Save</button></div>
+    <button type="submit" data-busy="Saving">Save</button>
   </form>
   <p class="muted small-text">A shorter duration deletes the older calls at once,
   after you confirm. None records nothing and deletes the log. Forever lets the
