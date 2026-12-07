@@ -29,6 +29,9 @@ PRODUCT = "Mail MCP Gateway"
 
 # The anti-forgery token of the request being rendered, set by the web app.
 CSRF_TOKEN: contextvars.ContextVar[str] = contextvars.ContextVar("csrf_token", default="")
+# Whether the signed-in user owns the gateway, set by the web app: the
+# masthead links to the admin pages for them only.
+IS_ADMIN: contextvars.ContextVar[bool] = contextvars.ContextVar("is_admin", default=False)
 _POST_FORM_RE = re.compile(r'(<form\b[^>]*\bmethod="post"[^>]*>)', re.IGNORECASE)
 
 
@@ -123,6 +126,7 @@ def _masthead(email: str = "", current: str = "") -> str:
     {link("/connectors", "Connectors", "connectors")}
     {link("/logs", "Activity", "logs")}
     {link("/account", "Passkeys", "account")}
+    {link("/admin", "Admin", "admin") if IS_ADMIN.get() else ""}
   </nav>
   <div class="who">
     <span class="who-email">{esc(email)}</span>
@@ -435,7 +439,11 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         + _meta([("CalDAV", calendar["url"]), ("Timezone", calendar["timezone"])])
         + "</td>"
         f'<td><span class="label">Access</span>{access_badge(calendar["read_only"])}</td>'
-        f'<td><div class="actions"><form method="get" action="/calendars/remove">'
+        '<td><div class="actions">'
+        f'<a class="btn small secondary" href="/calendars/edit?connection_id='
+        f'{esc(connection["connection_id"])}&amp;calendar_id={esc(calendar["account_id"])}">'
+        "Edit</a>"
+        f'<form method="get" action="/calendars/remove">'
         f'{_hidden({"connection_id": connection["connection_id"], "calendar_id": calendar["account_id"]})}'
         '<button class="small danger">Remove</button></form></div></td>'
         "</tr>"
@@ -500,12 +508,40 @@ def _connector_card(connection: dict[str, Any]) -> str:
     <a class="btn small" href="/connections/{connection_id}">Add a mailbox</a>
     <a class="btn small secondary" href="/connections/{connection_id}/calendar">Add a calendar</a>
     <a class="btn small secondary" href="/connections/{connection_id}/credentials">Connection details</a>
+    <a class="btn small secondary" href="/connections/{connection_id}/rename">Rename</a>
     <form method="get" action="/connections/remove" class="push">
       {_hidden({"connection_id": connection["connection_id"]})}
       <button class="small danger">Delete connector</button>
     </form>
   </div>
 </section>"""
+
+
+def rename_connector_page(connection: dict[str, Any], error: str = "") -> str:
+    """Give a connector a new name; nothing else about it changes."""
+    current = connection["label"] or "Connector"
+    body = f"""
+{_header("Rename a connector")}
+<p class="lead">Current name: <strong>{esc(current)}</strong></p>
+{_notice(error, "error")}
+<form method="post" action="/connections/{esc(connection['connection_id'])}/rename">
+  <div class="sheet">
+    <label class="field" for="label">New name<span class="hint">The agent keeps its
+      credentials and its access. Entries already in the activity log keep the old name.</span>
+      <input id="label" name="label" required autocomplete="off"
+        value="{esc(connection['label'])}"></label>
+  </div>
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" data-busy="Renaming">Rename connector</button>
+      <a class="btn secondary" href="/connectors">Cancel</a>
+    </div>
+  </div>
+</form>
+"""
+    return page(
+        body, title="Rename a connector", email=connection.get("email", ""), current="connectors"
+    )
 
 
 def _new_connector_form() -> str:
@@ -1206,27 +1242,61 @@ def mailbox_form_page(
 
 
 def calendar_form_page(
-    connection: dict[str, Any], error: str = "", values: dict[str, Any] | None = None
+    connection: dict[str, Any],
+    error: str = "",
+    values: dict[str, Any] | None = None,
+    *,
+    editing: str = "",
 ) -> str:
-    lost_password = (
-        '<p class="muted">Your password was not kept, so type it again. Everything '
-        "else is as you left it.</p>"
-        if error and values
-        else ""
-    )
+    """Attach a calendar account, or change one (``editing`` is its id).
+
+    Same rules as the mailbox form: everything typed survives a failed
+    attempt but the password, and when editing an empty password field keeps
+    the stored one.
+    """
+    title = "Edit a calendar" if editing else "Add a calendar"
+    if editing:
+        lost_password = ""
+        action = "/calendars/update"
+        ids = (
+            f'<input type="hidden" id="connection_id" name="connection_id" '
+            f'value="{esc(connection["connection_id"])}">'
+            f'<input type="hidden" id="calendar_id" name="calendar_id" value="{esc(editing)}">'
+        )
+        secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
+        secret_required = ""
+        submit = "Save changes"
+        saved_note = (
+            "The changes are saved only once the server has answered with them. "
+            "The agent uses the new settings from its next call."
+        )
+    else:
+        lost_password = (
+            '<p class="muted">Your password was not kept, so type it again. Everything '
+            "else is as you left it.</p>"
+            if error and values
+            else ""
+        )
+        action = f"/connections/{connection['connection_id']}/calendars"
+        ids = ""
+        secret_hint = ""
+        secret_required = " required"
+        submit = "Add calendar"
+        saved_note = "The calendar is saved only once the server has answered."
     body = f"""
-{_header("Add a calendar")}
+{_header(title)}
 <p class="lead">Connector: <strong>{esc(connection['label'])}</strong></p>
 {_notice(error, "error")}{lost_password}
-<form method="post" action="/connections/{esc(connection['connection_id'])}/calendars">
+<form method="post" action="{esc(action)}">
+  {ids}
   <div class="sheet">
     <h2>Account</h2>
     <label class="field" for="address">Account address<span class="hint">The account the
       calendars belong to.</span>
       <input id="address" name="address" type="email" required autocomplete="email"
         placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
-    <label class="field" for="secret">Password<input id="secret" name="secret" type="password"
-      required autocomplete="off"></label>
+    <label class="field" for="secret">Password{secret_hint}<input id="secret" name="secret"
+      type="password"{secret_required} autocomplete="off"></label>
     <p class="note">Apple iCloud needs an <strong>app-specific password</strong>
       (appleid.apple.com &rarr; Sign-In and Security), not your Apple ID password.
       The server address is known for iCloud, Fastmail and Google.</p>
@@ -1268,14 +1338,15 @@ def calendar_form_page(
 
   <div class="form-foot">
     <div class="actions">
-      <button type="submit" data-busy="Checking and saving">Add calendar</button>
+      <button type="submit" data-busy="Checking and saving">{submit}</button>
       <button type="button" class="secondary" data-action="test-calendar">Test connection</button>
+      {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
     </div>
-    <p class="muted">The calendar is saved only once the server has answered.</p>
+    <p class="muted">{saved_note}</p>
   </div>
 </form>
 """
-    return page(body, title="Add a calendar", email=connection.get("email", ""), current="connectors")
+    return page(body, title=title, email=connection.get("email", ""), current="connectors")
 
 
 # ---------------------------------------------------------------------------
@@ -1415,3 +1486,553 @@ answer what was sent and to whom. Message bodies, attachments and credentials
 never are.</p>
 """
     return page(body, title="Activity", email=email, current="logs")
+
+
+# ---------------------------------------------------------------------------
+# Administration
+# ---------------------------------------------------------------------------
+
+
+def not_found_page(email: str = "") -> str:
+    body = f"""
+{_header("Page not found")}
+<div class="sheet">
+  <p>There is nothing at this address, or it is not open to your account.</p>
+  <p><a href="/">Back to the dashboard</a></p>
+</div>
+"""
+    return page(body, title="Page not found", email=email)
+
+
+def _number(value: int | None) -> str:
+    return f"{value:,}" if value is not None else ""
+
+
+def _size(octets: int | None) -> str:
+    """A size in binary units: IMAP quotas count in blocks of 1,024 bytes."""
+    if octets is None:
+        return ""
+    value = float(octets)
+    for unit in ("bytes", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{value:,.0f} {unit}" if unit == "bytes" else f"{value:,.1f} {unit}"
+        value /= 1024
+    return ""  # pragma: no cover
+
+
+def _ago(stamp: float, now: float, never: str = "Never") -> str:
+    """How long ago, with the exact UTC time on hover."""
+    from mail_mcp.activity import humanise_age
+
+    if not stamp:
+        return esc(never)
+    return f'<time title="{esc(_utc(stamp))}">{esc(humanise_age(stamp, now))}</time>'
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.0f} s"
+    minutes = seconds / 60
+    if minutes < 60:
+        return f"{minutes:.0f} min"
+    return f"{minutes / 60:.1f} h"
+
+
+def _date(stamp: float) -> str:
+    import time as _time
+
+    return _time.strftime("%Y-%m-%d", _time.gmtime(stamp)) if stamp else ""
+
+
+SIGNUP_STATES = {
+    "closed": (
+        "Closed",
+        "good",
+        "Only the accounts listed here can sign in. To let someone else create "
+        "an account, set MAIL_OPEN_REGISTRATION=1 and MAIL_ONBOARD_CODE in the "
+        "deployment, then give them the code.",
+    ),
+    "invite": (
+        "Open with an invite code",
+        "attn",
+        "Anyone who has the invite code set in MAIL_ONBOARD_CODE can create an "
+        "account. Remove MAIL_OPEN_REGISTRATION to close sign-up again.",
+    ),
+    "open": (
+        "Open to anyone",
+        "bad",
+        "Anyone who can reach this gateway can create an account on it. Set "
+        "MAIL_ONBOARD_CODE to require an invite code, or remove "
+        "MAIL_OPEN_REGISTRATION.",
+    ),
+}
+
+
+def _env_names(text: str) -> str:
+    """Escape a sentence, then set the environment variables it names as code."""
+    return re.sub(r"(MAIL_[A-Z_]+(?:=1)?)", r"<code>\1</code>", esc(text))
+
+
+def _user_messages(user: dict[str, Any]) -> str:
+    """The messages cell of a user: a figure, or why there is none yet."""
+    if user["messages"] is not None:
+        text = _number(user["messages"])
+        if user["counted"] < len(user["mailboxes"]):
+            text += (
+                f'<span class="block muted small-text">{user["counted"]} of '
+                f'{len(user["mailboxes"])} mailboxes</span>'
+            )
+        return text
+    if not user["mailboxes"]:
+        return '<span class="muted">No mailbox</span>'
+    if user["counting"]:
+        return _badge("Counting", "idle")
+    return _badge("Not counted", "attn")
+
+
+def _counting_status(counting: bool) -> str:
+    if not counting:
+        return ""
+    return (
+        '<p class="status status-busy" role="status" data-poll="/admin/counts">'
+        "Counting the messages on the mail servers. The figures update when it is done.</p>"
+    )
+
+
+def admin_page(
+    email: str,
+    *,
+    me: str,
+    users: list[dict[str, Any]],
+    index: dict[str, Any],
+    signup: str,
+    now: float,
+    notice: str = "",
+) -> str:
+    """Every account on the gateway, the mail they hold, and the index."""
+    mailboxes = sum(len(user["mailboxes"]) for user in users)
+    calendars = sum(len(user["calendars"]) for user in users)
+    counted = [user["messages"] for user in users if user["messages"] is not None]
+    counted_boxes = sum(user["counted"] for user in users)
+    counting = any(user["counting"] for user in users)
+    calls = sum(user["calls_7d"] for user in users)
+    failed = sum(user["failed_7d"] for user in users)
+    signup_label, signup_kind, signup_text = SIGNUP_STATES[signup]
+
+    if counted:
+        messages_value = _number(sum(counted))
+        messages_note = f"in {counted_boxes} of {_plural(mailboxes, 'mailbox', 'mailboxes')}"
+    elif counting:
+        messages_value, messages_note = "Counting", "on the mail servers"
+    else:
+        messages_value, messages_note = "None", "no mailbox counted"
+
+    if not index.get("enabled"):
+        indexed_value, indexed_note = "Off", "the index is not running"
+    elif not index["available"]:
+        indexed_value, indexed_note = "Unavailable", index["problem"]
+    else:
+        indexed_value = _number(index["messages"])
+        indexed_note = f"in {_plural(len(index['mailboxes']), 'mailbox', 'mailboxes')}"
+        if index["backlog"]:
+            indexed_note += f", {_number(index['backlog'])} still to read"
+
+    kpis = "".join(
+        [
+            _kpi("Users", str(len(users)), f"Sign-up {signup_label.lower()}"),
+            _kpi("Mailboxes", str(mailboxes), _plural(calendars, "calendar")),
+            _kpi("Messages", messages_value, messages_note),
+            _kpi("Indexed messages", indexed_value, indexed_note),
+            _kpi("Calls, last 7 days", _number(calls), f"{failed} failed or refused"),
+        ]
+    )
+
+    rows = []
+    for user in users:
+        badges = (_badge("Owner", "default") if user["is_owner"] else "") + (
+            _badge("You", "idle") if user["user_id"] == me else ""
+        )
+        rows.append(
+            "<tr>"
+            f'<td><span class="label">User</span><a class="strong" href="/admin/users/'
+            f'{esc(user["user_id"])}">{esc(user["email"])}</a>'
+            f'<span class="tags">{badges}</span></td>'
+            f'<td><span class="label">Added</span>{esc(_date(user["created_at"]))}</td>'
+            f'<td><span class="label">Last sign-in</span>{_ago(user["last_sign_in"], now)}</td>'
+            f'<td class="num"><span class="label">Connectors</span>{len(user["connectors"])}</td>'
+            f'<td class="num"><span class="label">Mailboxes</span>{len(user["mailboxes"])}</td>'
+            f'<td class="num"><span class="label">Messages</span>{_user_messages(user)}</td>'
+            f'<td class="num"><span class="label">Calls, 7 days</span>{_number(user["calls_7d"])}'
+            + (
+                f'<span class="block muted small-text">{user["failed_7d"]} failed</span>'
+                if user["failed_7d"]
+                else ""
+            )
+            + "</td>"
+            f'<td><div class="actions"><a class="btn small secondary" href="/admin/users/'
+            f'{esc(user["user_id"])}">Manage</a></div></td>'
+            "</tr>"
+        )
+    users_table = (
+        '<div class="table-wrap"><table class="stack register">'
+        '<caption class="sr-only">Accounts on this gateway</caption>'
+        '<thead><tr><th scope="col">User</th><th scope="col">Added</th>'
+        '<th scope="col">Last sign-in</th><th scope="col" class="num">Connectors</th>'
+        '<th scope="col" class="num">Mailboxes</th><th scope="col" class="num">Messages</th>'
+        '<th scope="col" class="num">Calls, 7 days</th>'
+        '<th scope="col"><span class="sr-only">Actions</span></th>'
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+    body = f"""
+{_header("Administration")}
+{_notice(notice, "ok")}
+<dl class="figures" aria-label="Key figures">{kpis}</dl>
+
+<section class="sheet" aria-labelledby="users">
+  <div class="sheet-head">
+    <h2 id="users">Users</h2>
+    <form method="post" action="/admin/count">
+      <button class="small secondary" data-busy="Starting">Count messages again</button>
+    </form>
+  </div>
+  {users_table}
+  {_counting_status(counting)}
+  <p class="muted small-text">Messages are counted on each mail server, in every
+  folder but virtual ones such as Gmail's All Mail and Starred, which repeat mail
+  stored elsewhere. Counts are kept for an hour.</p>
+</section>
+
+{_index_section(index, now)}
+
+<section class="sheet" aria-labelledby="signup">
+  <div class="sheet-head"><h2 id="signup">Sign-up</h2>{_badge(signup_label, signup_kind)}</div>
+  <p>{_env_names(signup_text)}</p>
+</section>
+"""
+    return page(body, title="Administration", wide=True, email=email, current="admin")
+
+
+def _index_section(index: dict[str, Any], now: float) -> str:
+    if not index.get("enabled"):
+        return ""
+    boxes = index["mailboxes"]
+    if not index["available"]:
+        state = _badge("Unavailable", "bad")
+    elif not boxes:
+        state = _badge("No mailbox indexed", "idle")
+    elif index["running"]:
+        state = _badge("Updating", "default")
+    elif index["failing"]:
+        state = _badge(f"{index['failing']} failing", "bad")
+    elif index["backlog"] or index["waiting"]:
+        state = _badge("Still reading", "attn")
+    else:
+        state = _badge("Up to date", "good")
+
+    if index["snapshot_bytes"] is not None:
+        snapshot = (
+            f'{esc(_size(index["snapshot_bytes"]))}, written {_ago(index["saved_at"], now)}'
+        )
+    else:
+        snapshot = "Not written yet"
+    last_round = (
+        f'{_ago(index["round_finished_at"], now)}, took {esc(_duration(index["round_seconds"]))}'
+        if index["round_finished_at"]
+        else "Not yet"
+    )
+    facts = [
+        ("Messages indexed", esc(_number(index["messages"]))),
+        ("Still to read", esc(_number(index["backlog"]))),
+        ("Size in memory", esc(_size(index["memory_bytes"]))),
+        ("Encrypted file", snapshot),
+        ("Changes not yet written", "Yes, within the hour" if index["unsaved"] else "No"),
+        ("Last round", last_round),
+        ("Round every", esc(_duration(index["interval"])) if index["interval"] else ""),
+        ("Attached files read at once", esc(index["workers"]) if index["workers"] else ""),
+    ]
+    facts_html = "".join(
+        f"<div><dt>{esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts if value
+    )
+
+    rows = []
+    for box in boxes:
+        status, detail = box["status"], box["detail"]
+        if status is None:
+            badge = _badge("Waiting", "idle")
+            note = "Waiting for its first round."
+        elif status["error"]:
+            badge = _badge("Failed", "bad")
+            note = f"Last round failed: {status['error']}"
+        elif status["backlog"]:
+            badge = _badge("Reading", "attn")
+            note = ""
+        else:
+            badge = _badge("Up to date", "good")
+            note = ""
+        span = ""
+        if detail and detail["oldest"] and detail["newest"]:
+            span = f'{_date(detail["oldest"])} to {_date(detail["newest"])}'
+        rows.append(
+            "<tr>"
+            f'<td><span class="label">Mailbox</span><strong>{esc(box["address"])}</strong>'
+            f'<span class="block muted small-text">{esc(box["owner"])}'
+            f'{", with attachments" if box["attachments"] else ""}</span>'
+            + (f'<span class="block small-text">{esc(note)}</span>' if note else "")
+            + "</td>"
+            f'<td class="num"><span class="label">Messages</span>'
+            f'{esc(_number(status["messages"])) if status else ""}</td>'
+            f'<td class="num"><span class="label">Folders</span>'
+            f'{esc(detail["folders"]) if detail else ""}</td>'
+            f'<td class="num"><span class="label">Still to read</span>'
+            f'{esc(_number(status["backlog"])) if status else ""}</td>'
+            f'<td><span class="label">Dates</span>{esc(span)}</td>'
+            f'<td><span class="label">Updated</span>'
+            f'{_ago(status["synced_at"], now) if status else ""}</td>'
+            f'<td><span class="label">State</span>{badge}</td>'
+            "</tr>"
+        )
+    table = (
+        '<div class="table-wrap"><table class="stack register">'
+        '<caption class="sr-only">Indexed mailboxes</caption>'
+        '<thead><tr><th scope="col">Mailbox</th><th scope="col" class="num">Messages</th>'
+        '<th scope="col" class="num">Folders</th><th scope="col" class="num">Still to read</th>'
+        '<th scope="col">Dates</th><th scope="col">Updated</th><th scope="col">State</th>'
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        if rows
+        else '<p class="muted">No mailbox is indexed. Each user turns indexing on '
+        "for a mailbox in its settings.</p>"
+    )
+    problem = _notice(f"The index cannot run: {index['problem']}.", "error") if (
+        not index["available"]
+    ) else ""
+    action = (
+        '<form method="post" action="/admin/index/round">'
+        '<button class="small secondary" data-busy="Starting">Update the index now</button>'
+        "</form>"
+        if index["available"] and boxes
+        else ""
+    )
+    return f"""
+<section class="sheet" aria-labelledby="index">
+  <div class="sheet-head"><h2 id="index">Full-text index</h2>{state}</div>
+  {problem}
+  <dl class="facts">{facts_html}</dl>
+  {table}
+  <div class="actions form-foot">{action}
+    <p class="muted small-text">Trash and Junk are never indexed. The encrypted
+    file is written at most once an hour while mail keeps coming, and when the
+    gateway stops.</p>
+  </div>
+</section>"""
+
+
+def _storage(count: Any) -> str:
+    if count is None or count.used_kb is None:
+        return '<span class="muted">Not reported</span>'
+    used = _size(count.used_kb * 1024)
+    if not count.limit_kb:
+        return esc(used)
+    share = count.used_kb * 100 / count.limit_kb
+    return f"{esc(used)} of {esc(_size(count.limit_kb * 1024))}" + (
+        f'<span class="block muted small-text">{share:.0f}% used</span>'
+    )
+
+
+def admin_user_page(
+    email: str,
+    user: dict[str, Any],
+    *,
+    me: str,
+    now: float,
+    notice: str = "",
+) -> str:
+    """One account: what it has set up, the mail it holds, what can be done to it."""
+    badges = (_badge("Owner", "default") if user["is_owner"] else "") + (
+        _badge("You", "idle") if user["user_id"] == me else ""
+    )
+    user_id = esc(user["user_id"])
+
+    kpis = "".join(
+        [
+            _kpi("Passkeys", str(len(user["passkeys"])), "last sign-in "
+                 + _plain_ago(user["last_sign_in"], now)),
+            _kpi("Connectors", str(len(user["connectors"])), _plural(len(user["calendars"]), "calendar")),
+            _kpi("Mailboxes", str(len(user["mailboxes"])),
+                 f"{sum(1 for box in user['mailboxes'] if box['indexed'])} indexed"),
+            _kpi(
+                "Messages",
+                _number(user["messages"]) if user["messages"] is not None
+                else ("Counting" if user["counting"] else "None"),
+                f"in {user['counted']} of {_plural(len(user['mailboxes']), 'mailbox', 'mailboxes')}"
+                if user["mailboxes"] else "no mailbox",
+            ),
+            _kpi("Calls, last 7 days", _number(user["calls_7d"]),
+                 f"{user['failed_7d']} failed or refused"),
+        ]
+    )
+
+    box_rows = []
+    for box in user["mailboxes"]:
+        count = box["count"]
+        if box["counting"] and count is None:
+            total = _badge("Counting", "idle")
+            inbox = ""
+        elif count is None:
+            total, inbox = _badge("Not counted", "attn"), ""
+        elif count.error:
+            total = (
+                _badge("Failed", "bad")
+                + f'<span class="block small-text">{esc(count.error)}</span>'
+            )
+            inbox = ""
+        else:
+            total = (
+                f"{esc(_number(count.total))}"
+                f'<span class="block muted small-text">{_plural(count.folders, "folder")}, '
+                f"counted {_plain_ago(count.counted_at, now)}</span>"
+            )
+            inbox = f"{esc(_number(count.inbox))}" + (
+                f'<span class="block muted small-text">{_number(count.unseen)} unread</span>'
+            )
+        if not box["indexed"]:
+            index = '<span class="muted">Off</span>'
+        elif box["index_status"] is None:
+            index = "Waiting for its first round"
+        else:
+            index = f'{esc(_number(box["index_status"]["messages"]))} messages' + (
+                '<span class="block muted small-text">with attachments</span>'
+                if box["attachments"]
+                else ""
+            )
+        box_rows.append(
+            "<tr>"
+            f'<td><span class="label">Mailbox</span><strong>{esc(box["address"])}</strong>'
+            f'<span class="block muted small-text">{esc(box["connector"])}</span></td>'
+            f'<td><span class="label">Access</span>{access_badge(box["read_only"])}</td>'
+            f'<td class="num"><span class="label">Messages</span>{total}</td>'
+            f'<td class="num"><span class="label">Inbox</span>{inbox}</td>'
+            f'<td><span class="label">Storage</span>{_storage(count)}</td>'
+            f'<td><span class="label">Index</span>{index}</td>'
+            "</tr>"
+        )
+    mailboxes = (
+        '<div class="table-wrap"><table class="stack register">'
+        '<caption class="sr-only">Mailboxes of this user</caption>'
+        '<thead><tr><th scope="col">Mailbox</th><th scope="col">Access</th>'
+        '<th scope="col" class="num">Messages</th><th scope="col" class="num">Inbox</th>'
+        '<th scope="col">Storage</th><th scope="col">Index</th>'
+        f"</tr></thead><tbody>{''.join(box_rows)}</tbody></table></div>"
+        if box_rows
+        else '<p class="muted">No mailbox.</p>'
+    )
+
+    calendar_rows = "".join(
+        "<tr>"
+        f'<td><span class="label">Calendar account</span><strong>{esc(c["address"])}</strong>'
+        f'<span class="block muted small-text mono">{esc(c["url"])}</span></td>'
+        f'<td><span class="label">Connector</span>{esc(c["connector"])}</td>'
+        f'<td><span class="label">Access</span>{access_badge(c["read_only"])}</td>'
+        "</tr>"
+        for c in user["calendars"]
+    )
+    calendars = (
+        '<section class="sheet" aria-labelledby="calendars">'
+        '<div class="sheet-head"><h2 id="calendars">Calendars</h2></div>'
+        '<div class="table-wrap"><table class="stack register">'
+        '<caption class="sr-only">Calendar accounts of this user</caption>'
+        '<thead><tr><th scope="col">Calendar account</th><th scope="col">Connector</th>'
+        f'<th scope="col">Access</th></tr></thead><tbody>{calendar_rows}</tbody></table></div>'
+        "</section>"
+        if calendar_rows
+        else ""
+    )
+
+    connector_rows = "".join(
+        "<tr>"
+        f'<td><span class="label">Connector</span><strong>{esc(c["label"] or "Connector")}</strong></td>'
+        f'<td><span class="label">Created</span>{esc(_date(c["created_at"]))}</td>'
+        f'<td class="num"><span class="label">Mailboxes</span>{c["mailboxes"]}</td>'
+        f'<td class="num"><span class="label">Calendars</span>{c["calendars"]}</td>'
+        "</tr>"
+        for c in user["connectors"]
+    )
+    connectors = (
+        '<div class="table-wrap"><table class="stack register">'
+        '<caption class="sr-only">Connectors of this user</caption>'
+        '<thead><tr><th scope="col">Connector</th><th scope="col">Created</th>'
+        '<th scope="col" class="num">Mailboxes</th><th scope="col" class="num">Calendars</th>'
+        f"</tr></thead><tbody>{connector_rows}</tbody></table></div>"
+        if connector_rows
+        else '<p class="muted">No connector.</p>'
+    )
+
+    passkey_rows = "".join(
+        "<tr>"
+        f'<td><span class="label">Added</span>{esc(_date(p["created_at"]))}</td>'
+        f'<td><span class="label">Identifier</span><span class="mono">{esc(p["short_id"])}</span></td>'
+        f'<td><span class="label">Last used</span>{_ago(p["last_used"], now)}</td>'
+        "</tr>"
+        for p in user["passkeys"]
+    )
+    passkeys = (
+        '<div class="table-wrap"><table class="stack register">'
+        '<caption class="sr-only">Passkeys of this user</caption>'
+        '<thead><tr><th scope="col">Added</th><th scope="col">Identifier</th>'
+        f'<th scope="col">Last used</th></tr></thead><tbody>{passkey_rows}</tbody></table></div>'
+        if passkey_rows
+        else '<p class="muted">No passkey: this account cannot sign in.</p>'
+    )
+
+    if user["is_owner"]:
+        delete = (
+            '<p class="muted">The owner of the gateway cannot be deleted: it is the '
+            "account that administers it.</p>"
+        )
+    else:
+        delete = (
+            '<div class="actions"><a class="btn danger" '
+            f'href="/admin/users/{user_id}/delete">Delete this user</a></div>'
+            '<p class="muted small-text">Deletes the account with its passkeys, connectors, '
+            "mailbox and calendar settings and activity log. Agents using its connectors "
+            "lose access at once.</p>"
+        )
+
+    body = f"""
+{_header(user["email"], '<a class="btn secondary" href="/admin">All users</a>')}
+<p class="lead">{badges}Account added {esc(_date(user["created_at"]))}.</p>
+{_notice(notice, "ok")}
+<dl class="figures" aria-label="Key figures">{kpis}</dl>
+
+<section class="sheet" aria-labelledby="mailboxes">
+  <div class="sheet-head"><h2 id="mailboxes">Mailboxes</h2></div>
+  {mailboxes}
+  {_counting_status(user["counting"])}
+</section>
+{calendars}
+<div class="dash-grid even">
+  <section class="sheet" aria-labelledby="connectors">
+    <div class="sheet-head"><h2 id="connectors">Connectors</h2></div>
+    {connectors}
+  </section>
+  <section class="sheet" aria-labelledby="passkeys">
+    <div class="sheet-head"><h2 id="passkeys">Passkeys</h2></div>
+    {passkeys}
+  </section>
+</div>
+
+<section class="sheet" aria-labelledby="manage">
+  <div class="sheet-head"><h2 id="manage">Manage this account</h2></div>
+  <div class="actions"><a class="btn secondary" href="/admin/users/{user_id}/signout">Sign out everywhere</a></div>
+  <p class="muted small-text">Closes every browser session of this account. Its
+  connectors keep working: agents hold their own credentials.</p>
+  {delete}
+</section>
+"""
+    return page(body, title=user["email"], wide=True, email=email, current="admin")
+
+
+def _plain_ago(stamp: float, now: float) -> str:
+    from mail_mcp.activity import humanise_age
+
+    return humanise_age(stamp, now) if stamp else "never"

@@ -178,7 +178,11 @@ button.linklike:hover { background: none; color: var(--stamp-hover); }
   .who-email { display: none; }
   .shell { padding: var(--s5) var(--s4) var(--s7); }
 }
-@media (max-width: 26rem) { nav.main a { font-size: var(--t-sm); } }
+@media (max-width: 26rem) {
+  /* Five links (Admin for the owner) still fit a 360-pixel screen. */
+  nav.main { gap: 0; padding: 0 var(--s1); }
+  nav.main a { font-size: var(--t-sm); padding: 0 var(--s1); }
+}
 
 /* Signed out: the whole page is the envelope, the form is the letter. */
 .outside { background: var(--guilloche) 0 0 / 40px 10px, var(--paper); }
@@ -553,6 +557,25 @@ th.num { text-align: right; }
 .slip dd { margin: 0; display: contents; }
 .slip code { background: none; border: 0; padding: 0; font-size: var(--t-base); color: var(--ink); }
 
+/* ---------------------------------------------------------------- admin */
+.facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: var(--s3) var(--s5); margin: 0 0 var(--s5);
+}
+.facts div { border-left: 2px solid var(--rule-strong); padding-left: var(--s3); }
+.facts dt { font-size: var(--t-xs); font-weight: 700; color: var(--ink-2); }
+.facts dd { margin: var(--s1) 0 0; font-variant-numeric: tabular-nums; }
+.tags { display: inline-flex; flex-wrap: wrap; gap: var(--s1); margin-left: var(--s2); vertical-align: middle; }
+.tags:empty { display: none; }
+a.strong { font-weight: 700; }
+.lead .badge { margin-right: var(--s2); }
+.register td { vertical-align: top; }
+.register .actions { justify-content: flex-end; }
+@media (max-width: 40rem) {
+  .register td.num { text-align: left; }
+  .register .actions { justify-content: flex-start; }
+}
+
 /* ----------------------------------------------------------------- misc */
 .filters { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: stretch; padding: var(--s4); }
 .filters .field { margin: 0; flex: 1 1 9rem; }
@@ -780,7 +803,8 @@ function onAuthChange() {
 }
 
 // --- calendar form ---------------------------------------------------------
-const CALENDAR_FIELDS = ['address', 'secret', 'url', 'username', 'timezone', 'default_calendar'];
+const CALENDAR_FIELDS = ['address', 'secret', 'url', 'username', 'timezone', 'default_calendar',
+  'connection_id', 'calendar_id'];
 
 async function testCalendar(button) {
   const restore = busy(button, 'Testing');
@@ -886,8 +910,27 @@ document.addEventListener('submit', function (event) {
   if (submit && !submit.disabled) busy(submit, submit.dataset.busy);
 });
 
+// --- admin: reload once the message counts are in -------------------------
+function pollCounts() {
+  const node = document.querySelector('[data-poll]');
+  if (!node) return;
+  const url = node.getAttribute('data-poll');
+  let tries = 0;
+  async function check() {
+    tries += 1;
+    try {
+      const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      const payload = await response.json();
+      if (response.ok && payload.pending === 0) { window.location.reload(); return; }
+    } catch (error) { /* the next try may get through */ }
+    if (tries < 80) setTimeout(check, 3000);
+  }
+  setTimeout(check, 3000);
+}
+
 document.addEventListener('DOMContentLoaded', function () {
   localiseTimestamps();
+  pollCounts();
   onAuthChange();
   // These panels render visible so the form still works without scripting;
   // hide them only once we know scripting is available to bring them back.

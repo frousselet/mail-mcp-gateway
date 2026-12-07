@@ -240,6 +240,47 @@ class ActivityLog:
         """Counts for the header of the logs page."""
         return stats_of(self.read(owner_id=owner_id, limit=self.capacity))
 
+    def forget_owner(self, owner_id: str) -> int:
+        """Delete every entry of one user (their account was deleted)."""
+        if not owner_id or not self._path.exists():
+            return 0
+        with self._lock:
+            try:
+                lines = self._path.read_text(encoding="utf-8").splitlines()
+            except OSError as e:
+                logger.warning("Could not read the activity log: %s", e)
+                return 0
+            kept = []
+            for line in lines:
+                entry = ActivityEntry.from_json(line)
+                if entry is None or entry.owner_id != owner_id:
+                    kept.append(line)
+            removed = len(lines) - len(kept)
+            if not removed:
+                return 0
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+            try:
+                tmp.chmod(0o600)
+            except OSError:
+                pass
+            tmp.replace(self._path)
+            return removed
+
+
+def by_owner(entries: list[ActivityEntry], now: float) -> dict[str, dict[str, Any]]:
+    """Calls per user over the last 7 days, and when each last made one."""
+    week_ago = now - 7 * 86400
+    out: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        row = out.setdefault(entry.owner_id, {"calls_7d": 0, "failed_7d": 0, "last_ts": 0.0})
+        row["last_ts"] = max(row["last_ts"], entry.ts)
+        if entry.ts >= week_ago:
+            row["calls_7d"] += 1
+            if entry.status != "ok":
+                row["failed_7d"] += 1
+    return out
+
 
 def stats_of(entries: list[ActivityEntry]) -> dict[str, Any]:
     """Counts over entries already read, so a page reads the file once."""

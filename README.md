@@ -180,9 +180,40 @@ and the latest calls. A table gives each connector its status in words
 week), its fortnight as a sparkline, its weekly volume and failures, and when
 it was last used. The most used tools and the busiest accounts close the page.
 
-Managing connectors (credentials, mailboxes, calendars, deletion) lives on
-`/connectors`. A first visit, with nothing created yet, gets a three-step guide
-and the form to create the first connector instead.
+Managing connectors (credentials, mailboxes, calendars, renaming, deletion)
+lives on `/connectors`; mailboxes and calendar accounts can both be edited in
+place, and an empty password field keeps the stored one. A first visit, with
+nothing created yet, gets a three-step guide and the form to create the first
+connector instead.
+
+## Administration
+
+The owner of the gateway (the first account created on it) gets an **Admin**
+link to `/admin`. Every other account gets a "page not found" there.
+
+- **Users**: each account with its passkeys, last sign-in, connectors,
+  mailboxes, calendars, calls over the last 7 days and the number of messages
+  it holds. A user's page lists their mailboxes with their messages, inbox and
+  unread count, storage used against the quota (when the server reports one)
+  and their index.
+- **Message counts** come from the mail servers themselves: one IMAP `STATUS`
+  per folder, every folder but the virtual ones (Gmail's All Mail and Starred,
+  the `\All` and `\Flagged` special-use folders) that repeat mail stored
+  elsewhere. They run in the background, three mailboxes at a time, and are
+  kept in memory for an hour; the page reloads itself once they are in.
+  **Count messages again** forces a new count.
+- **Full-text index**: messages indexed and still to read, size in memory, size
+  and date of the encrypted file, unsaved changes, the last round and how long
+  it took, the round interval and workers, then each indexed mailbox with its
+  owner, messages, folders, date range, last update and state.
+  **Update the index now** starts a round.
+- **Sign-up**: whether it is closed, open with an invite code or open to
+  anyone, and which setting changes it.
+- **Sign out everywhere** closes every browser session of an account (its
+  connectors keep working). **Delete this user** removes the account with its
+  passkeys, its connectors and their tokens, its mailbox and calendar settings
+  and its entries in the activity log; agents using those connectors lose
+  access at once. Both ask for confirmation, and the owner cannot be deleted.
 
 The interface follows the system's light or dark setting and works down to a
 phone's width. Its typeface is
@@ -348,6 +379,7 @@ picks the one to act on.
 | ------------------- | ---------------------------------------------------------- |
 | `server.py`         | The MCP tools and how a request resolves to a mailbox      |
 | `activity.py`       | The activity log behind `/logs`, and what it redacts       |
+| `admin.py`          | The admin pages' figures, and the background mail counts   |
 | `web.py`            | Onboarding UI, connector management, the ASGI app          |
 | `store.py`          | Encrypted store: users, connectors, mailboxes, OAuth state |
 | `oauth.py`          | OAuth 2.1 authorization server (PKCE, rotating refresh)    |

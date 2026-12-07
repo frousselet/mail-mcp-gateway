@@ -66,7 +66,7 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from mail_mcp import activity, assets, discovery, server, smtp_client, ui
+from mail_mcp import activity, admin, assets, discovery, server, smtp_client, ui
 from mail_mcp.accounts import AccountConfigError, MailAccount
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError
@@ -195,6 +195,7 @@ class BrowserGuard:
             if not token:
                 token = session["csrf"] = secrets.token_urlsafe(24)
             ui.CSRF_TOKEN.set(token)
+        ui.IS_ADMIN.set(False)  # until _uid says otherwise for this request
         path = scope.get("path", "")
         machine = path.startswith(_MACHINE_PATHS)
         if scope["method"] in ("POST", "PUT", "PATCH", "DELETE") and not machine:
@@ -253,6 +254,8 @@ def _uid(request: Request) -> str | None:
             return None
         if request.session.get("epoch", 0) < user.get("session_epoch", 0):
             return None
+        # The masthead shows the Admin link to the owner only.
+        ui.IS_ADMIN.set(store.owner_id() == uid)
     return uid
 
 
@@ -314,8 +317,10 @@ NOTICES = {
     "mailbox_removed": "Mailbox removed from that connector.",
     "calendar_removed": "Calendar removed from that connector.",
     "connector_deleted": "Connector deleted. Any agent using it has lost access.",
+    "connector_renamed": "Connector renamed. The agent keeps its access.",
     "default_changed": "Default account changed.",
     "mailbox_updated": "Mailbox updated. The agent uses the new settings from its next call.",
+    "calendar_updated": "Calendar updated. The agent uses the new settings from its next call.",
     "passkey_removed": "Passkey removed.",
 }
 
@@ -737,6 +742,55 @@ async def connection_new(request: Request) -> Response:
     return RedirectResponse(
         f"/connections/{connection.connection_id}/credentials?fresh=1", status_code=303
     )
+
+
+def _owned_connection(uid: str, connection_id: str):
+    store = _store()
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return None
+    return connection
+
+
+@mcp.custom_route("/connections/{connection_id}/rename", methods=["GET"])
+async def connection_rename_form(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection = _owned_connection(uid, request.path_params["connection_id"])
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    view = _connection_view(
+        connection, _base_url(request), email=request.session.get("email", "")
+    )
+    return HTMLResponse(ui.rename_connector_page(view))
+
+
+@mcp.custom_route("/connections/{connection_id}/rename", methods=["POST"])
+async def connection_rename(request: Request) -> Response:
+    """A new name only: the agent keeps its credentials and its access."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection = _owned_connection(uid, request.path_params["connection_id"])
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    label = str(form.get("label", "")).strip()
+    if not label:
+        view = _connection_view(
+            connection, _base_url(request), email=request.session.get("email", "")
+        )
+        return HTMLResponse(
+            ui.rename_connector_page(view, error="Give the connector a name."),
+            status_code=400,
+        )
+    if not await _store().rename_connection(connection.connection_id, label, owner_id=uid):
+        return await _dashboard(request, error="That connector no longer exists.")
+    logger.info("User %s renamed connector %s to %r", uid, connection.connection_id, label)
+    return _redirect("/connectors", "connector_renamed")
 
 
 @mcp.custom_route("/connections/{connection_id}/credentials", methods=["GET"])
@@ -1288,6 +1342,114 @@ async def calendar_add(request: Request) -> Response:
     return _redirect("/connectors", "calendar_added")
 
 
+def _owned_calendar(uid: str, connection_id: str, calendar_id: str):
+    """``(connection, calendar)`` when both exist and belong to this user."""
+    store = _store()
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return None, None
+    calendar = next((c for c in connection.calendars if c.account_id == calendar_id), None)
+    return connection, calendar
+
+
+def _calendar_values(calendar: CalendarAccount) -> dict[str, Any]:
+    """A stored calendar account as the form shows it (never its password)."""
+    return {
+        "address": calendar.address,
+        "url": calendar.url,
+        # A username equal to the address is the default: show the field empty.
+        "username": "" if calendar.username == calendar.address else calendar.username,
+        "timezone": calendar.timezone,
+        "default_calendar": calendar.default_calendar,
+        "read_only": calendar.read_only,
+    }
+
+
+def _keep_calendar_settings(calendar: CalendarAccount, current: CalendarAccount) -> None:
+    """What the form does not show stays as stored; an empty password too."""
+    if not calendar.secret:
+        calendar.secret = current.secret
+    calendar.verify_ssl = current.verify_ssl
+    calendar.timeout = current.timeout
+    # A label the form never set follows the address; any other one is kept.
+    if current.label != current.address:
+        calendar.label = current.label
+
+
+@mcp.custom_route("/calendars/edit", methods=["GET"])
+async def calendar_edit(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, calendar = _owned_calendar(
+        uid,
+        request.query_params.get("connection_id", ""),
+        request.query_params.get("calendar_id", ""),
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if calendar is None:
+        return await _dashboard(request, error="That calendar is no longer there.")
+    view = _connection_view(
+        connection, _base_url(request), email=request.session.get("email", "")
+    )
+    return HTMLResponse(
+        ui.calendar_form_page(
+            view, values=_calendar_values(calendar), editing=calendar.account_id
+        )
+    )
+
+
+@mcp.custom_route("/calendars/update", methods=["POST"])
+async def calendar_update(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection, current = _owned_calendar(
+        uid, str(form.get("connection_id", "")), str(form.get("calendar_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if current is None:
+        return await _dashboard(request, error="That calendar is no longer there.")
+
+    view = _connection_view(
+        connection, _base_url(request), email=request.session.get("email", "")
+    )
+    typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
+
+    def refused(message: str) -> HTMLResponse:
+        return HTMLResponse(
+            ui.calendar_form_page(
+                view, error=message, values=typed, editing=current.account_id
+            ),
+            status_code=400,
+        )
+
+    calendar = _calendar_from_form(form)
+    calendar.account_id = current.account_id
+    _keep_calendar_settings(calendar, current)
+    try:
+        calendar.validate()
+    except CalendarConfigError as e:
+        return refused(str(e))
+
+    probe = await _probe_calendar(calendar)
+    if not probe["ok"]:
+        return refused(f"{probe['message']} Nothing was changed.")
+
+    saved = await _store().update_calendar(connection.connection_id, calendar, owner_id=uid)
+    if saved is None:
+        return await _dashboard(request, error="That calendar is no longer there.")
+    logger.info(
+        "User %s updated calendar %s on %s", uid, calendar.address, connection.connection_id
+    )
+    return _redirect("/connectors", "calendar_updated")
+
+
 @mcp.custom_route("/calendars/remove", methods=["GET"])
 async def calendar_remove_confirm(request: Request) -> Response:
     uid = _uid(request)
@@ -1376,6 +1538,12 @@ async def test_calendar(request: Request) -> JSONResponse:
     payload = await request.json()
     try:
         calendar = _calendar_from_form(payload)
+        # Testing the edit form: an empty password means the stored one.
+        _, current = _owned_calendar(
+            uid, str(payload.get("connection_id", "")), str(payload.get("calendar_id", ""))
+        )
+        if current is not None:
+            _keep_calendar_settings(calendar, current)
         calendar.validate()
     except CalendarConfigError as e:
         return JSONResponse({"ok": False, "message": str(e)})
@@ -1520,6 +1688,271 @@ async def test_settings(request: Request) -> JSONResponse:
     except AccountConfigError as e:
         return JSONResponse({"ok": False, "message": str(e)})
     return JSONResponse(await _probe(account))
+
+
+# ---------------------------------------------------------------------------
+# Administration (the owner of the gateway only)
+# ---------------------------------------------------------------------------
+
+# Message counts per mailbox, read from the mail servers in the background.
+COUNTER = admin.MailCounter()
+
+ADMIN_NOTICES = {
+    "counting": "Counting the messages of every mailbox again.",
+    "index_round": "The index is checking every indexed mailbox now.",
+    "signed_out": "Every session of that user is closed. Their connectors keep working.",
+    "user_deleted": "User deleted, with their passkeys, connectors and activity log.",
+}
+
+
+def _admin(request: Request) -> str | None:
+    """The signed-in user when they own the gateway, else None."""
+    uid = _uid(request)
+    store = _store()
+    if not uid or store is None or store.owner_id() != uid:
+        return None
+    ui.IS_ADMIN.set(True)
+    return uid
+
+
+async def _refused(request: Request) -> Response:
+    """Not signed in: to the sign-in page. Signed in but not the owner: not found."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    return HTMLResponse(ui.not_found_page(_email_of(uid)), status_code=404)
+
+
+def _email_of(uid: str) -> str:
+    """The address of a signed-in user, from the store rather than the cookie."""
+    user = _store().get_user(uid) or {}
+    return user.get("email", "")
+
+
+def _every_mailbox(store) -> list[tuple[MailAccount, str]]:
+    """Every mailbox on the gateway, with the address of the user who added it."""
+    emails = {user["user_id"]: user["email"] for user in store.list_users()}
+    return [
+        (account, emails.get(connection.owner_id, ""))
+        for connection in store.list_connections()
+        for account in connection.accounts
+    ]
+
+
+def _signup_state(store) -> str:
+    return admin.signup_state(
+        _open_registration(), bool(os.environ.get("MAIL_ONBOARD_CODE")), store.has_user()
+    )
+
+
+async def _users_view(store, *, only: str | None = None) -> list[dict[str, Any]]:
+    entries = await asyncio.to_thread(
+        server.ACTIVITY.read, limit=server.ACTIVITY.capacity
+    ) if server.ACTIVITY is not None else []
+    calls = activity.by_owner(entries, time.time())
+    owner = store.owner_id()
+    return [
+        admin.user_view(
+            user, store=store, counter=COUNTER, index=server.INDEX, calls=calls, owner_id=owner
+        )
+        for user in store.list_users()
+        if only is None or user["user_id"] == only
+    ]
+
+
+@mcp.custom_route("/admin", methods=["GET"])
+async def admin_home(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    mailboxes = _every_mailbox(store)
+    COUNTER.refresh(account for account, _ in mailboxes)
+    return HTMLResponse(
+        ui.admin_page(
+            _email_of(uid),
+            me=uid,
+            users=await _users_view(store),
+            index=admin.index_view(server.INDEX, server.INDEXER, mailboxes),
+            signup=_signup_state(store),
+            now=time.time(),
+            notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+        )
+    )
+
+
+@mcp.custom_route("/admin/counts", methods=["GET"])
+async def admin_counts(request: Request) -> JSONResponse:
+    """How many counts are still under way: the page reloads once none is."""
+    if not _admin(request):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return JSONResponse({"pending": COUNTER.pending_count()})
+
+
+@mcp.custom_route("/admin/count", methods=["POST"])
+async def admin_count(request: Request) -> Response:
+    if not _admin(request):
+        return await _refused(request)
+    if await _form(request) is None:
+        return _expired()
+    COUNTER.refresh((account for account, _ in _every_mailbox(_store())), force=True)
+    return _redirect("/admin", "counting")
+
+
+@mcp.custom_route("/admin/index/round", methods=["POST"])
+async def admin_index_round(request: Request) -> Response:
+    if not _admin(request):
+        return await _refused(request)
+    if await _form(request) is None:
+        return _expired()
+    _reindex()
+    return _redirect("/admin", "index_round")
+
+
+def _admin_target(request: Request):
+    """The user an admin page is about, or None when there is no such user."""
+    user_id = request.path_params["user_id"]
+    return user_id if _store().get_user(user_id) is not None else None
+
+
+@mcp.custom_route("/admin/users/{user_id}", methods=["GET"])
+async def admin_user(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    users = await _users_view(store, only=user_id)
+    COUNTER.refresh(
+        account
+        for connection in store.list_connections(owner_id=user_id)
+        for account in connection.accounts
+    )
+    return HTMLResponse(
+        ui.admin_user_page(
+            _email_of(uid),
+            users[0],
+            me=uid,
+            now=time.time(),
+            notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+        )
+    )
+
+
+@mcp.custom_route("/admin/users/{user_id}/signout", methods=["GET"])
+async def admin_signout_confirm(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    email = _store().get_user(user_id).get("email", "")
+    yourself = user_id == uid
+    return HTMLResponse(
+        ui.confirm_page(
+            title="Sign out everywhere",
+            question=f"Close every session of {email}?",
+            detail=(
+                "Every browser signed in to this account has to sign in again with a "
+                "passkey"
+                + (", this one included." if yourself else ".")
+                + " Connectors are not touched: agents keep their access."
+            ),
+            action=f"/admin/users/{user_id}/signout",
+            fields={},
+            confirm_label="Sign out everywhere",
+            email=_email_of(uid),
+            cancel=f"/admin/users/{user_id}",
+        )
+    )
+
+
+@mcp.custom_route("/admin/users/{user_id}/signout", methods=["POST"])
+async def admin_signout(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    if str(form.get("confirm", "")) == "yes":
+        await _store().bump_session_epoch(user_id)
+        logger.info("Admin %s signed user %s out everywhere", uid, user_id)
+        if user_id == uid:
+            request.session.clear()
+            return RedirectResponse("/login", status_code=303)
+    return _redirect(f"/admin/users/{user_id}", "signed_out")
+
+
+@mcp.custom_route("/admin/users/{user_id}/delete", methods=["GET"])
+async def admin_delete_confirm(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    if user_id == store.owner_id():
+        return _redirect(f"/admin/users/{user_id}")
+    email = store.get_user(user_id).get("email", "")
+    connections = store.list_connections(owner_id=user_id)
+    mailboxes = sum(len(c.accounts) for c in connections)
+    calendars = sum(len(c.calendars) for c in connections)
+    return HTMLResponse(
+        ui.confirm_page(
+            title="Delete this user",
+            question=f"Delete {email} and everything they set up here?",
+            detail=(
+                f"Their passkeys, their {len(connections)} connector(s) with "
+                f"{mailboxes} mailbox(es) and {calendars} calendar(s), and their "
+                "activity log are deleted. Agents using those connectors lose access "
+                "at once. Nothing on the mail and calendar servers is touched. This "
+                "cannot be undone."
+            ),
+            action=f"/admin/users/{user_id}/delete",
+            fields={},
+            confirm_label="Delete user",
+            email=_email_of(uid),
+            cancel=f"/admin/users/{user_id}",
+        )
+    )
+
+
+@mcp.custom_route("/admin/users/{user_id}/delete", methods=["POST"])
+async def admin_delete(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    if user_id == store.owner_id() or str(form.get("confirm", "")) != "yes":
+        return _redirect(f"/admin/users/{user_id}")
+    accounts = [
+        account.account_id
+        for connection in store.list_connections(owner_id=user_id)
+        for account in connection.accounts
+    ]
+    clients = await store.delete_user(user_id)
+    for client_id in clients or []:
+        _forget(client_id)
+    COUNTER.forget(accounts)
+    _reindex()  # the index drops the mailboxes that are gone
+    if server.ACTIVITY is not None:
+        await asyncio.to_thread(server.ACTIVITY.forget_owner, user_id)
+    logger.info("Admin %s deleted user %s", uid, user_id)
+    return _redirect("/admin", "user_deleted")
 
 
 # ---------------------------------------------------------------------------
@@ -1700,6 +2133,7 @@ def _with_housekeeping(app) -> None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+                await COUNTER.stop()
                 if server.INDEXER is not None:
                     # Last: it writes the index snapshot if anything changed.
                     await server.INDEXER.stop()
