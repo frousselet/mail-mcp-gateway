@@ -2,10 +2,12 @@
 #
 #   MAIL_PUBLIC_URL=http://localhost:8000 docker compose -f docker-compose.dev.yml up -d --build
 #
-# Same services as docker-compose.yml, built locally (image mail-mcp-gateway:dev)
-# instead of pulled from ghcr.io. The project name below keeps its data volume
-# apart from the one docker-compose.yml uses, and the key lives in ./secrets-dev,
-# so a development run never touches production data.
+# The web service of docker-compose.yml, built locally (image
+# mail-mcp-gateway:dev) instead of pulled from ghcr.io, plus the two
+# single-mailbox modes, behind the profiles single and stdio. The project name
+# below keeps its data volume apart from the one docker-compose.yml uses, and
+# the key lives in ./secrets-dev, so a development run never touches
+# production data.
 
 name: mail-mcp-gateway-dev
 

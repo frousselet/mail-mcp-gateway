@@ -229,7 +229,8 @@ curl -fsSLO https://raw.githubusercontent.com/frousselet/mail-mcp-gateway/main/d
 MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
 ```
 
-The compose file runs the published image,
+The compose file runs the web service alone (add as many mailboxes as you like
+in its web UI) from the published image,
 `ghcr.io/frousselet/mail-mcp-gateway:latest`, which GitHub Actions rebuilds at
 every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`). Update
 with `docker compose pull && docker compose up -d`. To run your own changes
@@ -466,8 +467,9 @@ picks the one to act on.
 
 For a local agent that spawns the server itself, skip the web UI entirely.
 This mode has **no authentication**: over HTTP it only listens on loopback
-unless `MAIL_INSECURE_HTTP=1` is set, and the compose `single` profile is
-published on `127.0.0.1` only.
+unless `MAIL_INSECURE_HTTP=1` is set, and the `single` profile of
+`docker-compose.dev.yml` is published on `127.0.0.1` only (the `stdio` profile
+of that file runs it over stdio).
 
 ```bash
 export MAIL_ADDRESS=you@example.com MAIL_PASSWORD=app-password
