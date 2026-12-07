@@ -486,6 +486,33 @@ class ImapClient:
                 counts[key.lower()] = int(match.group(1))
         return counts
 
+    async def message_counts(self, raws: list[str]) -> dict[str, tuple[int, int]]:
+        """``(messages, unseen)`` of each folder, read in one go.
+
+        A folder the server refuses to report on is left out rather than
+        failing the whole count.
+        """
+
+        def _count(conn: imaplib.IMAP4):
+            out: dict[str, tuple[int, int]] = {}
+            for raw in raws:
+                status, data = conn.status(quote(raw), "(MESSAGES UNSEEN)")
+                if status != "OK" or not data or not data[0]:
+                    continue
+                line = data[0]
+                if isinstance(line, tuple):  # folder name sent as a literal
+                    line = b"".join(part for part in line if isinstance(part, bytes))
+                text = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+                # The counts are in the last parenthesised group, after the name.
+                items = text[text.rfind("(") :]
+                messages = re.search(r"MESSAGES\s+(\d+)", items)
+                unseen = re.search(r"UNSEEN\s+(\d+)", items)
+                if messages:
+                    out[raw] = (int(messages.group(1)), int(unseen.group(1)) if unseen else 0)
+            return out
+
+        return await self._call(_count)
+
     async def quota(self) -> dict[str, Any] | None:
         if not self.has_capability("QUOTA"):
             return None

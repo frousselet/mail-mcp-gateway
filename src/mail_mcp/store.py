@@ -796,6 +796,48 @@ class ConnectionStore:
     def get_user(self, user_id: str) -> dict[str, Any] | None:
         return self._data["users"].get(user_id)
 
+    def owner_id(self) -> str | None:
+        """The first account created on this gateway: its owner and admin."""
+        users = self._data["users"]
+        if not users:
+            return None
+        order = {user_id: position for position, user_id in enumerate(users)}
+        return min(users, key=lambda user_id: (users[user_id].get("created_at", 0), order[user_id]))
+
+    def list_users(self) -> list[dict[str, Any]]:
+        """Every account, oldest first, with its id (never anything secret)."""
+        out = [
+            {
+                "user_id": user_id,
+                "email": record.get("email", ""),
+                "created_at": record.get("created_at", 0),
+            }
+            for user_id, record in self._data["users"].items()
+        ]
+        out.sort(key=lambda user: user["created_at"])
+        return out
+
+    async def delete_user(self, user_id: str) -> list[str] | None:
+        """Remove an account with its passkeys, its connectors and their tokens.
+
+        Returns the OAuth client ids of the connectors removed, so the caller
+        can close their live connections; None when there was no such user.
+        """
+        async with self._lock:
+            if self._data["users"].pop(user_id, None) is None:
+                return None
+            for credential_id, record in list(self._data["credentials"].items()):
+                if record.get("user_id") == user_id:
+                    self._data["credentials"].pop(credential_id, None)
+            clients = []
+            for connection_id, record in list(self._data["connections"].items()):
+                if record.get("owner_id", "") == user_id:
+                    self._data["connections"].pop(connection_id, None)
+                    self._drop_client_tokens(record["client_id"])
+                    clients.append(record["client_id"])
+            await self._save()
+            return clients
+
     async def bump_session_epoch(self, user_id: str) -> None:
         """Retire every session cookie issued to this user so far."""
         async with self._lock:

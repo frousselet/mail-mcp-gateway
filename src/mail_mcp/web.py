@@ -66,7 +66,7 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from mail_mcp import activity, assets, discovery, server, smtp_client, ui
+from mail_mcp import activity, admin, assets, discovery, server, smtp_client, ui
 from mail_mcp.accounts import AccountConfigError, MailAccount
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError
@@ -195,6 +195,7 @@ class BrowserGuard:
             if not token:
                 token = session["csrf"] = secrets.token_urlsafe(24)
             ui.CSRF_TOKEN.set(token)
+        ui.IS_ADMIN.set(False)  # until _uid says otherwise for this request
         path = scope.get("path", "")
         machine = path.startswith(_MACHINE_PATHS)
         if scope["method"] in ("POST", "PUT", "PATCH", "DELETE") and not machine:
@@ -253,6 +254,8 @@ def _uid(request: Request) -> str | None:
             return None
         if request.session.get("epoch", 0) < user.get("session_epoch", 0):
             return None
+        # The masthead shows the Admin link to the owner only.
+        ui.IS_ADMIN.set(store.owner_id() == uid)
     return uid
 
 
@@ -1688,6 +1691,271 @@ async def test_settings(request: Request) -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
+# Administration (the owner of the gateway only)
+# ---------------------------------------------------------------------------
+
+# Message counts per mailbox, read from the mail servers in the background.
+COUNTER = admin.MailCounter()
+
+ADMIN_NOTICES = {
+    "counting": "Counting the messages of every mailbox again.",
+    "index_round": "The index is checking every indexed mailbox now.",
+    "signed_out": "Every session of that user is closed. Their connectors keep working.",
+    "user_deleted": "User deleted, with their passkeys, connectors and activity log.",
+}
+
+
+def _admin(request: Request) -> str | None:
+    """The signed-in user when they own the gateway, else None."""
+    uid = _uid(request)
+    store = _store()
+    if not uid or store is None or store.owner_id() != uid:
+        return None
+    ui.IS_ADMIN.set(True)
+    return uid
+
+
+async def _refused(request: Request) -> Response:
+    """Not signed in: to the sign-in page. Signed in but not the owner: not found."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    return HTMLResponse(ui.not_found_page(_email_of(uid)), status_code=404)
+
+
+def _email_of(uid: str) -> str:
+    """The address of a signed-in user, from the store rather than the cookie."""
+    user = _store().get_user(uid) or {}
+    return user.get("email", "")
+
+
+def _every_mailbox(store) -> list[tuple[MailAccount, str]]:
+    """Every mailbox on the gateway, with the address of the user who added it."""
+    emails = {user["user_id"]: user["email"] for user in store.list_users()}
+    return [
+        (account, emails.get(connection.owner_id, ""))
+        for connection in store.list_connections()
+        for account in connection.accounts
+    ]
+
+
+def _signup_state(store) -> str:
+    return admin.signup_state(
+        _open_registration(), bool(os.environ.get("MAIL_ONBOARD_CODE")), store.has_user()
+    )
+
+
+async def _users_view(store, *, only: str | None = None) -> list[dict[str, Any]]:
+    entries = await asyncio.to_thread(
+        server.ACTIVITY.read, limit=server.ACTIVITY.capacity
+    ) if server.ACTIVITY is not None else []
+    calls = activity.by_owner(entries, time.time())
+    owner = store.owner_id()
+    return [
+        admin.user_view(
+            user, store=store, counter=COUNTER, index=server.INDEX, calls=calls, owner_id=owner
+        )
+        for user in store.list_users()
+        if only is None or user["user_id"] == only
+    ]
+
+
+@mcp.custom_route("/admin", methods=["GET"])
+async def admin_home(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    mailboxes = _every_mailbox(store)
+    COUNTER.refresh(account for account, _ in mailboxes)
+    return HTMLResponse(
+        ui.admin_page(
+            _email_of(uid),
+            me=uid,
+            users=await _users_view(store),
+            index=admin.index_view(server.INDEX, server.INDEXER, mailboxes),
+            signup=_signup_state(store),
+            now=time.time(),
+            notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+        )
+    )
+
+
+@mcp.custom_route("/admin/counts", methods=["GET"])
+async def admin_counts(request: Request) -> JSONResponse:
+    """How many counts are still under way: the page reloads once none is."""
+    if not _admin(request):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return JSONResponse({"pending": COUNTER.pending_count()})
+
+
+@mcp.custom_route("/admin/count", methods=["POST"])
+async def admin_count(request: Request) -> Response:
+    if not _admin(request):
+        return await _refused(request)
+    if await _form(request) is None:
+        return _expired()
+    COUNTER.refresh((account for account, _ in _every_mailbox(_store())), force=True)
+    return _redirect("/admin", "counting")
+
+
+@mcp.custom_route("/admin/index/round", methods=["POST"])
+async def admin_index_round(request: Request) -> Response:
+    if not _admin(request):
+        return await _refused(request)
+    if await _form(request) is None:
+        return _expired()
+    _reindex()
+    return _redirect("/admin", "index_round")
+
+
+def _admin_target(request: Request):
+    """The user an admin page is about, or None when there is no such user."""
+    user_id = request.path_params["user_id"]
+    return user_id if _store().get_user(user_id) is not None else None
+
+
+@mcp.custom_route("/admin/users/{user_id}", methods=["GET"])
+async def admin_user(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    users = await _users_view(store, only=user_id)
+    COUNTER.refresh(
+        account
+        for connection in store.list_connections(owner_id=user_id)
+        for account in connection.accounts
+    )
+    return HTMLResponse(
+        ui.admin_user_page(
+            _email_of(uid),
+            users[0],
+            me=uid,
+            now=time.time(),
+            notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+        )
+    )
+
+
+@mcp.custom_route("/admin/users/{user_id}/signout", methods=["GET"])
+async def admin_signout_confirm(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    email = _store().get_user(user_id).get("email", "")
+    yourself = user_id == uid
+    return HTMLResponse(
+        ui.confirm_page(
+            title="Sign out everywhere",
+            question=f"Close every session of {email}?",
+            detail=(
+                "Every browser signed in to this account has to sign in again with a "
+                "passkey"
+                + (", this one included." if yourself else ".")
+                + " Connectors are not touched: agents keep their access."
+            ),
+            action=f"/admin/users/{user_id}/signout",
+            fields={},
+            confirm_label="Sign out everywhere",
+            email=_email_of(uid),
+            cancel=f"/admin/users/{user_id}",
+        )
+    )
+
+
+@mcp.custom_route("/admin/users/{user_id}/signout", methods=["POST"])
+async def admin_signout(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    if str(form.get("confirm", "")) == "yes":
+        await _store().bump_session_epoch(user_id)
+        logger.info("Admin %s signed user %s out everywhere", uid, user_id)
+        if user_id == uid:
+            request.session.clear()
+            return RedirectResponse("/login", status_code=303)
+    return _redirect(f"/admin/users/{user_id}", "signed_out")
+
+
+@mcp.custom_route("/admin/users/{user_id}/delete", methods=["GET"])
+async def admin_delete_confirm(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    if user_id == store.owner_id():
+        return _redirect(f"/admin/users/{user_id}")
+    email = store.get_user(user_id).get("email", "")
+    connections = store.list_connections(owner_id=user_id)
+    mailboxes = sum(len(c.accounts) for c in connections)
+    calendars = sum(len(c.calendars) for c in connections)
+    return HTMLResponse(
+        ui.confirm_page(
+            title="Delete this user",
+            question=f"Delete {email} and everything they set up here?",
+            detail=(
+                f"Their passkeys, their {len(connections)} connector(s) with "
+                f"{mailboxes} mailbox(es) and {calendars} calendar(s), and their "
+                "activity log are deleted. Agents using those connectors lose access "
+                "at once. Nothing on the mail and calendar servers is touched. This "
+                "cannot be undone."
+            ),
+            action=f"/admin/users/{user_id}/delete",
+            fields={},
+            confirm_label="Delete user",
+            email=_email_of(uid),
+            cancel=f"/admin/users/{user_id}",
+        )
+    )
+
+
+@mcp.custom_route("/admin/users/{user_id}/delete", methods=["POST"])
+async def admin_delete(request: Request) -> Response:
+    uid = _admin(request)
+    if not uid:
+        return await _refused(request)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    store = _store()
+    user_id = _admin_target(request)
+    if not user_id:
+        return _redirect("/admin")
+    if user_id == store.owner_id() or str(form.get("confirm", "")) != "yes":
+        return _redirect(f"/admin/users/{user_id}")
+    accounts = [
+        account.account_id
+        for connection in store.list_connections(owner_id=user_id)
+        for account in connection.accounts
+    ]
+    clients = await store.delete_user(user_id)
+    for client_id in clients or []:
+        _forget(client_id)
+    COUNTER.forget(accounts)
+    _reindex()  # the index drops the mailboxes that are gone
+    if server.ACTIVITY is not None:
+        await asyncio.to_thread(server.ACTIVITY.forget_owner, user_id)
+    logger.info("Admin %s deleted user %s", uid, user_id)
+    return _redirect("/admin", "user_deleted")
+
+
+# ---------------------------------------------------------------------------
 # OAuth discovery metadata, derived from the request so the gateway works
 # behind any host or proxy without configuration. Inserted ahead of the SDK's
 # fixed-issuer routes.
@@ -1865,6 +2133,7 @@ def _with_housekeeping(app) -> None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+                await COUNTER.stop()
                 if server.INDEXER is not None:
                     # Last: it writes the index snapshot if anything changed.
                     await server.INDEXER.stop()

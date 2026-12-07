@@ -610,6 +610,38 @@ class MailIndex:
         size = self.db.execute("PRAGMA page_size").fetchone()[0]
         return int(pages) * int(size)
 
+    def snapshot_info(self) -> tuple[int, float] | None:
+        """``(size, last written)`` of the sealed file on disk, or None without one."""
+        if self.path is None:
+            return None
+        try:
+            stat = self.path.stat()
+        except OSError:
+            return None
+        return stat.st_size, stat.st_mtime
+
+    def detail(self, account_id: str) -> dict[str, Any]:
+        """Folders, size and date range of what one mailbox has in the index.
+
+        Read from the small ``docs`` and ``folders`` tables only, never the
+        text, so it stays cheap on a large index.
+        """
+        folders = self.db.execute(
+            "SELECT count(*) FROM folders WHERE account_id = ?", (account_id,)
+        ).fetchone()[0]
+        row = self.db.execute(
+            "SELECT count(*), coalesce(sum(size), 0), min(date), max(date) FROM docs "
+            "WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        return {
+            "folders": int(folders or 0),
+            "messages": int(row[0] or 0),
+            "bytes": int(row[1] or 0),
+            "oldest": float(row[2]) if row[2] else None,
+            "newest": float(row[3]) if row[3] else None,
+        }
+
     def matching_folders(self, account_ids: list[str], folder: str) -> list[tuple[str, str]]:
         """``(account_id, raw)`` of the indexed folders a name or role designates."""
         wanted = folder.strip()
@@ -774,6 +806,15 @@ class Indexer:
         self._client_factory = client_factory
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
+        # For the admin page: when the last round ran, and for how long.
+        self.round_started_at = 0.0
+        self.round_finished_at = 0.0
+        self.round_seconds = 0.0
+
+    @property
+    def running(self) -> bool:
+        """A round is under way right now."""
+        return self.round_started_at > self.round_finished_at
 
     def wake(self) -> None:
         """Run a round now: a mailbox was added, changed or removed."""
@@ -814,6 +855,14 @@ class Indexer:
 
     async def run_once(self) -> bool:
         """One round over every indexed mailbox; True while some have mail left."""
+        self.round_started_at = time.time()
+        try:
+            return await self._round()
+        finally:
+            self.round_finished_at = time.time()
+            self.round_seconds = self.round_finished_at - self.round_started_at
+
+    async def _round(self) -> bool:
         wanted: dict[str, MailAccount] = {}
         for account in self._accounts():
             if account.index:
