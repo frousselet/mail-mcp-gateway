@@ -311,8 +311,8 @@ def signup_closed_page() -> str:
     """What a stranger sees at /register once the gateway has its owner."""
     body = f"""
 {_header("Sign-up is closed")}
-<p>This gateway already has its account, and it does not take new ones.</p>
-<p class="muted">The operator can open sign-up with <code>MAIL_OPEN_REGISTRATION=1</code>.</p>
+<p>This gateway does not take new accounts.</p>
+<p class="muted">Ask its administrator to add you: you will get a link to create your passkey.</p>
 <div class="form-foot"><a class="btn" href="/login">Sign in</a></div>
 """
     return page(body, title="Sign-up is closed")
@@ -1567,9 +1567,8 @@ SIGNUP_STATES = {
     "closed": (
         "Closed",
         "good",
-        "Only the accounts listed here can sign in. To let someone else create "
-        "an account, set MAIL_OPEN_REGISTRATION=1 and MAIL_ONBOARD_CODE in the "
-        "deployment, then give them the code.",
+        "Only the accounts listed here can sign in. To let someone in, add them "
+        "with Add a user: they get a link to create their passkey.",
     ),
     "invite": (
         "Open with an invite code",

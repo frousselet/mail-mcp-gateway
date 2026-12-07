@@ -436,8 +436,8 @@ def _invite_check(source: str, supplied: str) -> str:
 
 INVITE_LOCKED = "Too many wrong invite codes. Wait 15 minutes, then try again."
 SIGNUP_CLOSED = (
-    "Sign-up is closed: this gateway already has its account. Sign in with "
-    "your passkey."
+    "Sign-up is closed: this gateway does not take new accounts. Sign in "
+    "with your passkey, or ask its administrator for an invitation link."
 )
 
 
