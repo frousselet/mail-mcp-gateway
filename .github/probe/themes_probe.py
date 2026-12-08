@@ -164,6 +164,45 @@ for name, x in (("meaning alone", centred), ("meaning and words", hybrid)):
         print(f"{name}, {groups} groups: purity {purity(a):.3f}")
 a, _ = max((themes._cluster(hybrid, k, seed) for seed in range(themes.TRIES)),
            key=lambda r: r[1])
+
+
+def merged_to(x, a, target):
+    """Group-average merging of the groups until target remain."""
+    groups = {c: np.where(a == c)[0] for c in set(a.tolist())}
+    sums = {c: x[idx].sum(0) for c, idx in groups.items()}
+    while len(groups) > target:
+        keys = list(groups)
+        best = None
+        for i, p in enumerate(keys):
+            for q in keys[i + 1:]:
+                sim = float(sums[p] @ sums[q]) / (len(groups[p]) * len(groups[q]))
+                if best is None or sim > best[0]:
+                    best = (sim, p, q)
+        _, p, q = best
+        groups[p] = np.concatenate([groups[p], groups.pop(q)])
+        sums[p] = sums[p] + sums.pop(q)
+    out = np.zeros(len(a), int)
+    for c, idx in groups.items():
+        out[idx] = c
+    return out
+
+
+for name, x in (("meaning alone", centred), ("meaning and words", hybrid)):
+    fine, _ = max((themes._cluster(x, 20, seed) for seed in range(themes.TRIES)),
+                  key=lambda r: r[1])
+    for target in (9, 10, 12):
+        m = merged_to(x, fine, target)
+        # Merging judged on the meaning alone, groups from both.
+        m2 = merged_to(centred, fine, target)
+        print(f"{name}: 20 groups merged to {target}: purity {purity(m):.3f}, "
+              f"merged by meaning {purity(m2):.3f}")
+fine, _ = max((themes._cluster(hybrid, 20, seed) for seed in range(themes.TRIES)),
+              key=lambda r: r[1])
+m = merged_to(centred, fine, 10)
+names = themes._labels([mm[1] for mm in messages], m, int(m.max()) + 1)
+for c in sorted(set(m.tolist()), key=lambda c: -(m == c).sum()):
+    held = Counter(topics[m == c].tolist())
+    print(f"  merged {names[c]!r}: {dict(held.most_common())}")
 labels = themes._labels([m[1] for m in messages], a, k)
 for c in sorted(set(a.tolist()), key=lambda c: -(a == c).sum()):
     held = Counter(topics[a == c].tolist())
