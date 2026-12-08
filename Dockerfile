@@ -13,16 +13,19 @@ COPY src/ ./src/
 
 RUN uv sync --frozen --no-dev --no-editable --python /usr/local/bin/python3.12
 
-# The embedding model of the search by meaning (mail_mcp.semantic): a small
-# multilingual model, quantized to 8 bits, at a pinned commit, each file
-# checked against its SHA-256. MIT licence.
+# The embedding model of the search by meaning (mail_mcp.semantic):
+# intfloat/multilingual-e5-small (MIT licence), as converted to ONNX and
+# quantized to 8 bits by Xenova, at a pinned commit, each file checked against
+# its SHA-256. On mail-like French and English searches it ranked best of the
+# small models tried, and gave the same answers on an emulated processor
+# without AVX2.
 FROM python:3.12-slim AS model
 
-ARG MODEL_REPO=intfloat/multilingual-e5-small
-ARG MODEL_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3
-ARG MODEL_FILE=onnx/model_qint8_avx512_vnni.onnx
-ARG MODEL_SHA256=dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88
-ARG TOKENIZER_FILE=onnx/tokenizer.json
+ARG MODEL_REPO=Xenova/multilingual-e5-small
+ARG MODEL_REVISION=761b726dd34fb83930e26aab4e9ac3899aa1fa78
+ARG MODEL_FILE=onnx/model_quantized.onnx
+ARG MODEL_SHA256=f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193
+ARG TOKENIZER_FILE=tokenizer.json
 ARG TOKENIZER_SHA256=0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
 ARG MODEL_DIMENSIONS=384
 ARG MODEL_POOLING=mean

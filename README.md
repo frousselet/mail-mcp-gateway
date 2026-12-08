@@ -382,8 +382,9 @@ d'avion" finds "Your flight has been delayed", "ramassage des vieux meubles" a
 notice about bulky waste collection.
 
 - **The model**: [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
-  (MIT licence, multilingual, French included), quantized to 8
-  bits (118 MB), run with ONNX Runtime on the processor: no GPU, no service
+  (MIT licence, multilingual, French included), in the ONNX conversion
+  [quantized to 8 bits by Xenova](https://huggingface.co/Xenova/multilingual-e5-small)
+  (118 MB), run with ONNX Runtime on the processor: no GPU, no service
   outside, nothing sent anywhere. The image carries it, fetched at build time at
   a pinned commit and checked against its SHA-256; `MAIL_SEMANTIC_MODEL`
   (`/opt/mail-mcp/model`) points elsewhere if you build your own.
