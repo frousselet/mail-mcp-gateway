@@ -25,6 +25,7 @@ from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree as ET
 
 import httpx
+from icalendar import Calendar
 
 from mail_mcp import netguard
 from mail_mcp.calendars import CalendarAccount
@@ -80,11 +81,30 @@ _REPORT_BY_UID = """<?xml version="1.0" encoding="utf-8"?>
   <d:prop><d:getetag/><c:calendar-data/></d:prop>
   <c:filter>
     <c:comp-filter name="VCALENDAR">
-      <c:comp-filter name="VEVENT">
+      <c:comp-filter name="{component}">
         <c:prop-filter name="UID">
           <c:text-match collation="i;octet">{uid}</c:text-match>
         </c:prop-filter>
       </c:comp-filter>
+    </c:comp-filter>
+  </c:filter>
+</c:calendar-query>"""
+
+
+# Every entry of a calendar, with only its UIDs (RFC 4791 9.6): what is left to
+# find an entry by UID on a server that refuses UID filters. A server that
+# ignores the partial request sends the entries whole, which works too.
+_REPORT_UIDS = """<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop>
+    <d:getetag/>
+    <c:calendar-data>
+      <c:comp name="VCALENDAR"><c:comp name="{component}"><c:prop name="UID"/></c:comp></c:comp>
+    </c:calendar-data>
+  </d:prop>
+  <c:filter>
+    <c:comp-filter name="VCALENDAR">
+      <c:comp-filter name="{component}"/>
     </c:comp-filter>
   </c:filter>
 </c:calendar-query>"""
@@ -162,6 +182,10 @@ class CalDavClient:
         )
         self._home: str = account.discovered_home or ""
         self._calendars: list[CalendarInfo] | None = None
+        # iCloud answers every calendar-query with a UID filter with 412
+        # (python-caldav issue 783): once a server has refused one, entries
+        # are found by UID without it.
+        self._uid_filter_refused = False
         self._last_used = 0.0  # read by the registry to close idle clients
 
     async def close(self) -> None:
@@ -216,24 +240,32 @@ class CalDavClient:
                 status=response.status_code,
             )
 
-        if response.status_code in (401, 403):
+        if response.status_code == 401 or (response.status_code == 403 and not writes):
             raise CalDavError(
                 f"CalDAV login rejected for {self.account.address}.",
                 detail="Apple iCloud needs an app-specific password, not your "
                 "Apple ID password.",
                 status=response.status_code,
             )
-        if response.status_code == 412:
+        if response.status_code == 403:
+            # Signed in (the entry was just read), but this write is refused:
+            # the server names the rule it applied, when it says one.
             raise CalDavError(
-                "The server rejected the write because the event changed "
+                f"The CalDAV server refused the {what}.",
+                detail=_refusal(response),
+                status=403,
+            )
+        if response.status_code == 412 and writes:
+            raise CalDavError(
+                "The server rejected the write because the entry changed "
                 "underneath it. The change was re-applied to the newer version "
-                "and rejected again, so something else is editing this event "
-                "right now.",
+                "and rejected again, so something else is editing it right now.",
+                detail=_preconditions(response),
                 status=412,
             )
         if response.status_code == 404:
             raise CalDavError(
-                "That calendar or event no longer exists on the server.", status=404
+                "That calendar or entry no longer exists on the server.", status=404
             )
         if response.status_code not in expected:
             # The body stays in the log: echoing it would let a connection
@@ -438,39 +470,125 @@ class CalDavClient:
     ) -> tuple[EventRecord | None, CalendarInfo]:
         """Find one event by its UID inside a calendar."""
         target = await self.resolve_calendar(calendar)
-        body = _REPORT_BY_UID.format(uid=_escape(uid))
+        found = await self._resource_by_uid(target, uid, "VEVENT")
+        if found is None:
+            return None, target
+        href, raw, etag = found
+        records = [
+            r
+            for r in parse_events(raw, href=href, etag=etag, calendar=target.name)
+            if r.uid == uid
+        ]
+        return master_of(records), target
+
+    async def _resource_by_uid(
+        self, target: CalendarInfo, uid: str, component: str
+    ) -> tuple[str, bytes, str] | None:
+        """``(href, data, etag)`` of the entry of ``target`` carrying ``uid``.
+
+        Three ways, cheapest first:
+
+        1. Read it at ``<UID>.ics``, the name this gateway gives the entries
+           it creates.
+        2. Ask for it with a UID filter (RFC 4791 9.7.5), unless this server
+           already refused one.
+        3. List the UIDs of every entry, then read the one that matches.
+        """
+        guess = target.href.rstrip("/") + f"/{_safe_name(uid)}.ics"
+        try:
+            raw, etag = await self._get(guess, "event fetch")
+        except CalDavError as e:
+            if e.status in (0, 401):
+                raise
+        else:
+            if uid in _uids(raw, component):
+                return guess, raw, etag
+
+        if not self._uid_filter_refused:
+            body = _REPORT_BY_UID.format(component=component, uid=_escape(uid))
+            try:
+                response = await self._request(
+                    "REPORT",
+                    self.absolute(target.href),
+                    body=body,
+                    headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+                    what="lookup by UID",
+                )
+            except CalDavError as e:
+                if e.status in (0, 401, 404):
+                    raise
+                self._uid_filter_refused = True
+                logger.info(
+                    "CalDAV server of %s refused a UID filter (HTTP %s); "
+                    "listing the UIDs instead",
+                    self.account.address,
+                    e.status,
+                )
+            else:
+                return self._only_one(
+                    target, uid, self._entries(response, uid, component)
+                )
+
         response = await self._request(
             "REPORT",
             self.absolute(target.href),
-            body=body,
+            body=_REPORT_UIDS.format(component=component),
             headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
-            what="event lookup",
+            what="UID listing",
         )
-        # text-match is a substring match (RFC 4791 9.7.5): "abc" also finds
-        # "xabcx". Only an exact UID counts, and two resources claiming the
-        # same one is a question for the caller, not a coin toss.
-        records = [r for r in self._parse_multistatus(response, target) if r.uid == uid]
-        hrefs = {r.href for r in records}
+        match = self._only_one(target, uid, self._entries(response, uid, component))
+        if match is None:
+            return None
+        href = match[0]
+        raw, etag = await self._get(href, "event fetch")
+        return href, raw, etag
+
+    def _entries(
+        self, response: httpx.Response, uid: str, component: str
+    ) -> list[tuple[str, bytes, str]]:
+        """The entries of a multistatus that carry exactly this UID.
+
+        A text-match is a substring match (RFC 4791 9.7.5): "abc" also finds
+        "xabcx", so only an exact UID counts.
+        """
+        out: list[tuple[str, bytes, str]] = []
+        for entry in self._tree(response).findall(".//d:response", NS):
+            href_node = entry.find("d:href", NS)
+            data_node = entry.find(".//c:calendar-data", NS)
+            if href_node is None or not href_node.text or data_node is None:
+                continue
+            data = (data_node.text or "").encode()
+            if uid not in _uids(data, component):
+                continue
+            etag_node = entry.find(".//d:getetag", NS)
+            etag = usable_etag(etag_node.text or "") if etag_node is not None else ""
+            out.append((href_node.text.strip(), data, etag))
+        return out
+
+    @staticmethod
+    def _only_one(
+        target: CalendarInfo, uid: str, entries: list[tuple[str, bytes, str]]
+    ) -> tuple[str, bytes, str] | None:
+        """Two resources claiming the same UID is a question, not a coin toss."""
+        hrefs = {href for href, _, _ in entries}
         if len(hrefs) > 1:
             raise CalDavError(
                 f"{len(hrefs)} entries in {target.name!r} carry the UID {uid}, so "
                 "I will not guess which one you mean.",
                 detail="Fix the duplicate in a calendar app.",
             )
-        return master_of(records), target
+        return entries[0] if entries else None
+
+    async def _get(self, href: str, what: str) -> tuple[bytes, str]:
+        response = await self._request(
+            "GET", self.absolute(href), what=what, expected=(200,)
+        )
+        return response.content, usable_etag(response.headers.get("ETag", ""))
 
     async def fetch(self, href: str, calendar: str = "") -> EventRecord:
         """Read one calendar resource by its href."""
-        response = await self._request(
-            "GET", self.absolute(href), what="event fetch", expected=(200,)
-        )
-        records = parse_events(
-            response.content,
-            href=href,
-            etag=usable_etag(response.headers.get("ETag", "")),
-            calendar=calendar,
-        )
-        master = master_of(records)
+        raw, etag = await self._get(href, "event fetch")
+        master = master_of(parse_events(raw, href=href, etag=etag, calendar=calendar))
         if master is None:
             raise CalDavError("That calendar entry holds no event.")
         return master
@@ -597,6 +715,34 @@ class CalDavClient:
         )
 
 
+def _preconditions(response: httpx.Response) -> str:
+    """The CalDAV or WebDAV preconditions a refusal names (RFC 4918 16).
+
+    Only the element names are kept, never text from the body: they say which
+    rule the server applied (``no-uid-conflict``,
+    ``allowed-attendee-scheduling-object-change``...) without echoing a page.
+    """
+    if b"error" not in response.content[:2000]:
+        return ""
+    try:
+        root = ET.fromstring(response.content)
+    except ET.ParseError:
+        return ""
+    if not root.tag.endswith("}error"):
+        return ""
+    names = [child.tag.rpartition("}")[2] for child in root]
+    names = [name for name in names if re.fullmatch(r"[A-Za-z0-9-]{1,80}", name)]
+    return f"Server rule: {', '.join(names)}." if names else ""
+
+
+def _refusal(response: httpx.Response) -> str:
+    rules = _preconditions(response)
+    return rules or (
+        "HTTP 403. The calendar may be shared with you read-only, or the server "
+        "does not allow this change."
+    )
+
+
 async def _guard(request: httpx.Request) -> None:
     await netguard.acheck_host(request.url.host)
 
@@ -613,6 +759,19 @@ def _sort_key(record: EventRecord, tz) -> tuple[int, datetime]:
     else:
         return (1, datetime.min.replace(tzinfo=UTC))
     return (0, moment.astimezone(UTC))
+
+
+def _uids(raw: bytes, component: str) -> set[str]:
+    """The UIDs of the ``component`` entries (VEVENT, VTODO) of one resource."""
+    if not raw:
+        return set()
+    try:
+        parsed = Calendar.from_ical(raw)
+    except Exception:
+        # Unparseable here does not mean absent: read the UID lines.
+        text = raw.decode("utf-8", errors="replace").replace("\r\n ", "").replace("\n ", "")
+        return {m.strip() for m in re.findall(r"^UID[^:\n]*:(.+)$", text, re.MULTILINE)}
+    return {str(c.get("uid", "")).strip() for c in parsed.walk(component)} - {""}
 
 
 def _safe_name(uid: str) -> str:

@@ -211,7 +211,8 @@ async def test_write_survives_a_server_whose_report_etags_are_stale(client, cald
     """iCloud hands out calendar-query ETags that do not match the resource."""
     caldav_server.stale_report_etags = True
     uid, ics = _ics(summary="Avant")
-    href, _ = await client.create(ics, uid, calendar="Personal")
+    # Stored under a name that is not its UID, so the lookup goes by REPORT.
+    href = caldav_server.seed("/calendars/ada/personal/", ics, "avant")
 
     # The UID lookup now reports a validator the server will not honour.
     found, _ = await client.find_by_uid(uid, calendar="Personal")
@@ -250,7 +251,7 @@ async def test_a_persistent_conflict_is_reported_honestly(client, caldav_server)
     href, _ = await client.create(ics, uid, calendar="Personal")
     caldav_server.conflict_puts = 99  # something else keeps writing
 
-    with pytest.raises(CalDavError, match="something else is editing this event"):
+    with pytest.raises(CalDavError, match="something else is editing it"):
         await client.update_resource(
             href, lambda raw: edit_event(raw, summary="Après"), calendar="Personal"
         )

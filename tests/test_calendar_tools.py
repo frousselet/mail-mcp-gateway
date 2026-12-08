@@ -297,4 +297,4 @@ async def test_a_concurrent_edit_is_retried_then_reported(tools, caldav_server):
     caldav_server.conflict_puts = 99  # a real fight is reported, not hidden
     out = await tools.update_event(uid=uid, summary="Perdu")
     assert out.startswith("Error:")
-    assert "something else is editing this event" in out
+    assert "something else is editing it" in out
