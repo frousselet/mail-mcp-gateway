@@ -355,8 +355,8 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
   Only an allow-list is read: text files (plain text, CSV, Markdown, HTML,
   calendars, contact cards, JSON, XML), PDF with a text layer, Word, Excel and
   PowerPoint (`.docx`, `.xlsx`, `.pptx`) and OpenDocument files, up to 10 MB
-  each and ten per message. There is no OCR, so scans and images give nothing;
-  legacy `.doc`/`.xls`/`.ppt` files are not read either. Encrypted files (PDF
+  each and ten per message. Without OCR (below), scans and pictures give
+  nothing; legacy `.doc`/`.xls`/`.ppt` files are not read either. Encrypted files (PDF
   with an `/Encrypt` dictionary, encrypted Office or OpenDocument files, PGP
   and S/MIME) are skipped, and programs, scripts and documents with macros are
   refused by name, declared type and first bytes. In a large message,
@@ -365,6 +365,23 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
   default; `MAIL_INDEX_WORKERS` (1 to 16) sets how many are read at once, each
   in its own reader process with its own limits (see Security), so the worst
   case is that many times 1 GiB.
+- **Scans and pictures, if you want them**: a third option, **Read scans and
+  pictures too (OCR)**, reads attached PNG, JPEG and TIFF pictures of 20 KB or
+  more (smaller ones are logos and icons; a TIFF gives its first page) and the
+  first 5 pages of a PDF that carry no text (fewer than 20 characters), drawn
+  at 300 dpi. [Tesseract](https://github.com/tesseract-ocr/tesseract) 5
+  (Apache 2.0) reads them in French and English, on this server, through its
+  library: the image carries `libtesseract5` and the `tesseract-ocr-fra` and
+  `tesseract-ocr-eng` models from Debian (about 50 MB), and
+  [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) (Apache 2.0, BSD)
+  draws the PDF pages. Tesseract picks its instructions when it starts (AVX2,
+  else AVX and SSE), and every image build reads a picture and a scanned page
+  on an emulated processor without AVX2. It costs far more than reading a
+  text layer: on GitHub's runners, half a page of text took 0.3 s, and an
+  older processor takes longer. Each file is read in its own reader process,
+  like the other files, with 90 s of CPU and 120 s in all. Changing the option
+  reads the mailbox again, but the vectors of the search by meaning are kept,
+  since they do not read the files.
 - **Where it lives**: in memory, in a SQLite FTS5 database. The disk only ever
   holds a snapshot sealed with AES-256-GCM, under a key derived with HKDF from
   the store's key, which lives off the data volume. SQLite writes nothing to
@@ -912,10 +929,11 @@ picks the one to act on.
   priority, which the gateway gives text and which gives back numbers. The
   model files come from a pinned commit and are checked against their SHA-256
   when the image is built; nothing is downloaded while the gateway runs.
-- Attached PDF and office files are parsed in a child process started for each
-  file (`python -I -m mail_mcp.extract`), which caps its own CPU time (20 s),
-  memory (1 GiB) and file writes (none), drops root for `nobody` before reading
-  the file, and is killed after 30 seconds: a file built to hang or exhaust the
+- Attached PDF and office files, and pictures with OCR, are parsed in a child
+  process started for each file (`python -I -m mail_mcp.extract`), which caps
+  its own CPU time (20 s, 90 s with OCR), memory (1 GiB) and file writes (none),
+  drops root for `nobody` before reading the file, and is killed after 30
+  seconds (120 with OCR): a file built to hang or exhaust the
   parser costs that child, not the gateway. These limits apply to each file;
   `MAIL_INDEX_WORKERS` (1 by default) says how many such processes may run at
   once. Office XML is read by pattern, never

@@ -1,20 +1,23 @@
 """The text of attached files, for the full-text index.
 
 Which files: an allow-list. Text files (plain text, CSV, Markdown, HTML,
-calendars, contact cards, JSON, XML), PDF with a text layer, Word, Excel and
-PowerPoint (OOXML) and OpenDocument files. Nothing else is opened: no image,
-no scan (there is no OCR), no archive. Executables, scripts and documents
-carrying macros are refused by name, by declared type and by their first
-bytes, whatever else they claim to be; encrypted files (PDF with an
-``/Encrypt`` dictionary, encrypted OOXML or OpenDocument, PGP and S/MIME
-payloads) are skipped rather than opened.
+calendars, contact cards, JSON, XML), PDF, Word, Excel and PowerPoint (OOXML)
+and OpenDocument files. With OCR (a mailbox option, :mod:`mail_mcp.ocr`),
+PNG, JPEG and TIFF pictures of :data:`OCR_MIN_BYTES` or more too, and the
+first :data:`mail_mcp.ocr.PAGES` pages of a PDF that carry no text (a scan);
+without it, a scan gives nothing. Nothing else is opened: no other picture, no
+archive. Executables, scripts and documents carrying macros are refused by
+name, by declared type and by their first bytes, whatever else they claim to
+be; encrypted files (PDF with an ``/Encrypt`` dictionary, encrypted OOXML or
+OpenDocument, PGP and S/MIME payloads) are skipped rather than opened.
 
-How: text files are decoded here. PDF and office files are parsed in a child
-process (``python -I -m mail_mcp.extract``) started for each file, which sets
-its own CPU, memory, file-size and core limits, gives up root, and is killed
-after :data:`TIMEOUT` seconds. :func:`read_many` runs as many of them at once
-as the administrator allows (``MAIL_INDEX_WORKERS``, one by default). A file
-crafted to hang or exhaust a parser costs that child, never the gateway.
+How: text files are decoded here. PDF, office files and pictures are parsed
+in a child process (``python -I -m mail_mcp.extract``) started for each file,
+which sets its own CPU, memory, file-size and core limits, gives up root, and
+is killed after :data:`TIMEOUT` seconds (:data:`OCR_TIMEOUT` with OCR).
+:func:`read_many` runs as many of them at once as the administrator allows
+(``MAIL_INDEX_WORKERS``, one by default). A file crafted to hang or exhaust a
+parser costs that child, never the gateway.
 Office XML is read with regular expressions, never with an XML parser, so
 entity tricks have nothing to expand, and every archive member is read
 through a size cap.
@@ -41,6 +44,9 @@ logger = logging.getLogger("mail-mcp.extract")
 
 TIMEOUT = 30  # seconds of wall time for one file
 CPU_SECONDS = 20
+OCR_TIMEOUT = 120  # the same, when pictures are read by OCR
+OCR_CPU_SECONDS = 90
+OCR_MIN_BYTES = 20 * 1024  # smaller pictures are logos and icons, not documents
 MEMORY_BYTES = 1024 * 1024 * 1024
 MAX_PAGES = 200  # PDF pages read
 MAX_SLIDES = 300
@@ -73,6 +79,10 @@ DOCUMENT_EXTENSIONS = {
     "pdf": "pdf", "docx": "docx", "xlsx": "xlsx", "pptx": "pptx",
     "odt": "odf", "ods": "odf", "odp": "odf",
 }
+# Pictures, read by OCR only (Leptonica decodes them; nothing else is passed).
+IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/pjpeg", "image/tiff"})
+IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "tif", "tiff"})
+IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
 # Refused whatever the declared type: programs, scripts, documents with
 # macros, and encrypted payloads.
 DENIED_EXTENSIONS = frozenset(
@@ -124,8 +134,11 @@ def _extension(filename: str) -> str:
     return tail if re.fullmatch(r"[a-z0-9]{1,10}", tail) and re.search(r"[a-z]", tail) else ""
 
 
-def kind_of(content_type: str, filename: str, disposition: str = "") -> str | None:
-    """"text", "pdf", "docx", "xlsx", "pptx", "odf", or None for anything else."""
+def kind_of(
+    content_type: str, filename: str, disposition: str = "", *, ocr: bool = False
+) -> str | None:
+    """"text", "pdf", "docx", "xlsx", "pptx", "odf", "image" (with ``ocr``
+    only), or None for anything else."""
     if not filename and disposition != "attachment":
         return None  # the message's own text, not a file
     content_type = (content_type or "").lower()
@@ -138,14 +151,18 @@ def kind_of(content_type: str, filename: str, disposition: str = "") -> str | No
         return DOCUMENT_EXTENSIONS[extension]
     if extension in TEXT_EXTENSIONS:
         return "text"
+    if extension in IMAGE_EXTENSIONS:
+        return "image" if ocr else None
     if extension:
-        # A name with another extension (.zip, .jpg, .doc...) is not read,
+        # A name with another extension (.zip, .gif, .doc...) is not read,
         # whatever type the sender declared.
         return None
     if content_type in DOCUMENT_TYPES:
         return DOCUMENT_TYPES[content_type]
     if content_type in TEXT_TYPES:
         return "text"
+    if content_type in IMAGE_TYPES and ocr:
+        return "image"
     return None
 
 
@@ -156,11 +173,23 @@ def refused_content(data: bytes) -> bool:
 
 
 def file_text(
-    kind: str, data: bytes, *, charset: str, content_type: str, filename: str, max_chars: int
+    kind: str,
+    data: bytes,
+    *,
+    charset: str,
+    content_type: str,
+    filename: str,
+    max_chars: int,
+    ocr: bool = False,
 ) -> str:
-    """The text of one attached file, or "" when it is not to be read."""
+    """The text of one attached file, or "" when it is not to be read.
+    ``ocr``: read pictures, and the pages of a PDF without text."""
     if not data or max_chars <= 0 or refused_content(data):
         return ""
+    if kind == "image":
+        if not ocr or len(data) < OCR_MIN_BYTES or not data.startswith(IMAGE_MAGIC):
+            return ""
+        return _sandboxed(kind, data, max_chars, ocr=True)
     if kind == "text":
         if b"\x00" in data[:4096]:
             return ""  # binary after all
@@ -179,21 +208,24 @@ def file_text(
             return ""  # legacy binary Office, an encrypted OOXML container, or junk
     else:
         return ""
-    return _sandboxed(kind, data, max_chars)
+    return _sandboxed(kind, data, max_chars, ocr=ocr and kind == "pdf")
 
 
-def _sandboxed(kind: str, data: bytes, max_chars: int) -> str:
+def _sandboxed(kind: str, data: bytes, max_chars: int, *, ocr: bool = False) -> str:
+    timeout = OCR_TIMEOUT if ocr else TIMEOUT
+    command = [sys.executable, "-I", "-m", "mail_mcp.extract", kind, str(int(max_chars))]
     try:
         done = subprocess.run(
-            [sys.executable, "-I", "-m", "mail_mcp.extract", kind, str(int(max_chars))],
+            [*command, "ocr"] if ocr else command,
             input=data,
             capture_output=True,
-            timeout=TIMEOUT,
-            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+            timeout=timeout,
+            # One thread for Tesseract: the workers already run side by side.
+            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "OMP_THREAD_LIMIT": "1"},
             check=False,
         )
     except subprocess.TimeoutExpired:
-        logger.info("Gave up reading a %s attachment after %d s.", kind, TIMEOUT)
+        logger.info("Gave up reading a %s attachment after %d s.", kind, timeout)
         return ""
     except OSError as e:
         logger.warning("Could not start the attachment reader: %s", e)
@@ -207,10 +239,11 @@ def _sandboxed(kind: str, data: bytes, max_chars: int) -> str:
 File = tuple[str, str, bytes, str, str]  # kind, filename, content, charset, content type
 
 
-def message_files(raw: bytes) -> list[File]:
+def message_files(raw: bytes, *, ocr: bool = False) -> list[File]:
     """``(kind, filename, content, charset, content type)`` of a whole message's files.
 
-    An attached message (message/rfc822) is not looked into.
+    An attached message (message/rfc822) is not looked into. Pictures are
+    listed with ``ocr`` only.
     """
     out: list[File] = []
     try:
@@ -228,7 +261,9 @@ def message_files(raw: bytes) -> list[File]:
                     walk(child)
             return
         filename = decode_value(part.get_filename() or "")
-        kind = kind_of(content_type, filename, (part.get_content_disposition() or "").lower())
+        kind = kind_of(
+            content_type, filename, (part.get_content_disposition() or "").lower(), ocr=ocr
+        )
         if kind is None:
             return
         try:
@@ -255,12 +290,14 @@ def _gather(texts: list[str | None], max_chars: int) -> tuple[list[str], int]:
     return pieces, left
 
 
-def files_text(files: list[File], max_chars: int) -> str:
+def files_text(files: list[File], max_chars: int, *, ocr: bool = False) -> str:
     """The text of several files, in order, within ``max_chars`` in all."""
-    return read_many([files], max_chars)[0]
+    return read_many([files], max_chars, ocr=ocr)[0]
 
 
-def read_many(messages: list[list[File]], max_chars: int, workers: int = 1) -> list[str]:
+def read_many(
+    messages: list[list[File]], max_chars: int, workers: int = 1, *, ocr: bool = False
+) -> list[str]:
     """:func:`files_text` for each message, reading up to ``workers`` files at a time.
 
     Files are started in order, message after message, so at most ``workers``
@@ -282,7 +319,7 @@ def read_many(messages: list[list[File]], max_chars: int, workers: int = 1) -> l
             try:
                 text = file_text(
                     kind, data, charset=charset, content_type=content_type,
-                    filename=filename, max_chars=left,
+                    filename=filename, max_chars=left, ocr=ocr,
                 )
             except Exception as e:
                 logger.debug("Could not read the attached file %r: %s", filename, e)
@@ -323,13 +360,17 @@ def _xml_text(xml: str, breaks: tuple[str, ...], tabs: tuple[str, ...] = ()) -> 
     return re.sub(r"\n{3,}", "\n\n", text)
 
 
-def _pdf(data: bytes, max_chars: int) -> str:
+SCANNED_CHARS = 20  # a page with less text than this is read by OCR
+
+
+def _pdf(data: bytes, max_chars: int, ocr: bool = False) -> str:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
     if reader.is_encrypted:
         return ""
     pieces: list[str] = []
+    scanned: list[int] = []
     total = 0
     for index, page in enumerate(reader.pages):
         if index >= MAX_PAGES or total >= max_chars:
@@ -337,7 +378,24 @@ def _pdf(data: bytes, max_chars: int) -> str:
         text = page.extract_text() or ""
         pieces.append(text)
         total += len(text)
+        if ocr and len(text.strip()) < SCANNED_CHARS:
+            scanned.append(index)
+    if scanned:
+        from mail_mcp import ocr as engine
+
+        try:
+            for index, text in engine.read_pages(data, scanned).items():
+                pieces[index] = text
+        except engine.OcrError as e:
+            print(f"OCR unavailable: {e}", file=sys.stderr)
     return "\n".join(pieces)
+
+
+def _image(data: bytes) -> str:
+    from mail_mcp import ocr as engine
+
+    with engine.Engine() as reader:
+        return reader.picture(data)
 
 
 def _office(kind: str, data: bytes) -> str:
@@ -371,7 +429,7 @@ def _office(kind: str, data: bytes) -> str:
     return ""
 
 
-def _confine() -> None:
+def _confine(cpu_seconds: int = CPU_SECONDS) -> None:
     """Limits for this process, then no more root: set before reading the file."""
     import resource
 
@@ -384,7 +442,7 @@ def _confine() -> None:
         except (ValueError, OSError):
             pass
 
-    limit(resource.RLIMIT_CPU, CPU_SECONDS)
+    limit(resource.RLIMIT_CPU, cpu_seconds)
     limit(resource.RLIMIT_AS, MEMORY_BYTES)
     limit(resource.RLIMIT_FSIZE, 0)  # no file written, whatever happens
     limit(resource.RLIMIT_CORE, 0)
@@ -400,12 +458,27 @@ def _confine() -> None:
 def main() -> None:
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
     max_chars = int(sys.argv[2]) if len(sys.argv) > 2 else 50_000
+    ocr = sys.argv[3:] == ["ocr"] or kind == "image"
     if kind == "pdf":
         import pypdf  # noqa: F401  (loaded while the package files are still readable)
-    _confine()
+    if ocr:
+        # Loaded as root too; the models are read once the limits are set.
+        import pypdfium2  # noqa: F401
+
+        from mail_mcp import ocr as engine
+
+        try:
+            engine._libraries()
+        except engine.OcrError as e:
+            print(f"OCR unavailable: {e}", file=sys.stderr)
+            if kind == "image":
+                sys.exit(3)
+    _confine(OCR_CPU_SECONDS if ocr else CPU_SECONDS)
     data = sys.stdin.buffer.read()
     if kind == "pdf":
-        text = _pdf(data, max_chars)
+        text = _pdf(data, max_chars, ocr)
+    elif kind == "image":
+        text = _image(data)
     elif kind in ("docx", "xlsx", "pptx", "odf"):
         text = _office(kind, data)
     else:

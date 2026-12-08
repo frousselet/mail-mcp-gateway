@@ -165,7 +165,9 @@ def _index_view(account: MailAccount) -> str:
     status = server.INDEX.status(account.account_id)
     if status is None:
         return "Full-text index: waiting for its first round."
-    text = f"Full-text index{' with attachments' if account.index_attachments else ''}: "
+    files = (" with attachments and OCR" if account.index_ocr else " with attachments") \
+        if account.index_attachments else ""
+    text = f"Full-text index{files}: "
     text += f"{status['messages']:,} messages"
     if status["backlog"]:
         text += f", {status['backlog']:,} still to read"
@@ -1346,6 +1348,7 @@ def _account_from_form(form: Any) -> MailAccount:
         send_limit_minute=count("send_limit_minute"),
         index=bool(form.get("index")),
         index_attachments=bool(form.get("index_attachments")),
+        index_ocr=bool(form.get("index_ocr")),
         index_semantic=bool(form.get("index_semantic")),
         sieve=bool(form.get("sieve")),
         sieve_host=field("sieve_host"),
@@ -1441,6 +1444,7 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "send_limit_minute": box.send_limit_minute,
         "index": box.index,
         "index_attachments": box.index_attachments,
+        "index_ocr": box.index_ocr,
         "index_semantic": box.index_semantic,
         "sieve": box.sieve,
         "sieve_host": box.sieve_host,

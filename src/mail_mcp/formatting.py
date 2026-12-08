@@ -100,7 +100,8 @@ def format_accounts(accounts: list[MailAccount], default_account_id: str = "") -
         lines.append(f"  Auth: {account.auth}"
                      + (" | read-only" if account.read_only else "")
                      + (" | indexed (search_fulltext"
-                        + (", attachments too" if account.index_attachments else "")
+                        + ((", attachments and OCR too" if account.index_ocr
+                            else ", attachments too") if account.index_attachments else "")
                         + (", by meaning too: search_semantic"
                            if account.index_semantic else "")
                         + ")" if account.index else "")

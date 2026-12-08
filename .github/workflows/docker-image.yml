@@ -11,8 +11,8 @@
 #
 # Every run first passes the test suite on the versions in uv.lock, then
 # starts the image and asks the web service for its OAuth metadata, and checks
-# the model of the search by meaning (also on an emulated processor without
-# AVX2), before anything is pushed.
+# the model of the search by meaning and the OCR (also on an emulated
+# processor without AVX2), before anything is pushed.
 name: Docker image
 
 on:
@@ -50,6 +50,13 @@ jobs:
 
       - name: Install the locked versions
         run: uv sync --frozen --extra dev
+
+      # The OCR tests read real pictures, as in the image.
+      - name: Tesseract
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends \
+            libtesseract5 tesseract-ocr-fra tesseract-ocr-eng >/dev/null
 
       - name: Tests
         run: uv run --frozen python -m pytest -q -p no:cacheprovider
@@ -145,6 +152,16 @@ jobs:
           print(f"native and emulated vectors: cosine {cosine:.4f}")
           sys.exit(0 if cosine >= 0.99 else 1)
           EOF
+
+      # OCR must read a picture and a scanned page, French accents included,
+      # here and on the same emulated processor without AVX2 (in the process:
+      # the sandboxed child that the index starts runs natively under QEMU).
+      - name: OCR, native and without AVX2
+        run: |
+          docker run --rm --entrypoint python mail-mcp-gateway:test -m mail_mcp.ocr --check
+          QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
+          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
+            -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.ocr --check
 
       - name: Log in to ghcr.io
         if: github.event_name != 'pull_request'
