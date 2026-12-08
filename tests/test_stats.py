@@ -245,17 +245,6 @@ def test_points_written_before_junk_was_counted_still_read(tmp_path):
     assert points == [admin.HistoryPoint("2026-12-01", 10, 5, 1, None, None)]
 
 
-def test_curves_add_up_day_by_day():
-    one = [admin.HistoryPoint("2026-12-01", 10, 5, 1, None, 2),
-           admin.HistoryPoint("2026-12-03", 12, 6, 0, None, 3)]
-    two = [admin.HistoryPoint("2026-12-02", 100, 50, 4, None, None)]
-    total = admin.combine_history([one, [], two])
-    assert [(p.day, p.total) for p in total] == [
-        ("2026-12-01", 10), ("2026-12-02", 110), ("2026-12-03", 112)
-    ]
-    assert total[-1].junk == 3 and total[1].unseen == 5
-
-
 def test_index_figures_add_up():
     grid = [[0] * 24 for _ in range(7)]
     grid[0][9] = 2

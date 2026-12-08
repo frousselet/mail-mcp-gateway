@@ -624,8 +624,12 @@ async def test_the_mailbox_page(client, gateway, account, tmp_path, monkeypatch)
     assert page.status_code == 200
     assert f"<h1>{account.address}</h1>" in page.text
     assert "Messages in this mailbox" in page.text
+    assert "Reading the date of every message" in page.text
+    assert "+35" in page.text  # the change over 7 days, from the daily counts
+    await web.COUNTER.wait()
+    page = await client.get(f"/admin/mailboxes/{account_id}")
     assert 'class="c-line"' in page.text
-    assert "+35" in page.text  # the last 7 days of the curve
+    assert "the date each message carries" in page.text
     assert "Mail received per month" in page.text
     assert "When mail arrives" in page.text
     assert "Where the indexed mail is" in page.text and "Inbox" in page.text
@@ -638,8 +642,12 @@ async def test_the_mailbox_page(client, gateway, account, tmp_path, monkeypatch)
 
 async def test_a_mailbox_without_a_curve_or_index_says_so(client, gateway, account):
     _, account_id = await _mailbox(gateway.store, gateway.owner, account)
+    web.COUNTER.dates = False  # the dates are never read: the curve says so
     page = await client.get(f"/admin/mailboxes/{account_id}")
-    assert "The curve needs two days of counts" in page.text
+    await web.COUNTER.wait()
+    page = await client.get(f"/admin/mailboxes/{account_id}")
+    assert "The dates of the messages have not been read yet." in page.text
+    assert 'class="c-line"' not in page.text
     assert "which is off for this mailbox" in page.text
 
 
@@ -675,6 +683,10 @@ async def test_each_user_sees_the_page_of_their_own_mailboxes(
     )
     assert page.status_code == 200
     assert f"<h1>{account.address}</h1>" in page.text
+    await web.COUNTER.wait()
+    page = await client.get(
+        "/mailboxes/stats", params={"connection_id": bobs_connector, "account_id": bobs_box}
+    )
     assert 'class="c-line"' in page.text
     assert 'href="/connectors" aria-current="page"' in page.text
     assert "Turn on <strong>Index this mailbox</strong>" in page.text
@@ -826,6 +838,9 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     assert "data-poll" not in page.text
     assert '<h2 id="mail">Your mail</h2>' in page.text
     assert "2 mailboxes added up" in page.text
+    # The curve, from the date of each message of both mailboxes: it ends on 8.
+    assert "Messages in your mailboxes" in page.text and 'class="c-line"' in page.text
+    assert "to 8 on" in page.text
     # The same server twice: its 4 messages count for each mailbox.
     assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in page.text
     assert "Top senders" in page.text and "carol@example.test" in page.text

@@ -508,6 +508,7 @@ tbody:first-of-type tr.day th { padding-top: var(--s2); }
 .c-ok { fill: var(--chart-1); }
 .c-spark { width: 112px; height: 22px; vertical-align: middle; }
 .chart-data { border: 0; padding: 0; margin: var(--s3) 0 0; background: none; }
+.chart-note { margin: var(--s2) 0 0; font-size: var(--t-sm); color: var(--ink-2); }
 .chart-data[open] { padding-bottom: 0; }
 .chart-data summary { font-weight: 400; font-size: var(--t-sm); color: var(--ink-2); padding: var(--s1) 0; }
 .charts { display: grid; gap: var(--s6); }

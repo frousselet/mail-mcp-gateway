@@ -308,9 +308,12 @@ def column_chart(
 </figure>"""
 
 
-def line_chart(points: Sequence[Point], *, title: str, value_name: str, unit: str) -> str:
+def line_chart(
+    points: Sequence[Point], *, title: str, value_name: str, unit: str, note: str = ""
+) -> str:
     """A count over time, as a line. The scale fits the values and does not start
     at zero: a mailbox of 48,000 messages gaining 300 would otherwise be flat.
+    ``note`` says, under the plot, how the values were worked out.
     """
     if len(points) < 2:
         return ""
@@ -357,6 +360,7 @@ def line_chart(points: Sequence[Point], *, title: str, value_name: str, unit: st
     <div class="axis axis-ends" aria-hidden="true">
       <span>{_esc(first.label)}</span><span>{_esc(last.label)}</span></div>
   </div>
+  {f'<p class="chart-note">{_esc(note)}</p>' if note else ""}
   <details class="chart-data">
     <summary>See the numbers</summary>
     <div class="table-wrap"><table>

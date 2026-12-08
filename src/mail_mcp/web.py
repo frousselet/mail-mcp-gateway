@@ -79,6 +79,7 @@ from mail_mcp import (
     assets,
     calstats,
     discovery,
+    growth,
     mailstats,
     server,
     smtp_client,
@@ -833,7 +834,6 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         if indexed
         else None
     )
-    curves = [COUNTER.history.points(account) for account in mailboxes] if COUNTER.history else []
     cal_results = [CAL_COUNTER.result(calendar) for calendar in calendars]
 
     def junk(name: str) -> int | None:
@@ -851,7 +851,8 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         "junk": junk("junk"),
         "junk_unseen": junk("junk_unseen"),
         "recent": mailstats.combine(count.recent for count in good),
-        "history": admin.combine_history(curves),
+        "days": growth.combine(count.days for count in good),
+        "days_missing": sum(1 for count in good if count.days is None),
         "index": figures,
         "senders": index.senders(indexed) if indexed else None,
         "calendar": calstats.combine(cal_results),
