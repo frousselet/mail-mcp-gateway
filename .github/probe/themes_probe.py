@@ -152,40 +152,48 @@ def inertia(x, assigned):
     return sum(float((x[assigned == c] @ (x[assigned == c].sum(0))).sum()) for c in set(assigned.tolist()))
 
 
-for name, x in (("raw", raw), ("centred", centred)):
-    print(f"{name}: kNN topic agreement (other templates) {knn(x, name):.3f}")
-    for k in (9, 10):
-        scores = []
-        best = None
-        for seed in range(10):
-            a = themes._cluster(x, k, seed)
-            scores.append(purity(a))
-            score = inertia(x, a)
-            if best is None or score > best[0]:
-                best = (score, a)
-        print(f"  k={k}: purity seeds {min(scores):.3f}..{max(scores):.3f}, "
-              f"best-inertia {purity(best[1]):.3f}")
-    # Average-linkage agglomerative, naive.
-    sims = x @ x.T
-    clusters = {i: [i] for i in range(len(x))}
-    link = sims.copy()
-    np.fill_diagonal(link, -9)
-    sizes = np.ones(len(x))
-    alive = np.ones(len(x), bool)
-    while alive.sum() > 9:
-        masked = np.where(alive[:, None] & alive[None, :], link, -9)
-        i, j = np.unravel_index(np.argmax(masked), masked.shape)
-        new = (link[i] * sizes[i] + link[j] * sizes[j]) / (sizes[i] + sizes[j])
-        link[i, :] = new
-        link[:, i] = new
-        link[i, i] = -9
-        sizes[i] += sizes[j]
-        alive[j] = False
-        clusters[i] += clusters.pop(j)
-    a = np.zeros(len(x), int)
-    for c, (_, members) in enumerate(clusters.items()):
-        a[members] = c
-    print(f"  average linkage to 9: purity {purity(a):.3f}, sizes {sorted(map(len, clusters.values()))}")
+# Words of the subjects, TF-IDF, for a mix of meaning and words.
+vocab = {}
+rows = []
+for m in messages:
+    keys = [key for key, _ in themes._words(m[1])]
+    rows.append(keys)
+    for key in keys:
+        vocab.setdefault(key, len(vocab))
+df = np.zeros(len(vocab))
+for keys in rows:
+    for key in set(keys):
+        df[vocab[key]] += 1
+lex = np.zeros((len(messages), len(vocab)), np.float32)
+for r, keys in enumerate(rows):
+    for key in keys:
+        lex[r, vocab[key]] = np.log(len(messages) / df[vocab[key]])
+lex /= np.maximum(np.linalg.norm(lex, axis=1), 1e-6)[:, None]
+
+
+def best_of(x, k, tries=5):
+    best = None
+    for seed in range(tries):
+        a = themes._cluster(x, k, seed)
+        score = inertia(x, a)
+        if best is None or score > best[0]:
+            best = (score, a)
+    return best[1]
+
+
+for name, x in (
+    ("centred", centred),
+    ("hybrid", np.hstack([centred, lex]) / np.sqrt(2)),
+    ("hybrid-meaning-heavy", np.hstack([centred * 0.85, lex * 0.53])),
+):
+    for k in (10, 15, 20, 25):
+        a = best_of(x, k)
+        print(f"{name} k={k}: purity {purity(a):.3f}")
+a = best_of(centred, 20)
+labels = themes._labels([m[1] for m in messages], a, 20)
+for c in sorted(set(a.tolist()), key=lambda c: -(a == c).sum()):
+    held = Counter(topics[a == c].tolist())
+    print(f"  {labels[c]!r}: {dict(held.most_common())}")
 for i in (0, 50, 100):
     order = np.argsort(-(centred @ centred[i]))[:12]
     print(messages[i][1], "->", [messages[j][1][:30] for j in order[1:12] if templates[j] != templates[i]][:5])
