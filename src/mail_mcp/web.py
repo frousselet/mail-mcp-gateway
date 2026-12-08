@@ -149,6 +149,8 @@ def _reindex() -> None:
         server.INDEXER.wake()
     if server.SEMANTIC is not None:
         server.SEMANTIC.wake()
+    if server.CAL_INDEXER is not None:
+        server.CAL_INDEXER.wake()
     if server.WATCHER is not None:
         server.WATCHER.reconcile()
 
@@ -187,6 +189,40 @@ def _meaning_view(account: MailAccount) -> str:
     if done >= total:
         return f" Search by meaning: all {total:,} messages."
     return f" Search by meaning: {done:,} of {total:,} messages, newest first."
+
+
+def _recalendar() -> None:
+    """A calendar account changed: its index catches up now (or is dropped)."""
+    if server.CAL_INDEXER is not None:
+        server.CAL_INDEXER.wake()
+
+
+def _calendar_index_view(calendar: CalendarAccount) -> str:
+    """Where the index of a calendar account stands, in one or two sentences."""
+    index = server.CAL_INDEX
+    if not calendar.index or index is None:
+        return ""
+    if not index.available:
+        return f"Index unavailable: {index.problem}."
+    status = index.status(calendar.account_id)
+    if status is None:
+        return "Index: waiting for its first round."
+    text = f"Index: {status['events']:,} events and {status['tasks']:,} tasks"
+    if status["synced_at"]:
+        text += f", read {activity.humanise_age(status['synced_at'], time.time())}"
+    if status["error"]:
+        text += f". Last round failed: {status['error']}"
+    text += "."
+    if calendar.index_semantic and server.SEMANTIC is not None:
+        embedder = server.SEMANTIC.embedder
+        done, total = index.vector_status(calendar.account_id)
+        if not embedder.available:
+            text += f" Search by meaning stopped: {embedder.problem or 'no model'}."
+        elif total and done >= total:
+            text += f" Search by meaning: all {total:,}."
+        elif total:
+            text += f" Search by meaning: {done:,} of {total:,}."
+    return text
 
 
 def _pace_view(account: MailAccount) -> str:
@@ -370,6 +406,7 @@ def _connection_view(
                 "url": calendar.entry_point(),
                 "timezone": calendar.timezone,
                 "read_only": calendar.read_only,
+                "index": _calendar_index_view(calendar),
                 "is_default": calendar.account_id == connection.default_calendar_id,
             }
             for calendar in connection.calendars
@@ -1758,6 +1795,8 @@ def _calendar_from_form(form: Any) -> CalendarAccount:
         default_calendar=field("default_calendar"),
         default_task_list=field("default_task_list"),
         read_only=bool(form.get("read_only")),
+        index=bool(form.get("index")),
+        index_semantic=bool(form.get("index_semantic")),
     )
 
 
@@ -1873,6 +1912,7 @@ async def calendar_add(request: Request) -> Response:
     if saved is None:
         return await _dashboard(request, error="Could not attach that calendar.")
     logger.info("User %s attached calendar %s to %s", uid, calendar.address, connection_id)
+    _recalendar()
     return _redirect("/connectors", "calendar_added")
 
 
@@ -1898,6 +1938,8 @@ def _calendar_values(calendar: CalendarAccount) -> dict[str, Any]:
         "default_task_list": calendar.default_task_list,
         "read_only": calendar.read_only,
         "password_from": calendar.password_from,
+        "index": calendar.index,
+        "index_semantic": calendar.index_semantic,
     }
 
 
@@ -2018,6 +2060,7 @@ async def calendar_update(request: Request) -> Response:
     logger.info(
         "User %s updated calendar %s on %s", uid, calendar.address, connection.connection_id
     )
+    _recalendar()
     return _redirect("/connectors", "calendar_updated")
 
 
@@ -2068,6 +2111,7 @@ async def calendar_delete(request: Request) -> Response:
     calendar_id = str(form.get("calendar_id", ""))
     if store and connection_id and calendar_id:
         await store.remove_calendar(connection_id, calendar_id, owner_id=uid)
+        _recalendar()
     return _redirect("/connectors", "calendar_removed")
 
 
@@ -3394,6 +3438,8 @@ def _with_housekeeping(app) -> None:
                 await server.INDEXER.start()
             if server.SEMANTIC is not None:
                 await server.SEMANTIC.start()
+            if server.CAL_INDEXER is not None:
+                await server.CAL_INDEXER.start()
             if server.WATCHER is not None:
                 await server.WATCHER.start()
             try:
@@ -3406,6 +3452,8 @@ def _with_housekeeping(app) -> None:
                     await server.WATCHER.stop()
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()
+                if server.CAL_INDEXER is not None:
+                    await server.CAL_INDEXER.stop()
                 if server.SEMANTIC is not None:
                     # Before the index is saved: no vector arrives after it.
                     await server.SEMANTIC.stop()

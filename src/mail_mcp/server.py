@@ -101,6 +101,9 @@ WATCHER = None  # type: ignore[assignment]
 HABITS = None  # type: ignore[assignment]
 # The search by meaning: the vectors of the indexed mail, computed in the background.
 SEMANTIC = None  # type: ignore[assignment]
+# The index of the events and tasks, and the task keeping it current (multi-user mode).
+CAL_INDEX = None  # type: ignore[assignment]
+CAL_INDEXER = None  # type: ignore[assignment]
 
 INSTRUCTIONS = (
     "Read and send email (IMAP/SMTP) and read and write calendars and tasks "
@@ -124,7 +127,10 @@ INSTRUCTIONS = (
     "`move_messages`, `delete_messages`, `create_folder`, `delete_folder` (empty "
     "folders only).\n"
     "Calendars, reading: `list_calendars`, `list_events`, `search_events`, "
-    "`get_event`, `find_free_time`.\n"
+    "`search_calendars`, `get_event`, `find_free_time`. `search_calendars` searches "
+    "every event and task at once, whatever their dates, in the calendar accounts "
+    "`list_accounts` marks as indexed (by meaning too where it says so); "
+    "`search_events` reads a window of dates from the server.\n"
     "Calendars, writing: `create_event`, `update_event`, `delete_event`, "
     "`respond_to_event`.\n"
     "Tasks (to-dos kept in the calendar accounts, in CalDAV task lists): "
@@ -409,6 +415,26 @@ def _build_semantic(store, index):
     return SemanticIndexer(index, accounts, embedder)
 
 
+def _build_calendar_index(store, embedder):
+    """The index of the events and tasks, held in memory only."""
+    from mail_mcp.calendar_index import DEFAULT_INTERVAL, CalendarIndex, CalendarIndexer
+
+    try:
+        interval = float(os.environ.get("MAIL_INDEX_INTERVAL", "").strip() or DEFAULT_INTERVAL)
+    except ValueError:
+        interval = DEFAULT_INTERVAL
+
+    def accounts() -> list[CalendarAccount]:
+        return [
+            calendar
+            for connection in store.list_connections()
+            for calendar in connection.calendars
+        ]
+
+    index = CalendarIndex()
+    return index, CalendarIndexer(index, accounts, interval=interval, embedder=embedder)
+
+
 def _index_workers(default: int, highest: int) -> int:
     """``MAIL_INDEX_WORKERS``: attached files read at the same time."""
     return _whole_setting("MAIL_INDEX_WORKERS", default, highest)
@@ -445,6 +471,7 @@ def _build_mcp() -> MCPServer:
         public_url = configured_public_url()
 
         global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER, HABITS, SEMANTIC
+        global CAL_INDEX, CAL_INDEXER
         from mail_mcp.habits import Habits
         from mail_mcp.watch import Watcher
 
@@ -455,6 +482,7 @@ def _build_mcp() -> MCPServer:
         INDEX, INDEXER = _build_index(STORE, HABITS)
         SEMANTIC = _build_semantic(STORE, INDEX)
         INDEXER.on_added = SEMANTIC.nudge
+        CAL_INDEX, CAL_INDEXER = _build_calendar_index(STORE, SEMANTIC.embedder)
         WATCHER = Watcher(
             STORE, habits=HABITS, on_mail=INDEXER.poke if INDEXER is not None else None
         )
@@ -579,7 +607,16 @@ def _resolve_calendar(selector: str | None) -> tuple[CalendarAccount, CalDavClie
         if client is None:
             client = CalDavClient(account)
             _ENV_CALDAV[account.account_id] = client
+    client.on_change = (
+        (lambda: _calendar_changed(account.account_id)) if account.index else None
+    )
     return account, client
+
+
+def _calendar_changed(account_id: str) -> None:
+    """The agent wrote to an indexed calendar account: its index catches up now."""
+    if CAL_INDEXER is not None:
+        CAL_INDEXER.poke(account_id)
 
 
 def _current_contacts_set() -> ContactsSet:
@@ -3140,7 +3177,8 @@ async def search_events(
     """Find events whose title, location, description or attendees match some text.
 
     CalDAV has no full-text search, so the window is fetched and filtered here:
-    keep it reasonable rather than scanning years.
+    keep it reasonable rather than scanning years. For a calendar account that
+    `list_accounts` marks as indexed, `search_calendars` searches every date at once.
 
     Args:
         query: Text to look for, case-insensitive.
@@ -3181,6 +3219,118 @@ async def search_events(
         )
     except Exception as e:
         return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def search_calendars(
+    query: str,
+    kind: str = "all",
+    since: str | None = None,
+    before: str | None = None,
+    limit: int = 10,
+    account: str | None = None,
+) -> str:
+    """Search every event and task of the indexed calendar accounts, whatever their dates.
+
+    Answers from the gateway's own index, so no date window is needed: titles,
+    places, categories, people and notes, case and accents ignored. Words:
+    `"an exact phrase"`, `factur*` for a prefix, `-word` to leave out. Where
+    `list_accounts` says "by meaning too", entries close in meaning to the
+    query come back as well, and those also holding its words rank higher:
+    describe what you look for in a short phrase, in the language of the
+    entries. Only calendar accounts `list_accounts` marks as indexed are
+    covered; for the others, use `search_events`. Read one in full with
+    `get_event` or `get_task` and its UID.
+
+    Args:
+        query: Words to find, or what the event or task is about.
+        kind: "events", "tasks" or "all" (default).
+        since: Only events ending, or tasks due, on or after this (YYYY-MM-DD,
+            'today', '-30d'...).
+        before: Only events starting, or tasks due, before this, same formats.
+        limit: How many results to return (default 10, at most 50), best first.
+        account: One calendar account (address, label or id). Default: every
+            indexed calendar account of this connection.
+    """
+    try:
+        return await _search_calendars(
+            query, kind=kind, since=since, before=before, limit=limit, account=account
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+async def _search_calendars(
+    query: str,
+    *,
+    kind: str,
+    since: str | None,
+    before: str | None,
+    limit: int,
+    account: str | None,
+) -> str:
+    from mail_mcp.semantic import SemanticError
+
+    if CAL_INDEX is None or not CAL_INDEX.available:
+        raise ToolError(
+            "The calendar index is only offered by the multi-user gateway "
+            "(mail-mcp-web). Use search_events instead."
+        )
+    if not (query or "").strip():
+        raise ToolError("Say what to look for: the query is empty.")
+    wanted_kind = {"events": "event", "event": "event", "tasks": "task", "task": "task"}.get(
+        (kind or "all").strip().lower(), "all"
+    )
+    calendar_set = _current_calendar_set()
+    chosen = [calendar_set.resolve(account)] if account else list(calendar_set.accounts)
+    if account:
+        activity.note_account(chosen[0].address)
+    covered = [calendar for calendar in chosen if calendar.index]
+    if not covered:
+        names = ", ".join(calendar.address for calendar in chosen) or "this connection"
+        raise ToolError(
+            f"{names}: not indexed. Its owner can turn the index on in the web UI "
+            "(Edit calendar, Index). Use search_events meanwhile."
+        )
+    tz = covered[0].timezone
+    bounds = {
+        "since": parse_when(since, tz).timestamp() if since else None,
+        "before": parse_when(before, tz).timestamp() if before else None,
+    }
+    count = max(1, min(int(limit or 10), 50))
+    ids = [calendar.account_id for calendar in covered]
+    by_meaning = [calendar for calendar in covered if calendar.index_semantic]
+    embedder = SEMANTIC.embedder if SEMANTIC is not None else None
+    vector = None
+    note = ""
+    if by_meaning:
+        if embedder is None or not embedder.available:
+            reason = (embedder.problem if embedder is not None else "") or "no model"
+            note = f"The search by meaning is stopped ({reason}): by words only."
+        else:
+            try:
+                vector = await embedder.query(query.strip()[:1000])
+            except SemanticError as e:
+                note = f"The search by meaning failed ({e}): by words only."
+    total: int | None = None
+    if vector is not None:
+        # The accounts without vectors still take part, by their words.
+        hits = CAL_INDEX.search_meaning(
+            query, vector, ids, kind=wanted_kind, limit=count, **bounds
+        )
+    else:
+        hits, total = CAL_INDEX.search(query, ids, kind=wanted_kind, limit=count, **bounds)
+    return formatting.format_calendar_hits(
+        hits,
+        query=query,
+        accounts=covered,
+        statuses={c.account_id: CAL_INDEX.status(c.account_id) for c in covered},
+        coverage={c.account_id: CAL_INDEX.vector_status(c.account_id) for c in by_meaning},
+        by_meaning=vector is not None,
+        total=total,
+        note=note,
+        left_out=[calendar for calendar in chosen if not calendar.index],
+    )
 
 
 @mcp.tool(annotations=READ)

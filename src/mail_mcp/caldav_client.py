@@ -21,7 +21,7 @@ import time as _time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse, urlsplit
 from xml.etree import ElementTree as ET
 
 import httpx
@@ -102,6 +102,18 @@ _REPORT_TASKS = """<?xml version="1.0" encoding="utf-8"?>
 </c:calendar-query>"""
 
 
+# The entries of a collection with their ETags, for the index to see what
+# changed (RFC 4918 9.1, depth 1): the collection answers too, and is skipped.
+_PROPFIND_MEMBERS = """<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/></d:prop></d:propfind>"""
+
+# Some entries of a collection, by href (RFC 4791 7.9).
+_REPORT_MULTIGET = """<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><d:getetag/><c:calendar-data/></d:prop>
+{hrefs}
+</c:calendar-multiget>"""
+
 # Every entry of a calendar, with only its UIDs (RFC 4791 9.6): what is left to
 # find an entry by UID on a server that refuses UID filters. A server that
 # ignores the partial request sends the entries whole, which works too.
@@ -148,6 +160,11 @@ class CalendarInfo:
     def matches(self, selector: str) -> bool:
         wanted = selector.strip().lower().rstrip("/")
         return wanted in (self.name.lower(), self.href.lower().rstrip("/"))
+
+
+def resource_path(href: str) -> str:
+    """The path of an href, as the server spelled it (an absolute URL loses its host)."""
+    return urlsplit(href).path or href
 
 
 def usable_etag(etag: str) -> str:
@@ -204,6 +221,9 @@ class CalDavClient:
         # are found by UID without it.
         self._uid_filter_refused = False
         self._last_used = 0.0  # read by the registry to close idle clients
+        # Called after each write the server accepted (the calendar index
+        # reads the account again).
+        self.on_change: Any = None
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -296,6 +316,8 @@ class CalDavClient:
                 detail=f"HTTP {response.status_code}.",
                 status=response.status_code,
             )
+        if writes and self.on_change is not None:
+            self.on_change()
         return response
 
     @staticmethod
@@ -645,6 +667,96 @@ class CalDavClient:
         if master is None:
             raise CalDavError("That calendar entry holds no event.")
         return master
+
+    # --- reading a whole collection (the calendar index) ---------------------
+
+    async def collections(self, refresh: bool = False) -> list[CalendarInfo]:
+        """Every collection that holds events or tasks."""
+        found = await self._list_collections(refresh)
+        return [c for c in found if c.holds("VEVENT") or c.holds("VTODO")]
+
+    async def members(self, collection: CalendarInfo) -> dict[str, str]:
+        """``{path: ETag}`` of every entry of a collection, paths as the server
+        spells them.
+
+        The ETag is kept as the server wrote it, weak or not: here it only
+        tells whether an entry changed.
+        """
+        response = await self._request(
+            "PROPFIND",
+            self.absolute(collection.href),
+            body=_PROPFIND_MEMBERS,
+            headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+            what="calendar listing",
+        )
+        own = unquote(resource_path(collection.href)).rstrip("/")
+        found: dict[str, str] = {}
+        for entry in self._tree(response).findall(".//d:response", NS):
+            href_node = entry.find("d:href", NS)
+            if href_node is None or not href_node.text:
+                continue
+            path = resource_path(href_node.text.strip())
+            itself = unquote(path).rstrip("/") == own
+            if itself or entry.find(".//d:resourcetype/d:collection", NS) is not None:
+                continue
+            etag_node = entry.find(".//d:getetag", NS)
+            found[path] = (etag_node.text or "").strip() if etag_node is not None else ""
+        return found
+
+    async def fetch_many(
+        self, collection: CalendarInfo, paths: list[str]
+    ) -> list[tuple[str, str, bytes]]:
+        """``(path, ETag, iCalendar)`` of these entries, in one request.
+
+        A server that refuses the request has each entry fetched on its own.
+        An entry gone meanwhile is left out.
+        """
+        if not paths:
+            return []
+        body = _REPORT_MULTIGET.format(
+            hrefs="\n".join(f"  <d:href>{_escape(path)}</d:href>" for path in paths)
+        )
+        try:
+            response = await self._request(
+                "REPORT",
+                self.absolute(collection.href),
+                body=body,
+                headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+                what="calendar read",
+            )
+        except CalDavError as e:
+            if e.status not in (400, 403, 404, 405, 415, 422, 501):
+                raise
+            return await self._fetch_each(paths)
+        # The answer may spell an href otherwise (encoded or not): matched decoded.
+        wanted = {unquote(path): path for path in paths}
+        out: list[tuple[str, str, bytes]] = []
+        for entry in self._tree(response).findall(".//d:response", NS):
+            href_node = entry.find("d:href", NS)
+            data_node = entry.find(".//c:calendar-data", NS)
+            if href_node is None or not href_node.text or data_node is None:
+                continue
+            path = wanted.get(unquote(resource_path(href_node.text.strip())))
+            if path is None or not data_node.text:
+                continue
+            etag_node = entry.find(".//d:getetag", NS)
+            etag = (etag_node.text or "").strip() if etag_node is not None else ""
+            out.append((path, etag, data_node.text.encode()))
+        return out
+
+    async def _fetch_each(self, paths: list[str]) -> list[tuple[str, str, bytes]]:
+        out: list[tuple[str, str, bytes]] = []
+        for path in paths:
+            try:
+                response = await self._request(
+                    "GET", self.absolute(path), what="calendar read", expected=(200,)
+                )
+            except CalDavError as e:
+                if e.status == 404:
+                    continue
+                raise
+            out.append((path, response.headers.get("ETag", "").strip(), response.content))
+        return out
 
     # --- tasks ---------------------------------------------------------------
 

@@ -124,6 +124,7 @@ the mailbox changes: whoever already received the message keeps the original.
 | `list_calendars`    | List an account's calendars and whether they are writable        |
 | `list_events`       | Events in a time window, earliest first                          |
 | `search_events`     | Events matching text in title, location, notes or attendees      |
+| `search_calendars`  | Every event and task of the indexed accounts, any date, by words or meaning |
 | `get_event`         | One event in full, with its attendees and their answers          |
 | `find_free_time`    | Gaps with nothing booked, within working hours                   |
 | `create_event`      | Create an event, with attendees, recurrence and all-day support  |
@@ -153,6 +154,24 @@ both: `2026-12-09 16:00 to 16:30, Europe/Paris time (set as 2026-12-09 10:00
 to 10:30 in America/New_York)`. An event with no zone at all (a floating time)
 is said to be one. The organizer and the attendees are shown by name and
 address, never by the server path some calendars (iCloud) use for them.
+
+### Calendar index
+
+CalDAV has no full-text search, so `search_events` reads a window of dates and
+filters it. Tick **Index events and tasks** on a calendar account (off by
+default) and the gateway keeps its own index of every event and task of every
+calendar and task list, whatever their dates: `search_calendars` searches the
+titles, places, categories, organizer, attendees and notes at once, case and
+accents ignored. Tick **Search by meaning too** and it also finds them by what
+they are about, with the model of the mail's search by meaning (see below).
+
+The index is held in memory only, never written to disk: it is read again from
+the CalDAV server when the gateway starts. It is brought up to date every
+`MAIL_INDEX_INTERVAL` seconds (900 by default), right after the agent changes
+an event or a task, and right after the calendar account is changed. A round
+lists the entries of each calendar with their ETags (`PROPFIND`, depth 1) and
+reads only the new and changed ones, 100 at a time (`calendar-multiget`, or
+one `GET` each on a server that lacks it).
 
 ### Tasks (CalDAV)
 

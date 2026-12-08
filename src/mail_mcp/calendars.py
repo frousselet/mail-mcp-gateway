@@ -58,6 +58,10 @@ class CalendarAccount:
     default_calendar: str = ""  # display name or href of the preferred calendar
     default_task_list: str = ""  # display name or href of the preferred task list
     timezone: str = "UTC"  # how to read times given without an offset
+    # Keep an index of the events and tasks on the gateway (search_calendars).
+    index: bool = False
+    # Search that index by meaning too: a vector per event and task.
+    index_semantic: bool = False
     created_at: int = 0
     discovered_home: str = ""  # calendar-home-set, cached after discovery
 
@@ -139,6 +143,8 @@ class CalendarAccount:
             "default_calendar": self.default_calendar,
             "default_task_list": self.default_task_list,
             "timezone": self.timezone,
+            "index": self.index,
+            "index_semantic": self.index_semantic,
         }
 
 

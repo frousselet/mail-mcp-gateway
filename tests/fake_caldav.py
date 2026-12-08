@@ -1,8 +1,8 @@
 """A small in-process CalDAV server, enough to drive CalDavClient for real.
 
 It speaks the subset the gateway uses: PROPFIND for discovery and calendar
-listing, REPORT for time-range and UID queries, GET, conditional PUT and
-DELETE. Mounted as an ASGI app in the tests, so no socket is involved.
+listing (and the entries of a calendar, for the index), REPORT for time-range,
+UID and multiget queries, GET, conditional PUT and DELETE. Mounted as an ASGI app in the tests, so no socket is involved.
 """
 
 from __future__ import annotations
@@ -71,6 +71,11 @@ class FakeCalDAVState:
         self.uid_filter_status = 0
         # refuse_writes: answer PUT and DELETE with 403 and this precondition.
         self.refuse_writes = ""
+        # refuse_multiget: answer calendar-multiget with 501, as a server that
+        # lacks it would.
+        self.refuse_multiget = False
+        self.member_listings = 0  # depth 1 PROPFIND of a calendar's entries
+        self.multigets = 0
 
     def calendar_of(self, path: str) -> FakeCalendar | None:
         for href, calendar in self.calendars.items():
@@ -176,6 +181,26 @@ def _propfind(state: FakeCalDAVState, path: str, body: str, depth: str) -> Respo
         )
         return Response(xml, status_code=207, media_type="application/xml")
 
+    calendar = state.calendars.get(path if path.endswith("/") else path + "/")
+    if calendar is not None and "getetag" in body:
+        # A calendar's entries, as the index lists them: the collection
+        # itself first, as real servers answer a depth 1 PROPFIND.
+        state.member_listings += 1
+        parts = [
+            _MULTISTATUS_OPEN,
+            f"<d:response><d:href>{calendar.href}</d:href><d:propstat><d:prop>"
+            "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
+            "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
+        ]
+        for href, (_, etag) in calendar.entries.items():
+            parts.append(
+                f"<d:response><d:href>{href}</d:href><d:propstat><d:prop>"
+                f"<d:resourcetype/><d:getetag>{etag}</d:getetag>"
+                "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            )
+        parts.append("</d:multistatus>")
+        return Response("".join(parts), status_code=207, media_type="application/xml")
+
     # Calendar listing: the home collection itself, then each calendar.
     parts = [
         _MULTISTATUS_OPEN,
@@ -206,6 +231,28 @@ def _report(state: FakeCalDAVState, path: str, body: str) -> Response:
     calendar = state.calendars.get(path if path.endswith("/") else path + "/")
     if calendar is None:
         return PlainTextResponse("No such calendar", status_code=404)
+
+    if "calendar-multiget" in body:
+        if state.refuse_multiget:
+            return PlainTextResponse("Not implemented", status_code=501)
+        state.multigets += 1
+        parts = [_MULTISTATUS_OPEN]
+        for href in re.findall(r"<d:href>([^<]+)</d:href>", body):
+            if href not in calendar.entries:
+                parts.append(
+                    f"<d:response><d:href>{href}</d:href>"
+                    "<d:status>HTTP/1.1 404 Not Found</d:status></d:response>"
+                )
+                continue
+            ics, etag = calendar.entries[href]
+            data = ics.decode().replace("&", "&amp;").replace("<", "&lt;")
+            parts.append(
+                f"<d:response><d:href>{href}</d:href><d:propstat><d:prop>"
+                f"<d:getetag>{etag}</d:getetag><c:calendar-data>{data}</c:calendar-data>"
+                "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            )
+        parts.append("</d:multistatus>")
+        return Response("".join(parts), status_code=207, media_type="application/xml")
 
     window = _time_range(body)
     uid = _uid_filter(body)
