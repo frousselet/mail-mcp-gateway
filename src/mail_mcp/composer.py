@@ -216,6 +216,8 @@ def build_reply(
     attachments: list[dict[str, Any]] | None = None,
     quote_original: bool = True,
     extra_to: str | list[str] | None = None,
+    cc: str | list[str] | None = None,
+    bcc: str | list[str] | None = None,
     from_address: str | None = None,
 ) -> OutgoingMessage:
     """Build a reply threaded onto ``original``.
@@ -223,6 +225,10 @@ def build_reply(
     With no explicit ``from_address``, the reply goes out as whichever of this
     mailbox's addresses the original was sent to: on a custom domain, an email
     to contact@ is answered by contact@, not by the Apple ID behind it.
+
+    ``cc`` and ``bcc`` add recipients to whoever the reply goes to already
+    (the sender, and with ``reply_all`` the others); an address is written
+    once, in the first place it appears (To, then Cc, then Bcc).
     """
     sender = from_address or _identity_addressed(account, original)
     reply_targets = original.reply_to or ([original.from_] if original.from_ else [])
@@ -235,6 +241,8 @@ def build_reply(
                 cc_list.append(address)
     if not to_list and not cc_list:
         raise ComposeError("The original message has no address to reply to.")
+    cc_list = _without(to_list, cc_list + _split_addresses(cc))
+    bcc_list = _without(to_list + cc_list, _split_addresses(bcc))
 
     subject = original.subject or ""
     if not subject.lower().startswith("re:"):
@@ -258,6 +266,7 @@ def build_reply(
         account,
         to=to_list,
         cc=cc_list,
+        bcc=bcc_list,
         subject=subject,
         body=text,
         html=html,
@@ -265,6 +274,18 @@ def build_reply(
         headers=headers,
         from_address=sender,
     )
+
+
+def _without(already: list[str], extra: list[str]) -> list[str]:
+    """``extra`` less the addresses already in ``already`` or repeated in it."""
+    seen = {_bare(a).lower() for a in already}
+    kept: list[str] = []
+    for address in extra:
+        key = _bare(address).lower()
+        if key and key not in seen:
+            seen.add(key)
+            kept.append(address)
+    return kept
 
 
 def _identity_addressed(account: MailAccount, original: ParsedMessage) -> str | None:
@@ -284,6 +305,7 @@ def build_forward(
     to: str | list[str],
     body: str = "",
     cc: str | list[str] | None = None,
+    bcc: str | list[str] | None = None,
     attach_original: bool = True,
     from_address: str | None = None,
 ) -> OutgoingMessage:
@@ -311,6 +333,7 @@ def build_forward(
         account,
         to=to,
         cc=cc,
+        bcc=bcc,
         subject=subject,
         body=text,
         from_address=from_address or _identity_addressed(account, original),
