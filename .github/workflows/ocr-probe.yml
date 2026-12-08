@@ -22,3 +22,5 @@ jobs:
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
           docker run --rm -v "$PWD/.github/probe:/probe:ro" -v "$QEMU:/qemu:ro" \
             python:3.12-slim bash /probe/ocr.sh
+          echo "=============== library only"
+          docker run --rm -v "$PWD/.github/probe:/probe:ro" python:3.12-slim bash /probe/lib-only.sh
