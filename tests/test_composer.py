@@ -110,6 +110,35 @@ def test_reply_all_copies_the_others_but_not_me(sender_account):
     assert "ada@example.test" not in outgoing.recipients
 
 
+def test_reply_takes_more_copies_and_blind_ones(sender_account):
+    outgoing = build_reply(
+        sender_account, _original(), body="ok",
+        cc="Eve <eve@example.test>", bcc="audit@example.test",
+    )
+    message = outgoing.message
+    assert message["To"] == "Billing <billing@acme.test>"
+    assert message["Cc"] == "Eve <eve@example.test>"
+    assert message["Bcc"] is None  # blind: in the envelope only
+    assert outgoing.recipients == [
+        "billing@acme.test", "eve@example.test", "audit@example.test",
+    ]
+
+
+def test_reply_all_adds_the_extra_copies_once(sender_account):
+    outgoing = build_reply(
+        sender_account, _original(), body="ok", reply_all=True,
+        cc="eve@example.test, DAVE@example.test", bcc="carol@example.test, audit@example.test",
+    )
+    assert outgoing.message["Cc"] == (
+        "Carol <carol@example.test>, dave@example.test, eve@example.test"
+    )
+    # Someone already copied stays where they are, written once.
+    assert outgoing.recipients == [
+        "billing@acme.test", "carol@example.test", "dave@example.test",
+        "eve@example.test", "audit@example.test",
+    ]
+
+
 def test_reply_without_quote(sender_account):
     outgoing = build_reply(
         sender_account, _original(), body="ok", quote_original=False
@@ -124,6 +153,18 @@ def test_forward_attaches_the_original(sender_account):
     assert "FYI" in parsed.body
     assert "Forwarded message" in parsed.body
     assert any(a.content_type == "message/rfc822" for a in parsed.attachments)
+
+
+def test_forward_takes_blind_copies(sender_account):
+    outgoing = build_forward(
+        sender_account, _original(), to="bob@example.test", cc="carol@example.test",
+        bcc="audit@example.test",
+    )
+    assert outgoing.message["Bcc"] is None
+    assert b"audit@example.test" not in outgoing.as_bytes()
+    assert outgoing.recipients == [
+        "bob@example.test", "carol@example.test", "audit@example.test",
+    ]
 
 
 def test_a_draft_remembers_its_blind_recipients(sender_account):

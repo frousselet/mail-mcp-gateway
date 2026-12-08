@@ -95,6 +95,29 @@ async def test_every_recipient_must_be_allowed(tools, sent):
     assert sent == [["bob@example.test"]]
 
 
+async def test_blind_copies_of_replies_and_forwards_must_be_allowed(tools, sent, monkeypatch):
+    original = (
+        b"From: Bob <bob@example.test>\r\nTo: ada@example.test\r\nSubject: Hi\r\n"
+        b"Message-ID: <hi@example.test>\r\n\r\nHello\r\n"
+    )
+
+    class Client:
+        async def fetch_raw(self, folder, uid):
+            return original
+
+    monkeypatch.setattr(server, "_resolve", lambda account: (tools, Client()))
+    tools.allowed_recipients = ["@example.test"]
+    for out in (
+        await server.reply_message(uid=1, body="x", bcc="eve@evil.test", save_to_sent=False),
+        await server.reply_message(uid=1, body="x", cc="eve@evil.test", save_to_sent=False),
+        await server.forward_message(
+            uid=1, to="bob@example.test", bcc="eve@evil.test", save_to_sent=False
+        ),
+    ):
+        assert "not to eve@evil.test" in out
+    assert sent == []
+
+
 async def test_the_limit_a_minute_counts_messages_sent(tools, sent):
     tools.send_limit_minute = 1
     assert "Error" not in await _send(save_to_sent=False)

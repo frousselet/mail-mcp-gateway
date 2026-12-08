@@ -1483,6 +1483,8 @@ async def reply_message(
     body: str,
     folder: str = "INBOX",
     reply_all: bool = False,
+    cc: str | None = None,
+    bcc: str | None = None,
     quote_original: bool = True,
     attachments: list[dict[str, Any]] | None = None,
     save_to_sent: bool = True,
@@ -1500,6 +1502,9 @@ async def reply_message(
         body: Your reply text (the original is quoted below it).
         folder: The folder that UID belongs to.
         reply_all: Also copy the other recipients of the original.
+        cc: More carbon-copy recipient(s), comma-separated, added to the
+            ones reply_all brings.
+        bcc: Blind carbon-copy recipient(s), comma-separated.
         quote_original: Append the quoted original (default true).
         attachments: [{"filename": ..., "content_base64": ..., "content_type": ...}].
         save_to_sent: Also store a copy in the Sent folder (default true).
@@ -1516,6 +1521,8 @@ async def reply_message(
             original,
             body=body,
             reply_all=reply_all,
+            cc=cc,
+            bcc=bcc,
             attachments=attachments,
             quote_original=quote_original,
             from_address=from_address,
@@ -1565,6 +1572,7 @@ async def forward_message(
     body: str = "",
     folder: str = "INBOX",
     cc: str | None = None,
+    bcc: str | None = None,
     attach_original: bool = True,
     save_to_sent: bool = True,
     from_address: str | None = None,
@@ -1579,6 +1587,7 @@ async def forward_message(
         body: Optional note to put above the forwarded content.
         folder: The folder that UID belongs to.
         cc: Carbon-copy recipient(s), comma-separated.
+        bcc: Blind carbon-copy recipient(s), comma-separated.
         attach_original: Attach the original as a .eml file (default true).
         save_to_sent: Also store a copy in the Sent folder (default true).
         from_address: Which of this mailbox's addresses to forward as.
@@ -1595,6 +1604,7 @@ async def forward_message(
             to=to,
             body=body,
             cc=cc,
+            bcc=bcc,
             attach_original=attach_original,
             from_address=from_address,
         )

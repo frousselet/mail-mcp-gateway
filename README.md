@@ -45,9 +45,9 @@ them.
 
 | Tool               | Description                                                     |
 | ------------------ | --------------------------------------------------------------- |
-| `send_message`     | Send a new message, with HTML and attachments                   |
-| `reply_message`    | Reply (or reply-all), threaded and quoted like a mail client    |
-| `forward_message`  | Forward, carrying the original as a `.eml` attachment           |
+| `send_message`     | Send a new message, with Cc, Bcc, HTML and attachments          |
+| `reply_message`    | Reply (or reply-all), threaded and quoted, with more Cc and Bcc |
+| `forward_message`  | Forward, carrying the original as a `.eml` attachment, Cc, Bcc  |
 | `save_draft`       | Write to Drafts without sending, for the user to finish         |
 | `update_draft`     | Revise a draft in place: only the fields you pass change        |
 | `send_draft`       | Send a draft as it stands, Bcc honoured and stripped            |

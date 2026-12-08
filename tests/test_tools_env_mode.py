@@ -97,6 +97,30 @@ async def test_reply_threads_and_flags_the_original(tools, imap_server, sent_mes
     assert "\\Answered" in imap_server.state.folders["INBOX"].messages[1][1]
 
 
+async def test_reply_all_with_more_copies_and_blind_ones(tools, sent_messages):
+    preview = await tools.reply_message(
+        uid=1, body="Vu.", reply_all=True, cc="eve@example.test",
+        bcc="audit@example.test", dry_run=True,
+    )
+    assert "Bcc (not shown to the others): audit@example.test" in preview
+    assert sent_messages == []
+
+    out = await tools.reply_message(
+        uid=1, body="Vu.", reply_all=True, cc="eve@example.test", bcc="audit@example.test",
+    )
+    assert "Sent **Re: Invoice #42**" in out
+    recipients = sent_messages[0]["recipients"]
+    assert "eve@example.test" in recipients and "audit@example.test" in recipients
+    assert b"audit@example.test" not in sent_messages[0]["raw"]
+
+
+async def test_forward_with_a_blind_copy(tools, sent_messages):
+    out = await tools.forward_message(uid=1, to="carol@example.test", bcc="audit@example.test")
+    assert "Sent **Fwd: Invoice #42**" in out
+    assert sent_messages[0]["recipients"] == ["carol@example.test", "audit@example.test"]
+    assert b"audit@example.test" not in sent_messages[0]["raw"]
+
+
 async def test_forward_carries_the_original(tools, sent_messages):
     out = await tools.forward_message(uid=1, to="carol@example.test", body="FYI")
     assert "Sent **Fwd: Invoice #42**" in out
