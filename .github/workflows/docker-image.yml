@@ -119,16 +119,32 @@ jobs:
       # The model of the search by meaning must load and rank a few texts
       # right, here and on a processor without AVX2: QEMU's Opteron_G5 (AMD
       # Piledriver, the generation before the Steamroller of an A10-7850K)
-      # runs the image's own Python, ONNX Runtime and model.
+      # runs the image's own Python, ONNX Runtime and model. Both runs must
+      # also give the same vector, up to rounding.
       - name: Search by meaning, native and without AVX2
         run: |
-          docker run --rm --entrypoint python mail-mcp-gateway:test -m mail_mcp.semantic --check
+          set -o pipefail
+          docker run --rm --entrypoint python mail-mcp-gateway:test \
+            -m mail_mcp.semantic --check | tee native.txt
           sudo apt-get -qq update
           sudo apt-get -qq install -y qemu-user-static >/dev/null 2>&1 \
             || sudo apt-get -qq install -y qemu-user >/dev/null
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
           docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
-            -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.semantic --check
+            -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.semantic --check | tee emulated.txt
+          python3 - native.txt emulated.txt <<'EOF'
+          import math, sys
+          def vector(path):
+              for line in open(path):
+                  if line.startswith("vectors "):
+                      return [float(value) for value in line.split()[1:]]
+              sys.exit(f"{path}: no vector")
+          a, b = vector(sys.argv[1]), vector(sys.argv[2])
+          dot = sum(x * y for x, y in zip(a, b, strict=True))
+          cosine = dot / math.sqrt(sum(x * x for x in a) * sum(y * y for y in b))
+          print(f"native and emulated vectors: cosine {cosine:.4f}")
+          sys.exit(0 if cosine >= 0.99 else 1)
+          EOF
 
       - name: Log in to ghcr.io
         if: github.event_name != 'pull_request'

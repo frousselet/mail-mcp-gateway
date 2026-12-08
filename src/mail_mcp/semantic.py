@@ -535,11 +535,13 @@ _CHECK_PASSAGES = [
     "Your flight AF1234 from Paris to Lisbon has been delayed by 2 hours.",
     "Invitation au dîner d'anniversaire de Claire samedi soir.",
 ]
+# Plain matches: this checks that the engine works on the processor, not how
+# well the model finds things (see the pull request that chose it for that).
 _CHECK_QUERIES = [
-    ("facture EDF à payer", 0),
-    ("réunion des copropriétaires", 1),
-    ("retard d'avion", 2),
-    ("birthday party", 3),
+    ("facture d'électricité", 0),
+    ("assemblée générale de la copropriété", 1),
+    ("flight delayed", 2),
+    ("anniversaire de Claire", 3),
 ]
 
 
@@ -566,15 +568,20 @@ def check(directory: str | Path, threads: int = 1) -> int:
     )
     per_query = (time.perf_counter() - started) / len(_CHECK_QUERIES)
     scores = queries @ passages.T
-    right = [
-        int(np.argmax(row)) == want
-        for row, (_, want) in zip(scores, _CHECK_QUERIES, strict=True)
-    ]
+    right = []
+    for row, (query, want) in zip(scores, _CHECK_QUERIES, strict=True):
+        best = int(np.argmax(row))
+        right.append(best == want)
+        print(
+            f"{'ok  ' if best == want else 'MISS'} {query!r}: passage {best} first "
+            f"({row[best]:.3f}), expected {want} ({row[want]:.3f})"
+        )
     print(
         f"{info.model_id}: {sum(right)}/{len(right)} ranked first, "
         f"loaded in {loaded:.1f} s, {per_query * 1000:.0f} ms per query"
     )
-    print("vectors", " ".join(f"{value:.4f}" for value in passages[0][:8]))
+    # The whole first vector, so that two runs can be compared (image workflow).
+    print("vectors", " ".join(f"{value:.5f}" for value in passages[0]))
     return 0 if all(right) else 1
 
 
