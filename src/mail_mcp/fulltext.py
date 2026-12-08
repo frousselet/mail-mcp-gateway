@@ -157,6 +157,20 @@ CREATE TABLE IF NOT EXISTS file_counts (
     ocr_failed INTEGER NOT NULL DEFAULT 0
 );
 """
+# The names the language model gave the themes of the mail of a set of
+# mailboxes (mail_mcp.themes): the middle of each group by meaning (float32)
+# and its name, so that the model is not asked again after a restart. Sealed
+# with the mail it comes from, and dropped with it; added to snapshots of the
+# same schema version too.
+_THEME_NAMES = """
+CREATE TABLE IF NOT EXISTS theme_names (
+    accounts TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    vec BLOB NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (accounts, position)
+);
+"""
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
 FUSED = 100  # candidates taken from each ranking
 
@@ -398,7 +412,7 @@ class MailIndex:
     def _fresh(self) -> sqlite3.Connection:
         db = self._connect()
         try:
-            db.executescript(_SCHEMA + _VECTORS + _FILE_COUNTS)
+            db.executescript(_SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES)
             db.execute(
                 "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
                 (SCHEMA_VERSION,),
@@ -449,7 +463,7 @@ class MailIndex:
             row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
             if not row or row[0] != SCHEMA_VERSION:
                 raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
-            db.executescript(_VECTORS + _FILE_COUNTS)
+            db.executescript(_VECTORS + _FILE_COUNTS + _THEME_NAMES)
             # Left by a release that dropped mail without its vectors.
             db.execute("DELETE FROM vectors WHERE doc_id NOT IN (SELECT id FROM docs)")
             db.execute("DELETE FROM file_counts WHERE doc_id NOT IN (SELECT id FROM docs)")
@@ -555,6 +569,11 @@ class MailIndex:
         removed = self._delete_docs("account_id = ?", (account_id,))
         self.db.execute("DELETE FROM folders WHERE account_id = ?", (account_id,))
         self.db.execute("DELETE FROM accounts WHERE account_id = ?", (account_id,))
+        self.db.execute(
+            "DELETE FROM theme_names "
+            "WHERE instr(char(10) || accounts || char(10), char(10) || ? || char(10)) > 0",
+            (account_id,),
+        )
         self.db.commit()
         self.dirty = True
         return removed
@@ -731,6 +750,7 @@ class MailIndex:
         if self.vector_model() == model_id:
             return
         dropped = self.db.execute("DELETE FROM vectors").rowcount
+        self.db.execute("DELETE FROM theme_names")  # middles in the old model's space
         self.db.execute(
             "INSERT OR REPLACE INTO info (key, value) VALUES ('vectors_model', ?)", (model_id,)
         )
@@ -787,11 +807,53 @@ class MailIndex:
             f"DELETE FROM vectors WHERE doc_id IN (SELECT id FROM docs {outside})",
             sorted(account_ids),
         ).rowcount
+        # Theme names of a set that holds a mailbox no longer searched by meaning.
+        names_gone = [
+            key
+            for (key,) in self.db.execute("SELECT DISTINCT accounts FROM theme_names")
+            if not set(key.split("\n")) <= account_ids
+        ]
+        for key in names_gone:
+            self.db.execute("DELETE FROM theme_names WHERE accounts = ?", (key,))
         self.db.commit()
-        if removed:
+        if removed or names_gone:
             self.dirty = True
+        if removed:
             self._vectors_changed()
         return removed
+
+    # --- names of the themes ----------------------------------------------
+
+    @staticmethod
+    def _theme_key(account_ids: list[str]) -> str:
+        return "\n".join(sorted(set(account_ids)))
+
+    def theme_names(self, account_ids: list[str]) -> list[tuple[bytes, str]]:
+        """``(middle of the group, float32 bytes; name)`` kept for a set of
+        mailboxes (:mod:`mail_mcp.themes`)."""
+        return [
+            (bytes(vec), str(name))
+            for vec, name in self.db.execute(
+                "SELECT vec, name FROM theme_names WHERE accounts = ? ORDER BY position",
+                (self._theme_key(account_ids),),
+            )
+        ]
+
+    def set_theme_names(self, account_ids: list[str], names: list[tuple[bytes, str]]) -> bool:
+        """Keep these names for a set of mailboxes, in place of the last ones;
+        False when nothing changed."""
+        rows = [(bytes(vec), str(name)) for vec, name in names]
+        if not account_ids or rows == self.theme_names(account_ids):
+            return False
+        key = self._theme_key(account_ids)
+        self.db.execute("DELETE FROM theme_names WHERE accounts = ?", (key,))
+        self.db.executemany(
+            "INSERT INTO theme_names (accounts, position, vec, name) VALUES (?, ?, ?, ?)",
+            [(key, position, vec, name) for position, (vec, name) in enumerate(rows)],
+        )
+        self.db.commit()
+        self.dirty = True
+        return True
 
     def vector_status(self, account_id: str) -> tuple[int, int]:
         """``(messages with a vector, messages the search by meaning covers)``."""

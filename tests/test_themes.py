@@ -211,12 +211,28 @@ class FakeIndex:
         ]
         self.calls: list[list[str]] = []
         self.pages = 0
+        self.names: dict[tuple[str, ...], list[tuple[bytes, str]]] = {}
+        self.saved = 0
 
     def received_page(self, account_ids, *, after=0, limit=5000):
         if not after:
             self.calls.append(account_ids)
         self.pages += 1
         return [row for row in self.rows if row[0] > after][:limit]
+
+    def theme_names(self, account_ids):
+        return list(self.names.get(tuple(sorted(account_ids)), []))
+
+    def set_theme_names(self, account_ids, names):
+        key = tuple(sorted(account_ids))
+        if self.names.get(key) == names:
+            return False
+        self.names[key] = list(names)
+        return True
+
+    async def save(self, *, force=False):
+        self.saved += 1
+        return True
 
 
 async def _settle(cache: ThemeCache) -> None:
@@ -288,6 +304,41 @@ async def test_the_cache_works_the_themes_out_in_the_background_once_an_hour():
     other = cache.result(["a", "b"])
     assert len(index.calls) == 3 and "Logement" not in other.labels
     assert "Factures" in other.labels and "Voyages" in other.labels
+
+
+async def test_the_model_is_not_asked_again_after_a_restart():
+    dates, subjects, matrix, _ = _mail()
+    index = FakeIndex((dates, subjects, matrix))
+    embedder, namer = Embedder(), ModelNamer()
+    listed = "Factures : facture\nLogement"
+    first = ThemeCache()
+    first.refresh(index, ["a"], now=NOW, listed=listed, embedder=embedder, namer=namer)
+    await _settle(first)
+    assert namer.calls == 1 and index.saved == 1  # saved at once, sealed with the mail
+    assert {name for _, name in index.theme_names(["a"])} == {"Voyages"}
+
+    restarted = ThemeCache()
+    restarted.refresh(index, ["a"], now=NOW + 60, listed=listed, embedder=embedder, namer=namer)
+    await _settle(restarted)
+    assert namer.calls == 1 and index.saved == 1
+    assert "Voyages" in restarted.result(["a"]).labels
+
+
+async def test_names_stay_while_the_model_cannot_run():
+    dates, subjects, matrix, _ = _mail()
+    index = FakeIndex((dates, subjects, matrix))
+    kept = [(np.ones(32, dtype=np.float32).tobytes(), "Ancien nom")]
+    index.names[("a",)] = list(kept)
+
+    class Broken(ModelNamer):
+        def name_groups(self, groups, offered):
+            raise RuntimeError("the language model process stopped")
+
+    cache = ThemeCache()
+    cache.refresh(index, ["a"], now=NOW, listed="Factures", embedder=Embedder(), namer=Broken())
+    await _settle(cache)
+    assert cache.result(["a"]).model_problem
+    assert index.names[("a",)] == kept and index.saved == 0
 
 
 async def test_without_the_models_the_cloud_still_comes():

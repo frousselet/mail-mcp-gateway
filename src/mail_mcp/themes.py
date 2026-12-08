@@ -485,9 +485,11 @@ async def read_received(
 class ThemeCache:
     """The last themes of each set of mailboxes, worked out in a thread.
 
-    The vectors of the listed themes are kept for each list, and what the
-    language model named for each set of mailboxes, so that the next run
-    only asks it about groups that are new.
+    The vectors of the listed themes are kept for each list. What the
+    language model named for each set of mailboxes is kept in the index
+    (:meth:`mail_mcp.fulltext.MailIndex.theme_names`), sealed with the mail
+    and saved at once, so that no run, not even after a restart, asks it
+    again about a group it named.
     """
 
     def __init__(self, max_age: float = MAX_AGE):
@@ -496,7 +498,6 @@ class ThemeCache:
         self._tasks: dict[tuple[str, ...], asyncio.Task] = {}
         self._lists: dict[tuple[str, ...], str] = {}  # the list each result was made with
         self._vectors: dict[str, list[tuple[str, Any]]] = {}
-        self._memory: dict[tuple[str, ...], list[tuple[Any, str]]] = {}
 
     def result(self, account_ids: list[str]) -> Themes | None:
         return self._results.get(tuple(sorted(account_ids)))
@@ -563,6 +564,8 @@ class ThemeCache:
     async def _work(
         self, index: Any, key: tuple[str, ...], now: float, text: str, embedder: Any, namer: Any
     ) -> None:
+        import numpy as np
+
         try:
             dates, subjects, matrix = await read_received(index, list(key))
             try:
@@ -570,22 +573,34 @@ class ThemeCache:
             except Exception as e:  # the model process failed: the cloud goes on without
                 logger.warning("The themes of the list could not be read: %s", e)
                 listed = []
-            memory = self._memory.get(key, [])
+            memory = [
+                (np.frombuffer(vector, dtype=np.float32), name)
+                for vector, name in index.theme_names(list(key))
+            ]
             # First without the language model, which takes minutes: the list
             # and the names kept from before show at once.
             found = await asyncio.to_thread(
                 find_themes, dates, subjects, matrix, now=now, listed=listed, memory=memory
             )
             self._results[key], self._lists[key] = found, text
-            if found.unnamed and namer is not None and getattr(namer, "available", False):
-                named = await asyncio.to_thread(
+            asked = bool(
+                found.unnamed and namer is not None and getattr(namer, "available", False)
+            )
+            if asked:
+                found = await asyncio.to_thread(
                     find_themes, dates, subjects, matrix, now=now, listed=listed,
                     memory=memory, namer=namer.name_groups,
                 )
-                self._results[key] = named
-                found = named
-            if not found.model_problem:
-                self._memory[key] = found.memory
+                self._results[key] = found
+            # The names are kept once the model has read every group left, or
+            # when none was left: while it cannot run, the last ones stay.
+            if not found.reason and not found.model_problem and (asked or not found.unnamed):
+                kept = [
+                    (np.asarray(vector, dtype=np.float32).tobytes(), name)
+                    for vector, name in found.memory
+                ]
+                if index.set_theme_names(list(key), kept) and asked:
+                    await index.save(force=True)  # minutes of work: not lost to a restart
         except Exception:
             logger.exception("Finding the themes of the mail failed")
             self._results[key] = Themes(reason="failed", made_at=now)
