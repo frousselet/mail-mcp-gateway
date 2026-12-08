@@ -29,6 +29,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Names of the themes of the mail: a small language model run by llama.cpp
+# (MIT) on the processor. Built from source in the Docker image, for
+# processors without AVX2 (mail_mcp.namer); the model ships in the image.
+namer = ["llama-cpp-python==0.3.38"]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",

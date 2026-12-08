@@ -104,6 +104,8 @@ SEMANTIC = None  # type: ignore[assignment]
 # The index of the events and tasks, and the task keeping it current (multi-user mode).
 CAL_INDEX = None  # type: ignore[assignment]
 CAL_INDEXER = None  # type: ignore[assignment]
+# The small language model that names the themes of the mail no listed theme fits.
+NAMER = None  # type: ignore[assignment]
 
 INSTRUCTIONS = (
     "Read and send email (IMAP/SMTP) and read and write calendars and tasks "
@@ -415,6 +417,19 @@ def _build_semantic(store, index):
     return SemanticIndexer(index, accounts, embedder)
 
 
+def _build_namer():
+    """The language model of the theme names (``MAIL_THEMES_MODEL``,
+    ``MAIL_THEMES_THREADS``)."""
+    from mail_mcp.namer import DEFAULT_THREADS, MAX_THREADS, MODEL_DIR, Namer
+
+    directory = os.environ.get("MAIL_THEMES_MODEL", "").strip() or MODEL_DIR
+    threads = _whole_setting("MAIL_THEMES_THREADS", DEFAULT_THREADS, MAX_THREADS)
+    namer = Namer(directory, threads)
+    if namer.info is None:
+        logger.info("Theme names from the list only: %s.", namer.problem)
+    return namer
+
+
 def _build_calendar_index(store, embedder):
     """The index of the events and tasks, held in memory only."""
     from mail_mcp.calendar_index import DEFAULT_INTERVAL, CalendarIndex, CalendarIndexer
@@ -471,7 +486,7 @@ def _build_mcp() -> MCPServer:
         public_url = configured_public_url()
 
         global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER, HABITS, SEMANTIC
-        global CAL_INDEX, CAL_INDEXER
+        global CAL_INDEX, CAL_INDEXER, NAMER
         from mail_mcp.habits import Habits
         from mail_mcp.watch import Watcher
 
@@ -483,6 +498,7 @@ def _build_mcp() -> MCPServer:
         SEMANTIC = _build_semantic(STORE, INDEX)
         INDEXER.on_added = SEMANTIC.nudge
         CAL_INDEX, CAL_INDEXER = _build_calendar_index(STORE, SEMANTIC.embedder)
+        NAMER = _build_namer()
         WATCHER = Watcher(
             STORE, habits=HABITS, on_mail=INDEXER.poke if INDEXER is not None else None
         )

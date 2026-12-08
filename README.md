@@ -496,28 +496,63 @@ Under **Your mail**, a cloud shows what all your mail received is about,
 whatever its age: one name per theme, up to 40, the bigger the more messages
 (the size follows the square root of a theme's share of the biggest, so the
 area of a name follows its count), the biggest in the middle; the count and
-share of each theme are in its tooltip. Nothing is chosen in advance. The
-gateway takes the vectors of the search by meaning (so only the mailboxes
-with **Search by meaning too**), of the mail received (Sent, Drafts, Junk and
-Trash left out), adds the words of the subjects, weighed alike, and groups
-the messages with spherical k-means into fine groups (as many as the square
-root of the number of messages, 60 at most), then merges the closest groups
-until two thirds of them remain, 40 at most. Each theme is named by the two
-words of its subjects that set it apart from the others (class-based
-TF-IDF); themes named by the same words are shown as one, and the messages
-without a telling subject are left out of the cloud.
+share of each theme are in its tooltip. It uses the vectors of the search by
+meaning, so only the mailboxes with **Search by meaning too** count, and only
+the mail received (Sent, Drafts, Junk and Trash left out).
 
-The names are only as good as the subjects, and a theme can mix two topics.
-On a made-up mailbox of 9 topics (bills, parcels, trips, co-ownership, bank,
-health, work, newsletters, family; 405 short messages), run with the real
-model, 73% of the messages landed in a theme mostly of their own topic.
+- **Your list of themes**: the names come first from a list of 20 themes, in
+  French (Factures, Banque, Commandes et livraisons, Voyages, Santé,
+  Logement, Travail, Développement, Serveurs, Lettres d'information,
+  Promotions, Sécurité des comptes and so on), each with a few French and
+  English words that describe it. **Edit the themes**, under the cloud, opens
+  it: one theme a line, `Name : words ; more words`, 60 at most. Each person
+  has their own list; **Use the default list** brings the gateway's back.
+- **The groups**: the messages are grouped by meaning and by the words of
+  their subjects, weighed alike (spherical k-means, as many groups as the
+  square root of the number of messages, 60 at most). A group takes a theme
+  of the list when at least half of its messages are closest to that theme
+  (their vectors and the theme's, the mailbox's mean taken away, at a cosine
+  of 0.06 at least).
+- **The groups no theme fits**: a small language model on the server reads
+  the 12 subjects closest to the middle of the group and answers with a name
+  of one to three words, in French. It is offered the three themes of the
+  list closest to the group, so a group about one of them takes its name.
+  Groups with the same name are one theme. A group keeps its name as long as
+  its middle hardly moves (cosine 0.92), so the model is only asked about new
+  groups (the names are kept until the gateway restarts). A group left without
+  a name goes to "Other", out of the cloud.
+- **The language model**: [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B)
+  (Apache 2.0 licence) in 4 bits, in the GGUF conversion
+  [by Unsloth](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) (Q4_K_M,
+  1.3 GB), run by llama.cpp (through llama-cpp-python) on the processor: no
+  GPU, no service outside, nothing sent anywhere. The image carries it,
+  fetched at build time at a pinned commit and checked against its SHA-256;
+  `MAIL_THEMES_MODEL` (`/opt/mail-mcp/namer`) points elsewhere. It runs in a
+  child process (`python -m mail_mcp.namer --serve`) started for one batch of
+  groups and gone after it, so its memory comes back at once, at low priority
+  (nice 10), on `MAIL_THEMES_THREADS` threads (2 by default, 1 to 16), one
+  batch at a time whoever asks. If it
+  fails, it is tried again an hour later, except after an illegal
+  instruction; without it, the themes take their names from the list only.
+  The image builds llama.cpp for processors with AVX, F16C and FMA, without
+  AVX2, and every image build runs it on an emulated AMD Piledriver (QEMU's
+  `Opteron_G5`).
 
-It needs 40 messages with a vector. With more than 6,000, the groups are made
-on 6,000 of them drawn at random, and every message then joins the theme of
-the closest group. The index is read 5,000 messages at a time, and the
-grouping runs in a thread, at most once an hour per user; the page shows
-the last result. While the search by meaning is still reading older mail,
-the cloud says so.
+How well it works: on a made-up mailbox of 20 topics in French and English
+(540 messages), the real model of the search by meaning put 80% of the
+messages closest to the right theme of the list. Of 17 made-up groups of
+subjects, the language model gave the right theme of the list to 12 when it
+was offered the whole list, and named a group of hiking-club mail
+"Randonnée", a theme the list does not have. It took 11 seconds a group on 2
+threads of the build server (an AMD EPYC); an older processor takes longer.
+
+The cloud first shows the names of the list, with "Naming more themes" while
+the model works, then its names. It needs 40 messages with a vector. With
+more than 6,000, the groups are made on 6,000 of them drawn at random, and
+every message then joins the closest group. The index is read 5,000 messages
+at a time, and the work runs in a thread, at most once an hour per user, or
+when the list changes; the page shows the last result. While the search by
+meaning is still reading older mail, the cloud says so.
 
 ## Statistics
 

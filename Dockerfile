@@ -8,10 +8,23 @@ WORKDIR /app
 # never whatever is newest on PyPI the day the image is built.
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 
-COPY pyproject.toml uv.lock README.md ./
-COPY src/ ./src/
+# llama.cpp, for the names of the themes (mail_mcp.namer), is built here from
+# the source of llama-cpp-python, for processors with AVX, F16C and FMA but
+# without AVX2 (an A10-7850K, say): no instruction of a newer processor,
+# whatever the processor of the build.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential cmake \
+ && rm -rf /var/lib/apt/lists/*
+ENV CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=OFF -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=OFF -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF"
 
-RUN uv sync --frozen --no-dev --no-editable --python /usr/local/bin/python3.12
+# The dependencies first, in a layer of their own: a change of the code alone
+# does not build llama.cpp again.
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --no-install-project --extra namer \
+      --python /usr/local/bin/python3.12
+
+COPY src/ ./src/
+RUN uv sync --frozen --no-dev --no-editable --extra namer --python /usr/local/bin/python3.12
 
 # The embedding model of the search by meaning (mail_mcp.semantic):
 # intfloat/multilingual-e5-small (MIT licence), as converted to ONNX and
@@ -35,20 +48,40 @@ ARG MODEL_PASSAGE_PREFIX="passage: "
 COPY docker/fetch_model.py /tmp/fetch_model.py
 RUN python /tmp/fetch_model.py /opt/mail-mcp/model
 
+# The language model that names the themes of the mail no listed theme fits
+# (mail_mcp.namer): Qwen3.5-2B (Apache 2.0 licence) in 4 bits (Q4_K_M), as
+# converted to GGUF by Unsloth, at a pinned commit, checked against its
+# SHA-256. Of four small models tried on groups of made-up mail, it took the
+# right theme of the list most often (12 of 17), and gave readable names to
+# the others.
+FROM python:3.12-slim AS namer
+
+ARG NAMER_REPO=unsloth/Qwen3.5-2B-GGUF
+ARG NAMER_REVISION=f6d5376be1edb4d416d56da11e5397a961aca8ae
+ARG NAMER_FILE=Qwen3.5-2B-Q4_K_M.gguf
+ARG NAMER_SHA256=aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223
+ARG NAMER_LICENCE=apache-2.0
+ARG NAMER_TEMPLATE=chatml
+
+COPY docker/fetch_model.py docker/fetch_namer.py /tmp/
+RUN python /tmp/fetch_namer.py /opt/mail-mcp/namer
+
 FROM python:3.12-slim AS runtime
 
 # Tesseract, for the OCR of pictures and scanned PDF pages (mail_mcp.ocr): the
 # library and its French and English models from Debian, not the tesseract
 # program, whose own dependencies would more than double what this adds.
+# libgomp1: the OpenMP threads of llama.cpp (mail_mcp.namer).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      libtesseract5 tesseract-ocr-fra tesseract-ocr-eng \
+      libtesseract5 tesseract-ocr-fra tesseract-ocr-eng libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=model /opt/mail-mcp/model /opt/mail-mcp/model
+COPY --from=namer /opt/mail-mcp/namer /opt/mail-mcp/namer
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1

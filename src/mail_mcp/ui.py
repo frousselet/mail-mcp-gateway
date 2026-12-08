@@ -1083,11 +1083,52 @@ def _themes_chart(figures: dict[str, Any]) -> str:
             sub += f" since {_dt.date.fromtimestamp(found.first):%B %Y}"
         if figures.get("themes_reading"):
             sub += ". Older mail is still being read"
+        elif figures.get("themes_naming"):
+            sub += ". Naming more themes"
         return charts.theme_cloud(
             [label for label, _ in named], [count for _, count in named],
             title=title, sub=sub, total=found.messages,
-        )
-    return _empty_chart(title, message, sub)
+        ) + _EDIT_THEMES
+    return _empty_chart(title, message, sub) + (
+        _EDIT_THEMES if figures.get("themes_wanted") else ""
+    )
+
+
+_EDIT_THEMES = '<p class="legend"><a href="/themes">Edit the themes</a></p>'
+
+
+def themes_page(email: str, text: str, *, custom: bool, notice: str = "") -> str:
+    """The list of themes a person's mail is sorted into first."""
+    from mail_mcp import themes
+
+    count = len(themes.parse_list(text))
+    reset = (
+        '<button type="submit" name="action" value="default" class="secondary" '
+        'data-busy="Restoring">Use the default list</button>'
+        if custom
+        else ""
+    )
+    body = f"""
+{_header("Themes", trail=[("Home", "/")])}
+{_notice(notice, "ok")}
+<form method="post" action="/themes">
+  <div class="sheet">
+    <label class="field" for="themes">One theme a line<span class="hint">Name : words that
+      describe it. The groups that fit none get a name of their own.</span>
+      <textarea id="themes" name="themes" rows="22" spellcheck="false">{esc(text)}</textarea>
+    </label>
+    <p class="muted small-text">{_plural(count, "theme")}, {themes.MAX_LISTED} at most.</p>
+  </div>
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" name="action" value="save" data-busy="Saving">Save</button>
+      {reset}
+      <a class="btn secondary" href="/">Cancel</a>
+    </div>
+  </div>
+</form>
+"""
+    return page(body, title="Themes", email=email, current="home")
 
 
 def _summary_blocks(figures: dict[str, Any]) -> str:

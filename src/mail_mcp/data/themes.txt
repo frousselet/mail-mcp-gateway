@@ -1,0 +1,23 @@
+# The themes offered first, a line each: the name, a colon, then words that say
+# what it holds, in French and, after a semicolon, in English (the model of the
+# search by meaning matches a language with itself best).
+Factures : facture, montant à payer, prélèvement, échéance, électricité, gaz, internet, téléphone ; invoice, bill, amount due, payment, direct debit, utility bill
+Banque : banque, compte bancaire, relevé de compte, virement, carte bancaire, paiement par carte ; bank, bank account, statement, transfer, card payment
+Commandes et livraisons : commande, colis, expédition, livraison, suivi de colis, point relais ; order, shipped, parcel, package, delivery, tracking
+Voyages : voyage, vol, avion, train, hôtel, réservation, carte d'embarquement, billet ; travel, flight, train, hotel booking, boarding pass, trip
+Santé : santé, médecin, rendez-vous médical, dentiste, analyses, mutuelle, remboursement de soins ; health, doctor, medical appointment, dentist, lab results
+Logement : logement, copropriété, syndic, loyer, travaux, assemblée générale, immeuble ; housing, rent, landlord, building, homeowners association
+Travail : travail, réunion, projet, compte rendu, planning, équipe, collègues ; work, meeting, project, team, minutes, schedule
+Développement : développement logiciel, code, dépôt, pull request, ticket, build, déploiement ; software development, code, repository, GitHub, pull request, issue, CI build
+Serveurs : serveur, supervision, sauvegarde, alerte, disque, service arrêté, certificat ; server, monitoring, backup report, alert, disk, service down, certificate
+Lettres d'information : lettre d'information, newsletter, actualités de la semaine, sélection d'articles ; newsletter, weekly digest, news, articles, roundup
+Promotions : promotion, offre, réduction, soldes, code promo, bon plan ; sale, discount, deal, offer, promo code
+Sécurité des comptes : sécurité, connexion, mot de passe, code de vérification, nouvel appareil ; security alert, sign-in, password reset, verification code, new device
+Comptes et inscriptions : bienvenue, création de compte, confirmez votre adresse, inscription ; welcome, account created, confirm your email, sign up
+Réseaux sociaux : réseau social, notification, nouvel abonné, message privé, mention ; social network, notification, new follower, mention, connection request
+Famille et amis : famille, amis, anniversaire, repas, photos, vacances, nouvelles ; family, friends, birthday, dinner, photos, holidays
+Administratif : administration, impôts, déclaration, CAF, préfecture, démarche, attestation ; tax, government, administration, official form
+Erreurs d'envoi : message non distribué, adresse refusée, échec de remise du courrier ; undelivered mail, delivery failure, mailer-daemon, returned to sender
+Assurances : assurance, contrat, sinistre, attestation d'assurance, échéance ; insurance, policy, claim, coverage
+Événements : événement, invitation, inscription, billet, concert, conférence, spectacle ; event, invitation, registration, ticket, concert, conference
+Abonnements : abonnement, renouvellement, essai gratuit, résiliation, forfait ; subscription, renewal, free trial, plan, cancel
