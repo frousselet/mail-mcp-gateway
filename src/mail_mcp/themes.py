@@ -1,22 +1,33 @@
-"""The themes of a person's mail, found by meaning, over all of it.
+"""The themes of a person's mail, found by meaning, over all of it, with
+names a person reads.
 
 All the mail received is grouped by what it is about: the vector of each
 message (:mod:`mail_mcp.semantic`), with the mean of all of them taken away,
 beside the TF-IDF of the words of its subject, weighed alike. Spherical
 k-means makes up to :data:`MAX_GROUPS` fine groups (each message goes to the
 closest of ``k`` directions, which then move to the middle of their
-messages; the tightest of :data:`TRIES` starts is kept), and the closest
-groups are merged until :data:`SHOWN` themes remain. The groups are made on
-:data:`SAMPLE` messages at most, drawn at random; every message then goes to
-the theme of the closest group. Each theme is named by the words of its
-subjects that set it apart from the others (their frequency in the theme,
-weighed by how rare they are in the rest: class-based TF-IDF); themes named
-by the same words are one. Nothing is chosen in advance, so the names are
-only as good as the subjects.
+messages; the tightest of :data:`TRIES` starts is kept), on :data:`SAMPLE`
+messages at most, drawn at random; every message then goes to the closest
+group.
+
+Each group is then named, in this order:
+
+1. From a list of themes (:data:`DEFAULT_LIST`, or the person's own): each
+   message leans to the listed theme closest by meaning (both centred on the
+   mailbox, at :data:`LISTED_FLOOR` at least), and a group takes the theme
+   that :data:`LISTED_SHARE` of its messages lean to.
+2. A group that takes none keeps the name it had the last time, when its
+   middle has hardly moved (:data:`SAME_GROUP`).
+3. The others are named by a small language model on this server
+   (:mod:`mail_mcp.namer`), from the subjects closest to their middle; a name
+   the list holds goes to that theme.
+
+Groups with the same name are one theme. Without a name, a group is "Other",
+which the cloud leaves out.
 
 The index is read a page at a time on the event loop, and the grouping runs
-in a thread, once an hour at most for a given set of mailboxes; the
-dashboard shows the last result as a cloud.
+in a thread, once an hour at most for a given set of mailboxes and list;
+the dashboard shows the last result as a cloud.
 """
 
 from __future__ import annotations
@@ -29,8 +40,10 @@ import re
 import time
 import unicodedata
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("mail-mcp.themes")
@@ -47,8 +60,18 @@ READ_PAGE = 5000  # rows read from the index at a time
 ITERATIONS = 30
 TRIES = 5  # starts of the grouping; the tightest is kept
 VOCABULARY = 1000  # subject words weighed, the most common ones
-LABEL_WORDS = 2  # short names: the cloud has many
 MAX_AGE = 3600  # seconds a result is shown before it is worked out again
+OTHER = "Other"
+LISTED_FLOOR = 0.06  # similarity (centred) under which a message leans to no listed theme
+LISTED_SHARE = 0.5  # of a group's messages that must lean to a listed theme for it to take it
+SAME_GROUP = 0.92  # a group this close to one named before keeps its name
+SHOWN_SUBJECTS = 12  # subjects of a group the language model reads, the closest to its middle
+OFFERED = 3  # names of the list offered to the language model for a group, the closest
+MAX_LISTED = 60  # themes in a list
+NAME_CHARS = 40  # of a theme's name
+NAME_WORDS = 5  # a longer answer of the language model is no name
+# The themes offered first: see src/mail_mcp/data/themes.txt.
+DEFAULT_LIST = (Path(__file__).parent / "data" / "themes.txt").read_text(encoding="utf-8")
 
 _WORD_RE = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
 # Words that say nothing of a theme: French and English function words, and
@@ -79,6 +102,61 @@ class Themes:
     first: float | None = None  # date of the oldest
     reason: str = ""  # why there are none
     made_at: float = 0.0
+    # (middle, name) of the groups named by the language model or kept from
+    # the time before: what the next run keeps when a group has hardly moved.
+    memory: list[tuple[Any, str]] = field(default_factory=list, repr=False)
+    by_list: int = 0  # groups named from the list
+    by_model: int = 0  # groups named by the language model (this time or before)
+    unnamed: int = 0  # groups left as "Other"
+    model_problem: str = ""  # why the language model named nothing, if it did not
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A theme of the list: its name, and the texts the model reads of it."""
+
+    name: str
+    texts: tuple[str, ...]
+
+
+def fold_name(name: str) -> str:
+    """A theme's name as compared: no case, accent, quote or extra space."""
+    plain = unicodedata.normalize("NFKD", name.casefold().replace("\u2019", "'"))
+    return " ".join("".join(c for c in plain if not unicodedata.combining(c)).split())
+
+
+def parse_list(text: str | None) -> list[Listed]:
+    """The themes of a list written a line each (see :data:`DEFAULT_LIST`);
+    None gives the default one. Blank lines and lines starting with # are
+    skipped, and so is a name seen before."""
+    out: list[Listed] = []
+    seen: set[str] = set()
+    for line in (DEFAULT_LIST if text is None else text).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, _, words = line.partition(":")
+        name = " ".join(name.split())[:NAME_CHARS].strip()
+        if not name or fold_name(name) in seen:
+            continue
+        seen.add(fold_name(name))
+        parts = tuple(" ".join(part.split()) for part in words.split(";") if part.strip())
+        out.append(Listed(name, (name, *parts)))
+        if len(out) >= MAX_LISTED:
+            break
+    return out
+
+
+def clean_name(answer: str) -> str:
+    """The name in what the language model said, or "" when it said none."""
+    text = " ".join((answer or "").split())
+    for prefix in ("thème :", "thème:", "theme:", "nom :", "nom:", "name:"):
+        if text.casefold().startswith(prefix):
+            text = text[len(prefix):].strip()
+    text = text.strip(" .,;:!?\"'`*_-\u00ab\u00bb\u201c\u201d\u2018\u2019")
+    if not text or len(text.split()) > NAME_WORDS or len(text) > NAME_CHARS:
+        return ""
+    return text[0].upper() + text[1:]
 
 
 @functools.lru_cache(maxsize=65536)
@@ -136,39 +214,6 @@ def _cluster(x: Any, k: int, seed: int = 0) -> tuple[Any, float, Any]:
     return assigned, tightness, centres
 
 
-def _grouped(x: Any, k: int) -> tuple[Any, Any]:
-    """``(middles of the fine groups, theme of each)``: ``k`` fine groups
-    (the tightest of :data:`TRIES` starts), then the two closest groups
-    merged, again and again, until two thirds of them remain,
-    :data:`SHOWN` at most (closeness: the average similarity of their rows,
-    two by two)."""
-    import numpy as np
-
-    assigned, _, centres = max(
-        (_cluster(x, k, seed) for seed in range(TRIES)), key=lambda r: r[1]
-    )
-    groups = [int(g) for g in np.unique(assigned)]
-    members = {g: [g] for g in groups}
-    sizes = {g: int(np.sum(assigned == g)) for g in groups}
-    sums = {g: x[assigned == g].sum(axis=0) for g in groups}
-    wanted = max(MIN_GROUPS, min(SHOWN, round(len(groups) * 2 / 3)))
-    while len(members) > wanted:
-        keys = sorted(members)
-        _, first, second = max(
-            (float(sums[a] @ sums[b]) / (sizes[a] * sizes[b]), a, b)
-            for i, a in enumerate(keys)
-            for b in keys[i + 1 :]
-        )
-        members[first] += members.pop(second)
-        sizes[first] += sizes.pop(second)
-        sums[first] = sums[first] + sums.pop(second)
-    theme_of = {}
-    for theme, merged in enumerate(members.values()):
-        for group in merged:
-            theme_of[group] = theme
-    return centres[groups], np.array([theme_of[g] for g in groups], dtype=np.int64)
-
-
 class _Words:
     """The subject words of every message, read once: which are weighed
     (the :data:`VOCABULARY` most common, seen more than once), how rare each
@@ -207,39 +252,32 @@ class _Words:
         out /= np.maximum(np.linalg.norm(out, axis=1), 1e-6)[:, None]
         return out
 
-    def labels(self, assigned: Any, k: int) -> list[str]:
-        """Each theme's most telling subject words (class-based TF-IDF)."""
-        per_theme = [Counter() for _ in range(k)]
-        for keys, theme in zip(self.keys, assigned, strict=True):
-            per_theme[int(theme)].update(keys)
-        overall: Counter = Counter()
-        for counts in per_theme:
-            overall.update(counts)
-        average = sum(overall.values()) / max(1, k)
-        labels = []
-        for counts in per_theme:
-            size = sum(counts.values()) or 1
-            scored = sorted(
-                counts,
-                key=lambda word: (
-                    -(counts[word] / size) * math.log(1 + average / overall[word]),
-                    word,
-                ),
-            )
-            # A word seen once says nothing of a theme.
-            chosen = [word for word in scored if counts[word] > 1][:LABEL_WORDS]
-            labels.append(
-                " · ".join(self.written[word].lower() for word in chosen)
-            )
-        return labels
+
+Namer = Callable[[list[list[str]], list[list[str]]], list[str]]
 
 
 def find_themes(
-    dates: list[float | None], subjects: list[str], matrix: Any, *, now: float
+    dates: list[float | None],
+    subjects: list[str],
+    matrix: Any,
+    *,
+    now: float,
+    listed: list[tuple[str, Any]] | None = None,
+    namer: Namer | None = None,
+    memory: list[tuple[Any, str]] | None = None,
 ) -> Themes:
-    """Group the messages by meaning and count the messages of each theme."""
+    """Group the messages by meaning, name the groups and count the messages
+    of each theme.
+
+    ``listed``: ``(name, unit vector of its texts)`` of each theme of the
+    list, in the model's space; ``namer``: names groups of subjects, given
+    for each the names of the list closest to it (it may raise); ``memory``:
+    what the last run
+    remembered (:attr:`Themes.memory`).
+    """
     import numpy as np
 
+    listed = listed or []
     vectors = np.asarray(matrix)
     count = len(subjects) if vectors.ndim == 2 and len(vectors) == len(subjects) else 0
     norms = np.concatenate(
@@ -251,7 +289,7 @@ def find_themes(
     )
     keep = np.flatnonzero(norms > 0)
     if len(keep) < MIN_MESSAGES:
-        return Themes(messages=len(keep), reason="few", made_at=now)
+        return Themes(messages=len(keep), reason="few", made_at=now, memory=list(memory or []))
     words = _Words([subjects[i] for i in keep])
 
     def meaning(rows: Any) -> Any:
@@ -264,12 +302,14 @@ def find_themes(
         for i in range(0, len(keep), CHUNK)
     ) / len(keep)
 
+    def centred(x: Any) -> Any:
+        x = x - middle
+        return x / np.maximum(np.linalg.norm(x, axis=-1, keepdims=True), 1e-6)
+
     def features(rows: Any) -> Any:
-        x = meaning(rows) - middle
-        x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
         # Meaning and subject words, weighed alike: the small model alone
         # puts short notices of unrelated things together.
-        x = np.hstack([x, words.matrix(rows)])
+        x = np.hstack([centred(meaning(rows)), words.matrix(rows)])
         x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
         return x
 
@@ -278,28 +318,117 @@ def find_themes(
         if len(keep) > SAMPLE
         else np.arange(len(keep))
     )
-    centres, theme_of = _grouped(
-        features(sample), max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(sample)))))
+    x = features(sample)
+    k = max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(sample)))))
+    _, _, centres = max((_cluster(x, k, seed) for seed in range(TRIES)), key=lambda r: r[1])
+
+    # Every message to its group; on the way, the middle of each group by
+    # meaning, how close each message is to its group, and the listed theme
+    # each one leans to (the last column: none).
+    themes_matrix = (
+        centred(np.stack([np.asarray(vector, dtype=np.float32) for _, vector in listed]))
+        if listed
+        else None
     )
-    assigned = np.concatenate([
-        theme_of[np.argmax(features(np.arange(i, min(i + CHUNK, len(keep)))) @ centres.T, axis=1)]
-        for i in range(0, len(keep), CHUNK)
-    ])
-    k = int(theme_of.max()) + 1
-    labels = words.labels(assigned, k)
-    sizes = np.bincount(assigned, minlength=k).tolist()
-    # Two themes named by the same words are one for whoever reads them: the
-    # biggest gives the name.
-    merged: dict[tuple[str, ...], tuple[str, int]] = {}
-    for i in sorted(range(k), key=lambda i: -sizes[i]):
-        name = labels[i] or "Other"
-        key = tuple(sorted(name.split(" · ")))
-        known, size = merged.get(key, (name, 0))
-        merged[key] = (known, size + sizes[i])
+    assigned = np.empty(len(keep), dtype=np.int64)
+    closeness = np.empty(len(keep), dtype=np.float32)
+    sums = np.zeros((k, vectors.shape[1]), dtype=np.float32)
+    votes = np.zeros((k, len(listed) + 1), dtype=np.int64)
+    for i in range(0, len(keep), CHUNK):
+        rows = np.arange(i, min(i + CHUNK, len(keep)))
+        scores = features(rows) @ centres.T
+        group = np.argmax(scores, axis=1)
+        assigned[rows] = group
+        closeness[rows] = scores[np.arange(len(rows)), group]
+        x = centred(meaning(rows))
+        np.add.at(sums, group, x)
+        if themes_matrix is not None:
+            leaning = x @ themes_matrix.T
+            best = np.argmax(leaning, axis=1)
+            best[leaning[np.arange(len(rows)), best] < LISTED_FLOOR] = len(listed)
+            np.add.at(votes, (group, best), 1)
+    sizes = np.bincount(assigned, minlength=k)
+    middles = sums / np.maximum(np.linalg.norm(sums, axis=1, keepdims=True), 1e-6)
+
+    names: list[str] = [""] * k
+    by_list = 0
+    for g in range(k):
+        if sizes[g] and listed:
+            j = int(np.argmax(votes[g, :-1]))
+            if votes[g, j] >= LISTED_SHARE * sizes[g]:
+                names[g] = listed[j][0]
+                by_list += 1
+    remembered: list[tuple[Any, str]] = []
+    for vector, name in memory or []:
+        vector = np.asarray(vector, dtype=np.float32)
+        if vector.shape == (vectors.shape[1],):
+            remembered.append((vector, name))
+    kept: list[tuple[Any, str]] = []
+    left = [g for g in range(k) if sizes[g] and not names[g]]
+    if remembered:
+        known = np.stack([vector for vector, _ in remembered])
+        for g in left:
+            similar = known @ middles[g]
+            best = int(np.argmax(similar))
+            if similar[best] >= SAME_GROUP:
+                names[g] = remembered[best][1]
+                kept.append((middles[g], names[g]))
+    ask = [g for g in left if not names[g]]
+    problem = ""
+    if ask and namer is not None:
+        shown = []
+        offered: list[list[str]] = []
+        for g in ask:
+            if themes_matrix is not None:
+                closest = np.argsort(-(themes_matrix @ middles[g]), kind="stable")[:OFFERED]
+                offered.append([listed[j][0] for j in closest])
+            else:
+                offered.append([])
+            members = np.flatnonzero(assigned == g)
+            ordered = members[np.argsort(-closeness[members], kind="stable")]
+            lines: list[str] = []
+            for row in ordered:
+                subject = " ".join(subjects[keep[row]].split())
+                if subject and subject not in lines:
+                    lines.append(subject)
+                if len(lines) >= SHOWN_SUBJECTS:
+                    break
+            shown.append(lines)
+        try:
+            answers = namer(shown, offered)
+        except Exception as e:  # the cloud goes on without the model's names
+            logger.warning("Naming the themes failed: %s", e)
+            problem = str(e) or type(e).__name__
+            answers = []
+        by_fold = {fold_name(name): name for name, _ in listed}
+        for g, answer in zip(ask, answers, strict=False):
+            name = clean_name(answer)
+            if name:
+                names[g] = by_fold.get(fold_name(name), name)
+                kept.append((middles[g], names[g]))
+    by_model = len(kept)
+
+    # Groups with the same name are one theme; the most common spelling wins.
+    totals: dict[str, int] = {}
+    spelled: dict[str, Counter] = {}
+    for g in range(k):
+        if not sizes[g]:
+            continue
+        name = names[g] or OTHER
+        key = fold_name(name)
+        totals[key] = totals.get(key, 0) + int(sizes[g])
+        spelled.setdefault(key, Counter())[name] += int(sizes[g])
+    other = totals.pop(fold_name(OTHER), 0)
+    spelled.pop(fold_name(OTHER), None)
     rows = sorted(
-        (item for item in merged.values() if item[1]),
-        key=lambda item: (item[0] == "Other", -item[1], item[0]),
+        ((spelled[key].most_common(1)[0][0], size) for key, size in totals.items()),
+        key=lambda item: (-item[1], item[0]),
     )
+    if len(rows) > SHOWN:  # the smallest go to Other
+        other += sum(size for _, size in rows[SHOWN:])
+        rows = rows[:SHOWN]
+    if other:
+        rows.append((OTHER, other))
     known_dates = [
         date for date in (dates[i] for i in keep) if date is not None and date >= EARLIEST
     ]
@@ -309,6 +438,11 @@ def find_themes(
         messages=len(keep),
         first=min(known_dates) if known_dates else None,
         made_at=now,
+        memory=kept,
+        by_list=by_list,
+        by_model=by_model,
+        unnamed=sum(1 for g in range(k) if sizes[g] and not names[g]),
+        model_problem=problem,
     )
 
 
@@ -349,12 +483,20 @@ async def read_received(
 
 
 class ThemeCache:
-    """The last themes of each set of mailboxes, worked out in a thread."""
+    """The last themes of each set of mailboxes, worked out in a thread.
+
+    The vectors of the listed themes are kept for each list, and what the
+    language model named for each set of mailboxes, so that the next run
+    only asks it about groups that are new.
+    """
 
     def __init__(self, max_age: float = MAX_AGE):
         self.max_age = max_age
         self._results: dict[tuple[str, ...], Themes] = {}
         self._tasks: dict[tuple[str, ...], asyncio.Task] = {}
+        self._lists: dict[tuple[str, ...], str] = {}  # the list each result was made with
+        self._vectors: dict[str, list[tuple[str, Any]]] = {}
+        self._memory: dict[tuple[str, ...], list[tuple[Any, str]]] = {}
 
     def result(self, account_ids: list[str]) -> Themes | None:
         return self._results.get(tuple(sorted(account_ids)))
@@ -363,9 +505,23 @@ class ThemeCache:
         task = self._tasks.get(tuple(sorted(account_ids)))
         return task is not None and not task.done()
 
-    def refresh(self, index: Any, account_ids: list[str], now: float | None = None) -> None:
-        """Work the themes out again in the background when they are missing
-        or older than :attr:`max_age`."""
+    def refresh(
+        self,
+        index: Any,
+        account_ids: list[str],
+        now: float | None = None,
+        *,
+        listed: str | None = None,
+        embedder: Any = None,
+        namer: Any = None,
+    ) -> None:
+        """Work the themes out again in the background when they are missing,
+        older than :attr:`max_age`, or made with another list.
+
+        ``listed``: the person's list of themes (None: the default one);
+        ``embedder``: :class:`mail_mcp.semantic.Embedder`, for the vectors of
+        the list; ``namer``: :class:`mail_mcp.namer.Namer`, or None.
+        """
         key = tuple(sorted(account_ids))
         if not key or self.pending(account_ids):
             return
@@ -374,17 +530,63 @@ class ThemeCache:
         except RuntimeError:  # called outside the server: nothing to run it on
             return
         now = time.time() if now is None else now
+        text = DEFAULT_LIST if listed is None else listed
         known = self._results.get(key)
-        if known is not None and now - known.made_at < self.max_age:
+        if (
+            known is not None
+            and now - known.made_at < self.max_age
+            and self._lists.get(key) == text
+        ):
             return
-        self._tasks[key] = loop.create_task(self._work(index, key, now))
+        self._tasks[key] = loop.create_task(self._work(index, key, now, text, embedder, namer))
 
-    async def _work(self, index: Any, key: tuple[str, ...], now: float) -> None:
+    async def _listed(self, text: str, embedder: Any) -> list[tuple[str, Any]]:
+        """``(name, unit vector)`` of each theme of a list: the mean of the
+        vectors of its name and of its words."""
+        import numpy as np
+
+        if text in self._vectors:
+            return self._vectors[text]
+        if embedder is None or not getattr(embedder, "available", False):
+            return []
+        out = []
+        for theme in parse_list(text):
+            rows = [
+                np.asarray(await embedder.query(part), dtype=np.float32)
+                for part in theme.texts
+            ]
+            mean = np.mean(rows, axis=0)
+            out.append((theme.name, mean / (np.linalg.norm(mean) or 1.0)))
+        self._vectors = {text: out}  # one list at a time is enough
+        return out
+
+    async def _work(
+        self, index: Any, key: tuple[str, ...], now: float, text: str, embedder: Any, namer: Any
+    ) -> None:
         try:
             dates, subjects, matrix = await read_received(index, list(key))
-            self._results[key] = await asyncio.to_thread(
-                find_themes, dates, subjects, matrix, now=now
+            try:
+                listed = await self._listed(text, embedder)
+            except Exception as e:  # the model process failed: the cloud goes on without
+                logger.warning("The themes of the list could not be read: %s", e)
+                listed = []
+            memory = self._memory.get(key, [])
+            # First without the language model, which takes minutes: the list
+            # and the names kept from before show at once.
+            found = await asyncio.to_thread(
+                find_themes, dates, subjects, matrix, now=now, listed=listed, memory=memory
             )
+            self._results[key], self._lists[key] = found, text
+            if found.unnamed and namer is not None and getattr(namer, "available", False):
+                named = await asyncio.to_thread(
+                    find_themes, dates, subjects, matrix, now=now, listed=listed,
+                    memory=memory, namer=namer.name_groups,
+                )
+                self._results[key] = named
+                found = named
+            if not found.model_problem:
+                self._memory[key] = found.memory
         except Exception:
             logger.exception("Finding the themes of the mail failed")
             self._results[key] = Themes(reason="failed", made_at=now)
+            self._lists[key] = text
