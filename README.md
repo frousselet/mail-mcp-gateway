@@ -378,8 +378,8 @@ The home page answers two questions: is everything working, and what have the
 agents been doing? It has three views, as tabs at the top.
 
 - **Overview** opens on a one-line verdict, stamped with a postmark that carries
-  the date and time it was drawn (violet when all is well, red when something
-  failed), then four figures (calls in the last 24 hours, the share that
+  the date and time it was drawn (violet when all is well, red when a connector
+  is not finished; failed calls are not counted there), then four figures (calls in the last 24 hours, the share that
   succeeded over the fortnight, the median response time, the connectors), the
   calls per day with failures stacked on top, what needs attention (an
   unfinished connector, the latest failed or refused calls with their reason,
