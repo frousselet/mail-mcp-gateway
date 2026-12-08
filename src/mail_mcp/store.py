@@ -37,7 +37,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from mail_mcp.accounts import AccountSet, MailAccount
+from mail_mcp.accounts import AUTH_PASSWORD, AccountSet, MailAccount
 from mail_mcp.calendars import CalendarAccount, CalendarSet
 
 logger = logging.getLogger("mail-mcp.store")
@@ -518,9 +518,18 @@ class ConnectionStore:
                 )
             accounts.append(account)
         accounts.sort(key=lambda a: a.created_at)
+        passwords = {
+            account.account_id: account.secret
+            for account in accounts
+            if account.auth == AUTH_PASSWORD
+        }
         calendars: list[CalendarAccount] = []
         for calendar_record in record.get("calendars", {}).values():
-            secret = self._dec(calendar_record.get("secret_enc", ""))
+            linked = calendar_record.get("password_from", "")
+            if linked in passwords:
+                secret = passwords[linked]
+            else:
+                secret = self._dec(calendar_record.get("secret_enc", ""))
             calendars.append(CalendarAccount.from_record(calendar_record, secret=secret))
         calendars.sort(key=lambda c: c.created_at)
         return Connection(
@@ -716,6 +725,9 @@ class ConnectionStore:
                 stored["oauth_client_secret_enc"] = self._enc(account.oauth_client_secret)
             elif current.get("oauth_client_secret_enc") and account.auth == "xoauth2":
                 stored["oauth_client_secret_enc"] = current["oauth_client_secret_enc"]
+            if account.auth != AUTH_PASSWORD:
+                # No password any more: the calendars using it keep the last one.
+                self._unlink_calendars(record, account.account_id, current)
             record["accounts"][account.account_id] = stored
             record["revision"] = record.get("revision", 0) + 1
             await self._save()
@@ -730,8 +742,11 @@ class ConnectionStore:
                 return False
             if owner_id is not None and record.get("owner_id", "") != owner_id:
                 return False
-            if record.get("accounts", {}).pop(account_id, None) is None:
+            removed = record.get("accounts", {}).pop(account_id, None)
+            if removed is None:
                 return False
+            # The calendars using its password keep a copy of it.
+            self._unlink_calendars(record, account_id, removed)
             if record.get("default_account_id") == account_id:
                 remaining = list(record.get("accounts", {}))
                 record["default_account_id"] = remaining[0] if remaining else ""
@@ -766,10 +781,12 @@ class ConnectionStore:
                 return None
             if owner_id is not None and record.get("owner_id", "") != owner_id:
                 return None
+            if not self._can_lend(record, calendar.password_from):
+                return None
             calendar.account_id = calendar.account_id or "cal_" + secrets.token_hex(6)
             calendar.created_at = calendar.created_at or int(time.time())
             stored = calendar.to_record()
-            stored["secret_enc"] = self._enc(calendar.secret)
+            stored["secret_enc"] = "" if calendar.password_from else self._enc(calendar.secret)
             record.setdefault("calendars", {})[calendar.account_id] = stored
             if not record.get("default_calendar_id"):
                 record["default_calendar_id"] = calendar.account_id
@@ -794,17 +811,38 @@ class ConnectionStore:
             if owner_id is not None and record.get("owner_id", "") != owner_id:
                 return None
             current = record.get("calendars", {}).get(calendar.account_id)
-            if current is None:
+            if current is None or not self._can_lend(record, calendar.password_from):
                 return None
             calendar.created_at = current.get("created_at") or calendar.created_at
             stored = calendar.to_record()
-            stored["secret_enc"] = (
-                self._enc(calendar.secret) if calendar.secret else current.get("secret_enc", "")
-            )
+            if calendar.password_from:
+                stored["secret_enc"] = ""
+            elif calendar.secret:
+                stored["secret_enc"] = self._enc(calendar.secret)
+            else:
+                stored["secret_enc"] = current.get("secret_enc", "")
             record["calendars"][calendar.account_id] = stored
             record["revision"] = record.get("revision", 0) + 1
             await self._save()
             return calendar
+
+    @staticmethod
+    def _can_lend(record: dict[str, Any], account_id: str) -> bool:
+        """No mailbox named, or one of this connection that signs in with a password."""
+        if not account_id:
+            return True
+        account = record.get("accounts", {}).get(account_id)
+        return account is not None and account.get("auth", AUTH_PASSWORD) == AUTH_PASSWORD
+
+    @staticmethod
+    def _unlink_calendars(
+        record: dict[str, Any], account_id: str, account: dict[str, Any]
+    ) -> None:
+        """Give the calendars using a mailbox's password their own copy of it."""
+        for calendar in record.get("calendars", {}).values():
+            if calendar.get("password_from") == account_id:
+                calendar["password_from"] = ""
+                calendar["secret_enc"] = account.get("secret_enc", "")
 
     async def remove_calendar(
         self, connection_id: str, calendar_id: str, owner_id: str | None = None

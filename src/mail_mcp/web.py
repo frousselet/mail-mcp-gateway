@@ -84,13 +84,14 @@ from mail_mcp import (
     smtp_client,
     ui,
 )
-from mail_mcp.accounts import AccountConfigError, MailAccount
+from mail_mcp.accounts import AUTH_PASSWORD, AccountConfigError, MailAccount
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError
 from mail_mcp.config import public_url
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
 from mail_mcp.smtp_client import SmtpError
+from mail_mcp.store import Connection
 
 logger = logging.getLogger("mail-mcp.web")
 
@@ -1541,10 +1542,31 @@ def _calendar_from_form(form: Any) -> CalendarAccount:
         url=field("url"),
         username=field("username"),
         secret=str(form.get("secret", "") or ""),
+        password_from=field("password_from"),
         timezone=field("timezone", "UTC") or "UTC",
         default_calendar=field("default_calendar"),
         read_only=bool(form.get("read_only")),
     )
+
+
+def _borrow_password(calendar: CalendarAccount, connection: Connection) -> None:
+    """Use the password of the mailbox the form names, if it may lend it.
+
+    Only a mailbox of this same connection that signs in with a password can:
+    anything else is refused rather than ignored, so the account is never
+    saved with a password the person did not choose.
+    """
+    if not calendar.password_from:
+        return
+    mailbox = next(
+        (box for box in connection.accounts if box.account_id == calendar.password_from), None
+    )
+    if mailbox is None or mailbox.auth != AUTH_PASSWORD:
+        raise CalendarConfigError(
+            "That mailbox is not in this connector any more, or it signs in without a "
+            "password. Type the calendar's password instead."
+        )
+    calendar.secret = mailbox.secret
 
 
 async def _probe_calendar(account: CalendarAccount) -> dict[str, Any]:
@@ -1611,6 +1633,7 @@ async def calendar_add(request: Request) -> Response:
     typed = {key: value for key, value in form.items() if key != "secret"}
     calendar = _calendar_from_form(form)
     try:
+        _borrow_password(calendar, connection)
         calendar.validate()
     except CalendarConfigError as e:
         return HTMLResponse(
@@ -1655,12 +1678,17 @@ def _calendar_values(calendar: CalendarAccount) -> dict[str, Any]:
         "timezone": calendar.timezone,
         "default_calendar": calendar.default_calendar,
         "read_only": calendar.read_only,
+        "password_from": calendar.password_from,
     }
 
 
 def _keep_calendar_settings(calendar: CalendarAccount, current: CalendarAccount) -> None:
-    """What the form does not show stays as stored; an empty password too."""
-    if not calendar.secret:
+    """What the form does not show stays as stored; an empty password too.
+
+    A calendar that stops using a mailbox's password, with no new one typed,
+    keeps that password as its own.
+    """
+    if not calendar.secret and not calendar.password_from:
         calendar.secret = current.secret
     calendar.verify_ssl = current.verify_ssl
     calendar.timeout = current.timeout
@@ -1756,6 +1784,7 @@ async def calendar_update(request: Request) -> Response:
     calendar.account_id = current.account_id
     _keep_calendar_settings(calendar, current)
     try:
+        _borrow_password(calendar, connection)
         calendar.validate()
     except CalendarConfigError as e:
         return refused(str(e))
@@ -1862,11 +1891,15 @@ async def test_calendar(request: Request) -> JSONResponse:
     try:
         calendar = _calendar_from_form(payload)
         # Testing the edit form: an empty password means the stored one.
-        _, current = _owned_calendar(
+        connection, current = _owned_calendar(
             uid, str(payload.get("connection_id", "")), str(payload.get("calendar_id", ""))
         )
         if current is not None:
             _keep_calendar_settings(calendar, current)
+        if calendar.password_from:
+            if connection is None:
+                raise CalendarConfigError("That connector no longer exists.")
+            _borrow_password(calendar, connection)
         calendar.validate()
     except CalendarConfigError as e:
         return JSONResponse({"ok": False, "message": str(e)})

@@ -1499,6 +1499,34 @@ def mailbox_form_page(
     return page(body, title=title, email=connection.get("email", ""), current="connectors")
 
 
+def _password_lender(
+    connection: dict[str, Any], values: dict[str, Any] | None
+) -> tuple[dict[str, Any] | None, bool]:
+    """The mailbox whose password a calendar may use, and whether it does.
+
+    The mailbox the calendar already uses, else the connector's default
+    mailbox; only one that signs in with a password.
+    """
+    chosen = str((values or {}).get("password_from", "") or "")
+    boxes = [box for box in connection.get("accounts", []) if box.get("auth") == "password"]
+    lender = next((box for box in boxes if box["account_id"] == chosen), None)
+    if lender is None:
+        lender = next((box for box in boxes if box.get("is_default")), None)
+    return lender, lender is not None and lender["account_id"] == chosen
+
+
+def _password_choice(lender: dict[str, Any] | None, borrowing: bool) -> str:
+    if lender is None:
+        return ""
+    which = "the connector's default mailbox" if lender.get("is_default") else "a mailbox of this connector"
+    return f"""<label class="check" for="password_from">
+      <input type="checkbox" id="password_from" name="password_from"
+        value="{esc(lender["account_id"])}"{" checked" if borrowing else ""}>
+      <span><strong>Same password as {esc(lender["address"])}</strong>, {which}. The
+      calendar uses that mailbox's password and follows it when you change it there.</span>
+    </label>"""
+
+
 def calendar_form_page(
     connection: dict[str, Any],
     error: str = "",
@@ -1513,12 +1541,15 @@ def calendar_form_page(
     the stored one.
     """
     title = "Edit a calendar" if editing else "Add a calendar"
+    connection_field = (
+        f'<input type="hidden" id="connection_id" name="connection_id" '
+        f'value="{esc(connection["connection_id"])}">'
+    )
+    lender, borrowing = _password_lender(connection, values)
     if editing:
         lost_password = ""
         action = "/calendars/update"
-        ids = (
-            f'<input type="hidden" id="connection_id" name="connection_id" '
-            f'value="{esc(connection["connection_id"])}">'
+        ids = connection_field + (
             f'<input type="hidden" id="calendar_id" name="calendar_id" value="{esc(editing)}">'
         )
         secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
@@ -1536,9 +1567,9 @@ def calendar_form_page(
             else ""
         )
         action = f"/connections/{connection['connection_id']}/calendars"
-        ids = ""
+        ids = connection_field
         secret_hint = ""
-        secret_required = " required"
+        secret_required = "" if borrowing else " required"
         submit = "Add calendar"
         saved_note = "The calendar is saved only once the server has answered."
     body = f"""
@@ -1552,8 +1583,9 @@ def calendar_form_page(
       calendars belong to.</span>
       <input id="address" name="address" type="email" required autocomplete="email"
         placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
-    <label class="field" for="secret">Password{secret_hint}<input id="secret" name="secret"
-      type="password"{secret_required} autocomplete="off"></label>
+    {_password_choice(lender, borrowing)}
+    <label class="field" for="secret" id="secret_label"{" data-inactive" if borrowing else ""}>Password{secret_hint}<input id="secret" name="secret"
+      type="password"{secret_required}{"" if editing else ' data-required="1"'} autocomplete="off"></label>
     <p class="note">Apple iCloud needs an <strong>app-specific password</strong>
       (appleid.apple.com &rarr; Sign-In and Security), not your Apple ID password.
       The server address is known for iCloud, Fastmail and Google.</p>

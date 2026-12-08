@@ -46,6 +46,10 @@ class CalendarAccount:
     url: str = ""  # CalDAV entry point; discovered when left empty
     username: str = ""
     secret: str = ""
+    # A mailbox of the same connection whose password this account uses, by
+    # id: the store then keeps no password of its own for the calendar, and
+    # changing the mailbox's password changes this one too.
+    password_from: str = ""
 
     verify_ssl: bool = True
     read_only: bool = False

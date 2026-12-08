@@ -405,7 +405,11 @@ account is the owner's; sign-up closes after it), then:
    SMTP actually answered.
    **Add a calendar** the same way: the CalDAV server is known for iCloud,
    Fastmail and Google, and *Test connection* lists the calendars it found. It
-   is only saved once the server answered.
+   is only saved once the server answered. When the connector's default mailbox
+   signs in with a password, *Same password as …* uses that password for the
+   calendar too: the store keeps no second copy, and the calendar follows the
+   mailbox when its password changes. Removing that mailbox, or switching it to
+   OAuth, leaves the calendar its own copy of the last password.
 3. In Claude, **Settings → Connectors → Add custom connector** and paste the
    three values. Repeat step 1 for a second connector, or add more mailboxes to
    the same one. Claude refuses two connectors with the same URL, which is why
@@ -450,7 +454,8 @@ Most large providers refuse your normal password over IMAP:
 iCloud Calendar speaks CalDAV, and the **same app-specific password** that
 unlocks iCloud Mail over IMAP unlocks it: create one at
 [appleid.apple.com](https://appleid.apple.com) under Sign-In and Security, then
-add the calendar with your `@icloud.com` address. The server is filled in
+add the calendar with your `@icloud.com` address (tick *Same password as …*
+when the iCloud mailbox is the connector's default). The server is filled in
 automatically; discovery then finds your principal and your calendar home the
 way a mail client does (RFC 6764), so nothing else needs configuring.
 
