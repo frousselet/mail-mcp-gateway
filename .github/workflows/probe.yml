@@ -17,7 +17,11 @@ jobs:
         run: |
           python3 -m venv /tmp/v
           /tmp/v/bin/pip -q install onnxruntime==1.32.0 tokenizers==0.23.3 numpy==2.5.5
-          sudo apt-get -qq update && sudo apt-get -qq install -y qemu-user-static >/dev/null
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-user-static >/dev/null || sudo apt-get -qq install -y qemu-user >/dev/null
+          QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
+          echo "QEMU=$QEMU" >> "$GITHUB_ENV"
+          file "$QEMU"; "$QEMU" --version | head -1; . /etc/os-release; echo "$PRETTY_NAME"
           grep -o -w 'avx2\|avx512f\|avx512_vnni' /proc/cpuinfo | sort | uniq -c
           lscpu | grep 'Model name'
       - name: List candidates
@@ -62,7 +66,7 @@ jobs:
               name=$(basename "$path")
               case "$dir" in *e5*) pool=mean; prefix=e5;; *granite*) pool=cls; prefix=none;; *) pool=mean; prefix=none;; esac
               /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/native.npy >/dev/null
-              if timeout 900 qemu-x86_64-static -cpu Opteron_G5 /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/emulated.npy 2>/dev/null >/dev/null; then
+              if timeout 900 "$QEMU" -cpu Opteron_G5 /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/emulated.npy 2>/dev/null >/dev/null; then
                 /tmp/v/bin/python -c "import numpy as np; a=np.load('/tmp/native.npy'); b=np.load('/tmp/emulated.npy'); print('$dir/$name', 'min cos native/emulated', float((a*b).sum(1).min()))"
               else
                 echo "$dir/$name: FAILED under emulation (exit $?)"
