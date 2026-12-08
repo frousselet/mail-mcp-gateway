@@ -25,7 +25,15 @@ from typing import Any
 
 from icalendar import Calendar, Todo
 
-from mail_mcp.events import PRODID, EventError, _parse_rrule, _serialise, parse_when, zone
+from mail_mcp.events import (
+    PRODID,
+    EventError,
+    _parse_rrule,
+    _serialise,
+    decoded_time,
+    parse_when,
+    zone,
+)
 
 NEEDS_ACTION = "NEEDS-ACTION"
 IN_PROCESS = "IN-PROCESS"
@@ -187,12 +195,7 @@ def _text(component, name: str) -> str:
 
 
 def _decoded(component, name: str):
-    if component.get(name) is None:
-        return None
-    try:
-        return component.decoded(name)
-    except Exception:
-        return None
+    return decoded_time(component, name)
 
 
 def _categories(component) -> list[str]:

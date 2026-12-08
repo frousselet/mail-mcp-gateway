@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -72,6 +72,101 @@ def zone(name: str | None) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
+def _in_zone(moment: datetime, info: ZoneInfo) -> datetime:
+    """A time in a named zone: read in ``info`` without an offset, moved to it
+    with a bare offset (2026-12-09T10:00-05:00 is 16:00 in Europe/Paris).
+
+    A bare offset cannot go in a calendar: iCalendar names zones (TZID) and
+    defines them, so ``-05:00`` would be written as a zone called
+    "UTC-05:00" that no client knows, and read back as a floating time.
+    """
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=info)
+    if isinstance(moment.tzinfo, ZoneInfo):
+        return moment
+    return moment.astimezone(info)
+
+
+_OFFSET_TZID = re.compile(r"^(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$", re.IGNORECASE)
+
+
+def offset_zone(tzid: str) -> Any:
+    """The zone a TZID the library could not resolve stands for, if it says.
+
+    "UTC-05:00", "GMT+1" or "+0200" (as written by this gateway before it
+    named zones, and by some other clients) are fixed offsets; "UTC" and
+    "GMT" are UTC; a known zone name is that zone. Anything else: None, and
+    the time stays floating.
+    """
+    text = (tzid or "").strip().strip('"')
+    if not text:
+        return None
+    if text.upper() in ("UTC", "GMT", "Z"):
+        return UTC
+    match = _OFFSET_TZID.match(text)
+    if match:
+        sign, hours, minutes = match.groups()
+        delta = timedelta(hours=int(hours), minutes=int(minutes or 0))
+        if delta >= timedelta(hours=24):
+            return None
+        return timezone(-delta if sign == "-" else delta, text)
+    try:
+        return ZoneInfo(text)
+    except Exception:
+        return None
+
+
+def decoded_time(component, name: str) -> Any:
+    """A DTSTART, DTEND, DUE... value, with the zone of a TZID the library left
+    unresolved (see :func:`offset_zone`). None when it cannot be read."""
+    if component.get(name) is None:
+        return None
+    try:
+        value = component.decoded(name)
+    except Exception:
+        return None
+    if isinstance(value, datetime) and value.tzinfo is None:
+        params = getattr(component.get(name), "params", {}) or {}
+        info = offset_zone(str(params.get("TZID", "") or ""))
+        if info is not None:
+            value = value.replace(tzinfo=info)
+    return value
+
+
+def _resolve_offsets(calendar: Calendar) -> None:
+    """Give the times whose TZID the library left unresolved their zone, in
+    place, before the occurrences are computed (they lose the TZID)."""
+    for component in calendar.walk("VEVENT"):
+        for name in ("dtstart", "dtend", "recurrence-id"):
+            prop = component.get(name)
+            if prop is None or isinstance(prop, list):
+                continue
+            value = getattr(prop, "dt", None)
+            if not isinstance(value, datetime) or value.tzinfo is not None:
+                continue
+            resolved = decoded_time(component, name)
+            if isinstance(resolved, datetime) and resolved.tzinfo is not None:
+                component.pop(name)
+                component.add(name, resolved)
+
+
+def storable(value: Any) -> Any:
+    """A time as a calendar can hold it: a named zone, UTC, or floating.
+
+    A bare offset (no zone name) is turned into UTC, which iCalendar writes
+    with a Z; see :func:`_in_zone` for why.
+    """
+    if (
+        isinstance(value, datetime)
+        and value.tzinfo is not None
+        and not isinstance(value.tzinfo, ZoneInfo)
+        and value.utcoffset() is not None
+        and value.tzinfo is not UTC
+    ):
+        return value.astimezone(UTC)
+    return value
+
+
 def parse_when(
     value: str | datetime | date | None,
     tz: str = "UTC",
@@ -83,12 +178,12 @@ def parse_when(
     Accepts ISO-ish stamps (``2026-09-24T10:00``), plain dates
     (``2026-09-24``), ``now``/``today``/``tomorrow``/``yesterday`` and relative
     offsets (``+7d``, ``-2w``, ``+3h``). A value without an offset is read in
-    ``tz``; a bare date becomes midnight, or the end of that day when
-    ``end_of_day`` is set.
+    ``tz``, one with an offset is moved to ``tz`` (same moment); a bare date
+    becomes midnight, or the end of that day when ``end_of_day`` is set.
     """
     info = zone(tz)
     if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=info)
+        return _in_zone(value, info)
     if isinstance(value, date):
         moment = time(23, 59, 59) if end_of_day else time(0, 0)
         return datetime.combine(value, moment, tzinfo=info)
@@ -124,7 +219,7 @@ def parse_when(
             continue
         if fmt in ("%Y-%m-%d", "%d/%m/%Y"):
             return parse_when(parsed.date(), tz, end_of_day=end_of_day)
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=info)
+        return _in_zone(parsed, info)
 
     # Last chance: ISO 8601 with a colon in the offset.
     try:
@@ -134,7 +229,7 @@ def parse_when(
             f"{value!r} is not a date or time I understand. Use 2026-09-24, "
             "2026-09-24T10:00, 'today', 'tomorrow', or an offset such as '+7d'."
         ) from e
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=info)
+    return _in_zone(parsed, info)
 
 
 def to_utc(moment: datetime) -> datetime:
@@ -159,8 +254,38 @@ class Attendee:
     role: str = ""
 
     def describe(self) -> str:
-        who = f"{self.name} <{self.email}>" if self.name else self.email
+        who = person(self.name, self.email) or "(no address)"
         return f"{who} ({self.status.lower()})" if self.status else who
+
+
+def person(name: str, address: str) -> str:
+    """"Name <address>", or whichever of the two is known."""
+    if name and address:
+        return f"{name} <{address}>"
+    return name or address
+
+
+def who(value: Any) -> tuple[str, str]:
+    """``(name, address)`` of an ORGANIZER or ATTENDEE.
+
+    A mailto: value is the address. iCloud writes the people of a shared
+    calendar as server paths ("/1234567/principal/") or urn:uuid: values
+    instead, with the address in an EMAIL parameter, when there is one: a
+    path is never shown as an address.
+    """
+    params = getattr(value, "params", {}) or {}
+    text = str(value or "").strip()
+    name = str(params.get("CN", "") or "").strip().strip('"')
+    if text.lower().startswith("mailto:"):
+        return name, text[7:].strip()
+    email = str(params.get("EMAIL", "") or "").strip().strip('"')
+    if email.lower().startswith("mailto:"):
+        email = email[7:].strip()
+    if "@" in email:
+        return name, email
+    if "@" in text and "/" not in text and ":" not in text:
+        return name, text
+    return name, ""
 
 
 @dataclass
@@ -175,7 +300,8 @@ class EventRecord:
     location: str = ""
     description: str = ""
     status: str = ""
-    organizer: str = ""
+    organizer: str = ""  # an address, or "" when the server gave none
+    organizer_name: str = ""
     attendees: list[Attendee] = field(default_factory=list)
     recurrence: str = ""
     recurrence_id: str = ""
@@ -249,12 +375,12 @@ def _attendees(component) -> list[Attendee]:
     values = raw if isinstance(raw, list) else [raw]
     out: list[Attendee] = []
     for item in values:
-        address = str(item).replace("mailto:", "").replace("MAILTO:", "").strip()
+        name, address = who(item)
         params = getattr(item, "params", {}) or {}
         out.append(
             Attendee(
                 email=address,
-                name=str(params.get("CN", "")).strip(),
+                name=name,
                 status=str(params.get("PARTSTAT", "")).strip(),
                 role=str(params.get("ROLE", "")).strip(),
             )
@@ -283,9 +409,9 @@ def parse_events(
 def _record(
     component, *, href: str, etag: str, calendar: str, raw: bytes, rrule: str = ""
 ) -> EventRecord:
-    start = component.decoded("dtstart", None) if component.get("dtstart") else None
+    start = decoded_time(component, "dtstart")
     if component.get("dtend"):
-        end = component.decoded("dtend", None)
+        end = decoded_time(component, "dtend")
     elif component.get("duration") and start is not None:
         end = start + component.decoded("duration")
     elif start is not None and not isinstance(start, datetime):
@@ -295,6 +421,7 @@ def _record(
     else:
         end = None
     recurrence_id = component.get("recurrence-id")
+    organizer_name, organizer = who(component.get("organizer"))
     return EventRecord(
         uid=_text(component, "uid"),
         summary=_text(component, "summary"),
@@ -304,9 +431,8 @@ def _record(
         location=_text(component, "location"),
         description=_text(component, "description"),
         status=_text(component, "status"),
-        organizer=_text(component, "organizer").replace("mailto:", "").replace(
-            "MAILTO:", ""
-        ),
+        organizer=organizer,
+        organizer_name=organizer_name,
         attendees=_attendees(component),
         recurrence=_rrule_text(component) or rrule,
         recurrence_id=(
@@ -347,6 +473,7 @@ def expand_events(
     except Exception as e:
         raise EventError(f"This calendar entry could not be read: {e}") from e
     data = raw if isinstance(raw, bytes) else str(raw).encode()
+    _resolve_offsets(parsed)
     rules = {
         _text(component, "uid"): _rrule_text(component)
         for component in parsed.walk("VEVENT")
@@ -480,8 +607,8 @@ def build_event(
         component.add("dtstart", first)
         component.add("dtend", max(last, first) + timedelta(days=1))
     else:
-        component.add("dtstart", start)
-        component.add("dtend", end)
+        component.add("dtstart", storable(start))
+        component.add("dtend", storable(end))
     if description:
         component.add("description", description)
     if location:
@@ -561,9 +688,9 @@ def edit_event(
             component.add("rrule", _parse_rrule(recurrence))
     if start is not None or end is not None or all_day is not None:
         new_start, new_end = _new_times(component, start, end, all_day)
-        replace("dtstart", new_start)
+        replace("dtstart", storable(new_start))
         component.pop("duration", None)
-        replace("dtend", new_end)
+        replace("dtend", storable(new_end))
     if attendees is not None:
         _set_attendees(component, attendees)
 
@@ -584,9 +711,9 @@ def _new_times(
     The kind of event (all day or timed) stays what it was unless ``all_day``
     says otherwise, and moving only the start keeps the duration.
     """
-    current_start = component.decoded("dtstart") if component.get("dtstart") else None
+    current_start = decoded_time(component, "dtstart")
     if component.get("dtend"):
-        current_end = component.decoded("dtend")
+        current_end = decoded_time(component, "dtend")
     elif component.get("duration") and current_start is not None:
         current_end = current_start + component.decoded("duration")
     elif current_start is not None and _is_day(current_start):

@@ -104,8 +104,10 @@ def _uid_filter(body: str) -> str | None:
 def _event_window(ics: bytes) -> tuple[str, str]:
     """The event's DTSTART/DTEND as basic UTC stamps, for range filtering."""
     text = ics.decode("utf-8", errors="replace")
-    start = re.search(r"DTSTART[^:]*:(\d{8}T?\d{0,6})", text)
-    end = re.search(r"DTEND[^:]*:(\d{8}T?\d{0,6})", text)
+    # Parameters may be quoted, with a colon inside (TZID="UTC-05:00").
+    params = r'(?:;(?:[^:;"\r\n]|"[^"]*")*)*'
+    start = re.search(rf"DTSTART{params}:(\d{{8}}T?\d{{0,6}})", text)
+    end = re.search(rf"DTEND{params}:(\d{{8}}T?\d{{0,6}})", text)
     first = (start.group(1) if start else "00000000").ljust(15, "0")
     last = (end.group(1) if end else first).ljust(15, "0")
     return first.replace("T", ""), last.replace("T", "")
