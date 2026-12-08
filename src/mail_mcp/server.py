@@ -99,6 +99,8 @@ INDEXER = None  # type: ignore[assignment]
 WATCHER = None  # type: ignore[assignment]
 # When mail usually arrives in each mailbox, which sets how often the gateway looks.
 HABITS = None  # type: ignore[assignment]
+# The search by meaning: the vectors of the indexed mail, computed in the background.
+SEMANTIC = None  # type: ignore[assignment]
 
 INSTRUCTIONS = (
     "Read and send email (IMAP/SMTP) and read and write calendars and tasks "
@@ -108,11 +110,13 @@ INSTRUCTIONS = (
     "are available: every tool takes an optional `account` (an address, a label "
     "or an id) and falls back to the connection's default.\n\n"
     "Mail, reading: `list_folders`, `list_messages`, `search_messages`, "
-    "`search_fulltext`, `search_spam`, `search_trash`, `get_message`, "
+    "`search_fulltext`, `search_semantic`, `search_spam`, `search_trash`, `get_message`, "
     "`get_thread`, `get_attachment`, `folder_status`.\n"
     "`search_fulltext` searches the gateway's own index (every indexed folder "
     "at once, accents ignored, Trash and Junk left out) for the mailboxes "
-    "`list_accounts` marks as indexed; `search_spam` and `search_trash` search "
+    "`list_accounts` marks as indexed; `search_semantic` searches the same mail "
+    "by meaning, in any language, where `list_accounts` says so: use it when the "
+    "exact words are unknown; `search_spam` and `search_trash` search "
     "Junk and Trash in the same index; `search_messages` asks the mail server, "
     "one folder at a time.\n"
     "Mail, writing: `send_message`, `reply_message`, `forward_message`, "
@@ -379,20 +383,51 @@ def _build_index(store, habits=None):
     return index, Indexer(index, accounts, interval=interval, workers=workers, habits=habits)
 
 
+def _build_semantic(store, index):
+    """The search by meaning, over the full-text index (``MAIL_SEMANTIC_*``)."""
+    from mail_mcp.semantic import (
+        DEFAULT_THREADS,
+        MAX_THREADS,
+        MODEL_DIR,
+        Embedder,
+        SemanticIndexer,
+    )
+
+    directory = os.environ.get("MAIL_SEMANTIC_MODEL", "").strip() or MODEL_DIR
+    threads = _whole_setting("MAIL_SEMANTIC_THREADS", DEFAULT_THREADS, MAX_THREADS)
+    embedder = Embedder(directory, threads)
+    if embedder.info is None:
+        logger.info("Search by meaning unavailable: %s.", embedder.problem)
+
+    def accounts() -> list[MailAccount]:
+        return [
+            account
+            for connection in store.list_connections()
+            for account in connection.accounts
+        ]
+
+    return SemanticIndexer(index, accounts, embedder)
+
+
 def _index_workers(default: int, highest: int) -> int:
     """``MAIL_INDEX_WORKERS``: attached files read at the same time."""
-    value = os.environ.get("MAIL_INDEX_WORKERS", "").strip()
+    return _whole_setting("MAIL_INDEX_WORKERS", default, highest)
+
+
+def _whole_setting(name: str, default: int, highest: int) -> int:
+    """A whole number from 1 to ``highest`` read from the environment."""
+    value = os.environ.get(name, "").strip()
     if not value:
         return default
     try:
-        workers = int(value)
+        number = int(value)
     except ValueError:
-        logger.warning("MAIL_INDEX_WORKERS is not a whole number; using %d.", default)
+        logger.warning("%s is not a whole number; using %d.", name, default)
         return default
-    if not 1 <= workers <= highest:
-        workers = max(1, min(highest, workers))
-        logger.warning("MAIL_INDEX_WORKERS must be between 1 and %d; using %d.", highest, workers)
-    return workers
+    if not 1 <= number <= highest:
+        number = max(1, min(highest, number))
+        logger.warning("%s must be between 1 and %d; using %d.", name, highest, number)
+    return number
 
 
 def _build_mcp() -> MCPServer:
@@ -409,7 +444,7 @@ def _build_mcp() -> MCPServer:
         # Before the store: a gateway that cannot start must not write its key.
         public_url = configured_public_url()
 
-        global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER, HABITS
+        global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER, HABITS, SEMANTIC
         from mail_mcp.habits import Habits
         from mail_mcp.watch import Watcher
 
@@ -418,6 +453,8 @@ def _build_mcp() -> MCPServer:
         OAUTH_PROVIDER = MailOAuthProvider(STORE, on_reuse=_record_refresh_reuse)
         HABITS = Habits()
         INDEX, INDEXER = _build_index(STORE, HABITS)
+        SEMANTIC = _build_semantic(STORE, INDEX)
+        INDEXER.on_added = SEMANTIC.nudge
         WATCHER = Watcher(
             STORE, habits=HABITS, on_mail=INDEXER.poke if INDEXER is not None else None
         )
@@ -1075,6 +1112,103 @@ async def search_fulltext(
         )
     except Exception as e:
         return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def search_semantic(
+    query: str,
+    folder: str | None = None,
+    since: str | None = None,
+    before: str | None = None,
+    limit: int = 10,
+    account: str | None = None,
+) -> str:
+    """Search the indexed mail by meaning: what a message is about, not its exact words.
+
+    "retard d'avion" finds "Your flight has been delayed"; "ramassage des
+    vieux meubles" finds a notice about bulky waste collection. Works across
+    languages. Use it when `search_fulltext` finds nothing or the words of
+    the message are unknown; describe what you are looking for in a short
+    phrase. Messages that also contain the words of the query rank higher.
+    Only mailboxes `list_accounts` marks "by meaning too" are covered, newest
+    messages first: the answer says how much of each is covered yet. Trash
+    and Junk are left out.
+
+    Args:
+        query: What the message is about, in a few words or a sentence, in
+            any language.
+        folder: Only this folder (name, or a role such as sent or archive).
+        since: Only messages on or after this date (YYYY-MM-DD, 'today',
+            'yesterday', or an age such as '7d', '2w', '6m').
+        before: Only messages before this date, same formats.
+        limit: How many results to return (default 10, at most 50), best first.
+        account: One mailbox (address, label or id). Default: every mailbox
+            of this connection searched by meaning.
+    """
+    try:
+        return await _search_meaning(
+            query, folder=folder, since=since, before=before, limit=limit, account=account
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+async def _search_meaning(
+    query: str,
+    *,
+    folder: str | None,
+    since: str | None,
+    before: str | None,
+    limit: int,
+    account: str | None,
+) -> str:
+    from mail_mcp.semantic import SemanticError
+
+    if INDEX is None or SEMANTIC is None or not INDEX.available:
+        raise ToolError(
+            "The search by meaning is only offered by the multi-user gateway "
+            "(mail-mcp-web). Use search_fulltext or search_messages instead."
+        )
+    if not (query or "").strip():
+        raise ToolError("Say what the message is about: the query is empty.")
+    account_set = _current_account_set()
+    chosen = [account_set.resolve(account)] if account else list(account_set.accounts)
+    if account:
+        activity.note_account(chosen[0].address)
+    covered = [box for box in chosen if box.index and box.index_semantic]
+    if not covered:
+        names = ", ".join(box.address for box in chosen) or "this connection"
+        raise ToolError(
+            f"{names}: no search by meaning. Its owner can turn it on in the web UI "
+            "(Edit mailbox, Full-text index, Search by meaning too). Use "
+            "search_fulltext meanwhile."
+        )
+    embedder = SEMANTIC.embedder
+    if not embedder.available:
+        raise ToolError(
+            f"The search by meaning is stopped: {embedder.problem or 'no model'}. "
+            "Use search_fulltext meanwhile."
+        )
+    try:
+        vector = await embedder.query(query.strip()[:1000])
+    except SemanticError as e:
+        raise ToolError(f"The search by meaning failed: {e} Use search_fulltext meanwhile.") from e
+    hits = INDEX.search_meaning(
+        query,
+        vector,
+        [box.account_id for box in covered],
+        folder=folder,
+        since=_day_start(since),
+        before=_day_start(before),
+        limit=max(1, min(int(limit or 10), 50)),
+    )
+    return formatting.format_meaning_hits(
+        hits,
+        query=query,
+        accounts=covered,
+        coverage={box.account_id: INDEX.vector_status(box.account_id) for box in covered},
+        left_out=[box for box in chosen if not (box.index and box.index_semantic)],
+    )
 
 
 @mcp.tool(annotations=READ)

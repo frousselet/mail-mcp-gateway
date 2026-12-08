@@ -1156,8 +1156,10 @@ function onScopeChange() {
     if (note) note.hidden = sends;
   }
   const index = $('index');
-  const files = $('index_attachments_label');
-  if (index && files) files.toggleAttribute('data-inactive', !index.checked);
+  for (const id of ['index_attachments_label', 'index_semantic_label']) {
+    const label = $(id);
+    if (index && label) label.toggleAttribute('data-inactive', !index.checked);
+  }
 }
 
 // The calendar form: with a mailbox's password, the password field is not used.

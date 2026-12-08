@@ -1486,6 +1486,12 @@ def mailbox_form_page(
       files, programs and documents with macros are skipped. Changing this reads the
       mailbox again.</span>
     </label>
+    <label class="check" for="index_semantic" id="index_semantic_label"{"" if _checked(values, "index") else " data-inactive"}>
+      <input type="checkbox" id="index_semantic" name="index_semantic" value="1"{_checked(values, "index_semantic")}>
+      <span><strong>Search by meaning too.</strong> The agent also finds messages by what
+      they are about, in any language, not only by their words. Computed on this server,
+      newest messages first. Nothing is sent elsewhere.</span>
+    </label>
   </fieldset>
 
   <fieldset class="scope">
@@ -2448,6 +2454,20 @@ def _system_section(system: dict[str, Any], now: float) -> str:
 </section>"""
 
 
+def _meaning_fact(meaning: dict[str, Any]) -> str:
+    """One line on the search by meaning, for the admin's index section."""
+    if not meaning.get("enabled"):
+        return ""
+    if not meaning["available"]:
+        return esc(f"Stopped: {meaning['problem'] or 'no model'}.")
+    if not meaning["mailboxes"]:
+        return "Off for every mailbox"
+    return esc(
+        f"{_number(meaning['done'])} of {_number(meaning['total'])} messages, "
+        f"{meaning['model']} on {meaning['threads']} thread(s)"
+    )
+
+
 def _index_section(index: dict[str, Any], now: float) -> str:
     if not index.get("enabled"):
         return ""
@@ -2483,6 +2503,7 @@ def _index_section(index: dict[str, Any], now: float) -> str:
         ("Encrypted file", snapshot),
         ("Last round", last_round),
         ("Round every", esc(_duration(index["interval"])) if index["interval"] else ""),
+        ("Search by meaning", _meaning_fact(index.get("meaning") or {})),
     ]
     facts_html = "".join(
         f"<div><dt>{esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts if value

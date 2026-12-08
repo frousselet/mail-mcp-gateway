@@ -1,0 +1,8 @@
+{
+  "name": "tests/tiny-embedder",
+  "revision": "0000000000000000000000000000000000000000",
+  "dimensions": 8,
+  "pooling": "mean",
+  "query_prefix": "query: ",
+  "passage_prefix": "passage: "
+}

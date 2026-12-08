@@ -23,6 +23,8 @@ os.environ.setdefault("MAIL_LOG_LEVEL", "WARNING")
 os.environ["MAIL_PUBLIC_URL"] = "https://gateway.test"
 _TEST_DATA = Path(tempfile.mkdtemp(prefix="mail-mcp-tests-"))
 os.environ["MAIL_STORE"] = str(_TEST_DATA / "store.json")
+# No model for the search by meaning unless a test brings its own (tiny) one.
+os.environ["MAIL_SEMANTIC_MODEL"] = str(_TEST_DATA / "no-model")
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402

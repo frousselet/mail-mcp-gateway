@@ -1,0 +1,82 @@
+{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [],
+  "normalizer": {
+    "type": "Sequence",
+    "normalizers": [
+      {
+        "type": "NFD"
+      },
+      {
+        "type": "StripAccents"
+      },
+      {
+        "type": "Lowercase"
+      }
+    ]
+  },
+  "pre_tokenizer": {
+    "type": "Whitespace"
+  },
+  "post_processor": null,
+  "decoder": null,
+  "model": {
+    "type": "WordLevel",
+    "vocab": {
+      "[UNK]": 0,
+      "flight": 1,
+      "avion": 2,
+      "vol": 3,
+      "retard": 4,
+      "delayed": 5,
+      "delay": 6,
+      "plane": 7,
+      "facture": 8,
+      "invoice": 9,
+      "payer": 10,
+      "montant": 11,
+      "electricite": 12,
+      "edf": 13,
+      "bill": 14,
+      "colis": 15,
+      "parcel": 16,
+      "livraison": 17,
+      "delivery": 18,
+      "package": 19,
+      "relais": 20,
+      "anniversaire": 21,
+      "birthday": 22,
+      "fete": 23,
+      "party": 24,
+      "diner": 25,
+      "reunion": 26,
+      "meeting": 27,
+      "copropriete": 28,
+      "assemblee": 29,
+      "syndic": 30,
+      "le": 31,
+      "la": 32,
+      "de": 33,
+      "d": 34,
+      "votre": 35,
+      "your": 36,
+      "the": 37,
+      "a": 38,
+      "is": 39,
+      "has": 40,
+      "been": 41,
+      "by": 42,
+      "du": 43,
+      "est": 44,
+      "query": 45,
+      "passage": 46,
+      ":": 47,
+      "'": 48,
+      ",": 49,
+      ".": 50
+    },
+    "unk_token": "[UNK]"
+  }
+}
