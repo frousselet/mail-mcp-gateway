@@ -543,6 +543,17 @@ table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
 .heat-key span { display: inline-block; width: 12px; height: 12px; border-radius: 2px; }
 .heat-key span:first-child { margin-left: var(--s1); }
 .heat-key span:last-child { margin-right: var(--s1); }
+/* Themes by week: the names of the themes need room, the weeks a label each month. */
+.heat-themes tbody th, .heat-themes thead th:first-child { width: 38%; }
+@media (min-width: 48rem) {
+  .heat-themes tbody th, .heat-themes thead th:first-child { width: 15rem; }
+}
+.heat-themes tbody th {
+  text-align: left; padding-right: var(--s2); line-height: 1.25; overflow-wrap: anywhere;
+}
+.heat-themes thead th { position: relative; height: 1.25rem; font-size: var(--t-xs); color: var(--ink-2); }
+/* A week's label ends at its column and runs left over the unlabelled ones. */
+.heat-themes .week { position: absolute; right: 0; bottom: 2px; white-space: nowrap; }
 @media (forced-colors: active) {
   .seg-ok, .bar, .c-ok { background: CanvasText; fill: CanvasText; }
   .c-line { stroke: CanvasText; }

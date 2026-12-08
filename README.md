@@ -457,7 +457,8 @@ agents been doing? It has three views, as tabs at the top.
   gives each connector its status in words (Working, Some calls failed,
   Waiting for the agent, Not finished, Quiet this week), its fortnight as a
   sparkline, its weekly volume and failures, and when it was last used. Below,
-  **Your mail** and **Your calendars** in four figures each.
+  **Your mail** and **Your calendars** in four figures each, and the themes of
+  your mail (see below).
 - **Mail** adds up every mailbox of the signed-in user, in the same sections
   as a mailbox's own page (see Statistics): Volume, Senders, Spam and
   Attachments, with one curve for all the messages they hold.
@@ -471,6 +472,30 @@ keep an index of their sections at the top of the window while scrolling, with
 the section on screen marked. Pages further down (a mailbox form, a statistics
 page, a user) show the way back up above their title: Connectors, then the
 connector, for instance.
+
+### Themes of your mail
+
+Under **Your mail**, a heatmap shows what your mail of the last 12 weeks is
+about: one row per theme, one column per week, darker where more messages
+came. Nothing is chosen in advance. The gateway takes the vectors of the
+search by meaning (so only the mailboxes with **Search by meaning too**), of
+the mail received (Sent, Drafts, Junk and Trash left out), adds the words of
+the subjects, weighed alike, and groups the messages with spherical k-means
+into fine groups (as many as the square root of the number of messages, 20
+at most), then merges the closest groups until 10 themes remain at most.
+Each theme is named by the three words of its subjects that set it apart
+from the others (class-based TF-IDF); themes named by the same words are
+shown as one, and a theme without a telling subject is named "Other".
+
+The names are only as good as the subjects, and a theme can mix two topics.
+On a made-up mailbox of 9 topics (bills, parcels, trips, co-ownership, bank,
+health, work, newsletters, family; 405 short messages), run with the real
+model, 73% of the messages landed in a theme mostly of their own topic, and
+55% with the meaning alone, without the words.
+
+It needs 40 messages with a vector. The grouping runs in a thread at most
+once an hour per user, and again when a new week starts; the page shows the
+last result.
 
 ## Statistics
 
