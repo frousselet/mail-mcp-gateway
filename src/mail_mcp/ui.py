@@ -466,7 +466,12 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             f'<td><span class="label">Mailbox</span><strong><a href="{stats}">'
             f'{esc(box["address"])}</a></strong>'
             f"{identity}"
-            + _meta([("IMAP", box["imap"]), ("SMTP", box["smtp"]), ("Sign-in", box["auth"])])
+            + _meta([
+                ("IMAP", box["imap"]),
+                ("SMTP", box["smtp"]),
+                ("Filters", box.get("sieve", "")),
+                ("Sign-in", box["auth"]),
+            ])
             + (f'<p class="note">{esc(box["index"])}</p>' if box.get("index") else "")
             + "</td>"
             f'<td><span class="label">Access</span>'
@@ -1486,6 +1491,31 @@ def mailbox_form_page(
       only their names. Needs the box above. Changing this reads the mailbox
       again.</span>
     </label>
+  </fieldset>
+
+  <fieldset class="scope">
+    <legend>Filters on the mail server</legend>
+    <label class="check" for="sieve">
+      <input type="checkbox" id="sieve" name="sieve" value="1"{_checked(values, "sieve")}>
+      <span><strong>Let the agent read and change the filters (Sieve).</strong> The
+      gateway signs in to the server's ManageSieve service with this mailbox's
+      password. The agent can sort, file and flag arriving mail; it cannot write
+      rules that forward, answer, bounce or delete mail, and leaves such rules as
+      they are. With Read only above, it reads the filters only. iCloud and Gmail do
+      not offer ManageSieve.</span>
+    </label>
+    <fieldset class="server-group">
+      <legend class="server-name">ManageSieve server</legend>
+      <div class="server">
+        <label class="field" for="sieve_host">Server<span class="hint">Empty: the IMAP
+          server.</span><input id="sieve_host" name="sieve_host" autocomplete="off"
+          placeholder="imap.example.com" value="{_value(values, 'sieve_host')}"></label>
+        <label class="field" for="sieve_port">Port<input id="sieve_port" name="sieve_port" type="number"
+          min="1" max="65535" inputmode="numeric" value="{_value(values, 'sieve_port', '4190')}"></label>
+        <label class="field" for="sieve_security">Security<select id="sieve_security" name="sieve_security">
+          {_option_list([("starttls", "STARTTLS"), ("ssl", "SSL/TLS")], (values or {}).get("sieve_security", "starttls"))}</select></label>
+      </div>
+    </fieldset>
   </fieldset>
 
   <details id="advanced">

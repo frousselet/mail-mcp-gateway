@@ -93,6 +93,7 @@ from mail_mcp.config import public_url
 from mail_mcp.contacts import ContactsAccount, ContactsConfigError
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
+from mail_mcp.sieve import SieveClient, SieveError
 from mail_mcp.smtp_client import SmtpError
 from mail_mcp.store import Connection
 
@@ -315,6 +316,12 @@ def _connection_view(
                 "smtp": f"{account.smtp_host}:{account.smtp_port} "
                 f"({account.smtp_security})",
                 "auth": account.auth,
+                "sieve": (
+                    f"{account.sieve_host or account.imap_host}:{account.sieve_port} "
+                    f"({account.sieve_security})"
+                    if account.sieve
+                    else ""
+                ),
                 "sends_as": account.sending_identities(),
                 "read_only": account.read_only,
                 "drafts_only": account.drafts_only,
@@ -1234,6 +1241,10 @@ def _account_from_form(form: Any) -> MailAccount:
         send_limit_minute=count("send_limit_minute"),
         index=bool(form.get("index")),
         index_attachments=bool(form.get("index_attachments")),
+        sieve=bool(form.get("sieve")),
+        sieve_host=field("sieve_host"),
+        sieve_port=port("sieve_port", 4190),
+        sieve_security=field("sieve_security", "starttls").lower(),
     )
 
 
@@ -1323,6 +1334,10 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "send_limit_minute": box.send_limit_minute,
         "index": box.index,
         "index_attachments": box.index_attachments,
+        "sieve": box.sieve,
+        "sieve_host": box.sieve_host,
+        "sieve_port": box.sieve_port,
+        "sieve_security": box.sieve_security,
     }
 
 
@@ -2343,7 +2358,26 @@ async def _probe(account: MailAccount) -> dict[str, Any]:
     except SmtpError as e:
         logger.info("SMTP probe for %s failed: %s %s", account.address, e.message, e.detail)
         return {"ok": False, "message": f"{message} SMTP: {_failure(e, account)}"}
-    return {"ok": True, "message": f"{message} SMTP OK. These settings work."}
+    message += " SMTP OK."
+    if account.sieve:
+        try:
+            count = await asyncio.to_thread(_sieve_check, account)
+        except SieveError as e:
+            logger.info(
+                "ManageSieve probe for %s failed: %s %s", account.address, e.message, e.detail
+            )
+            return {
+                "ok": False,
+                "message": f"{message} Filters (ManageSieve): {e.message} Turn "
+                "server-side filters off to save the mailbox without them.",
+            }
+        message += f" Filters OK ({count} script(s))."
+    return {"ok": True, "message": f"{message} These settings work."}
+
+
+def _sieve_check(account: MailAccount) -> int:
+    with SieveClient(account) as client:
+        return len(client.list_scripts())
 
 
 @mcp.custom_route("/test", methods=["POST"])

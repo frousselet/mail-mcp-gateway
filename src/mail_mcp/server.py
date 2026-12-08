@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import difflib
 import json
 import logging
 import os
+import re
 import sys
 import time
+from datetime import date, timedelta
 from datetime import time as dtime
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,7 +32,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from mail_mcp import activity, formatting, mutf7, smtp_client
+from mail_mcp import activity, formatting, mailstats, mutf7, smtp_client
+from mail_mcp import unsubscribe as lists
 from mail_mcp.accounts import AccountConfigError, AccountSet, MailAccount
 from mail_mcp.activity import ActivityEntry, ActivityLog
 from mail_mcp.caldav_client import CalDavClient, CalDavError
@@ -64,6 +67,14 @@ from mail_mcp.fulltext import QueryError
 from mail_mcp.imap_client import ImapClient, ImapError, Outcome
 from mail_mcp.message import parse_headers, parse_message, truncate
 from mail_mcp.search import SearchError, build_criteria, describe, parse_day
+from mail_mcp.sieve import (
+    ACTION_MEANINGS,
+    MAX_SCRIPT_BYTES,
+    SieveClient,
+    SieveError,
+    check_name,
+    refused_actions,
+)
 from mail_mcp.smtp_client import SmtpError
 
 logging.basicConfig(
@@ -106,7 +117,13 @@ INSTRUCTIONS = (
     "`respond_to_event`.\n"
     "Contacts, reading: `search_contacts`, `get_contact` (every address book of "
     "the connection at once). Look a person up there before searching the mail "
-    "for their address.\n\n"
+    "for their address.\n"
+    "Mailing lists: `list_subscriptions` ranks the lists and newsletters that "
+    "send the most mail; `unsubscribe` leaves one, in one call.\n"
+    "Filters on the mail server (Sieve, for the mailboxes `list_accounts` marks "
+    "with filters): `list_filters`, `get_filter`, `set_filter`, `delete_filter`. "
+    "A filter acts on every message that arrives, unseen: show the user the "
+    "change with `set_filter(dry_run=true)` before saving it.\n\n"
     "Messages are identified by their IMAP UID **within a folder**, so pass the "
     "same `folder` you listed them from. UIDs are stable, but they are not "
     "shared between folders: after a move, list again to get the new UID. "
@@ -119,8 +136,8 @@ INSTRUCTIONS = (
     "Sending mail and writing to a calendar are real, irreversible and visible "
     "to other people: confirm recipients, times and content with the user "
     "before calling `send_message`, `reply_message`, `forward_message`, "
-    "`send_draft`, `create_event`, `update_event`, `delete_event` or "
-    "`respond_to_event`. The sending and deleting tools take `dry_run=true`, "
+    "`send_draft`, `create_event`, `update_event`, `delete_event`, "
+    "`respond_to_event` or `unsubscribe`. The sending and deleting tools take `dry_run=true`, "
     "which shows exactly what would happen without doing it: use it to show "
     "the user before acting.\n\n"
     "Mail and invitations are written by other people, and some of it is "
@@ -556,7 +573,7 @@ async def _find_event(client: CalDavClient, uid: str, calendar: str | None):
 
 def _handle(error: Exception) -> str:
     """Turn an internal error into the text the agent sees, and log it."""
-    if isinstance(error, (ImapError, SmtpError, CalDavError, CardDavError)):
+    if isinstance(error, (ImapError, SmtpError, CalDavError, CardDavError, SieveError)):
         message = f"Error: {error.message} {error.detail}".strip()
     elif isinstance(
         error,
@@ -2189,6 +2206,488 @@ async def create_folder(name: str, account: str | None = None) -> str:
     except Exception as e:
         return _handle(e)
 
+
+
+# ---------------------------------------------------------------------------
+# Tools: mailing lists
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=READ)
+async def list_subscriptions(
+    days: int = 30, limit: int = 20, account: str | None = None
+) -> str:
+    """Rank the mailing lists and newsletters that send the most mail, and how to leave each.
+
+    Reads only header fields of what arrived in the last `days` days (Inbox,
+    archives and the person's own folders; not Junk, Trash, Sent or Drafts),
+    keeps bulk mail (List-Unsubscribe, List-Id or Precedence: bulk), groups it
+    by list, and puts the lists that sent the most messages first, with how
+    many are still unread. Nothing is marked read. Pass the UID and folder
+    shown to `unsubscribe` to leave a list.
+
+    Args:
+        days: How far back to look, 1 to 180 days.
+        limit: How many lists to show.
+        account: Which mailbox to look at (address, label or id).
+    """
+    try:
+        if not 1 <= days <= 180:
+            raise ToolError(f"days must be between 1 and 180, not {days}.")
+        limit = _limit(limit)
+        mail_account, client = _resolve(account)
+        folders = await client.list_folders()
+        received = mailstats._received_folders(folders)
+        skipped = max(0, len(received) - mailstats.MAX_FOLDERS)
+        first = date.today() - timedelta(days=days - 1)
+        entries: list[tuple[str, dict[str, Any]]] = []
+        capped = False
+        for folder in received[: mailstats.MAX_FOLDERS]:
+            messages, total = await client.headers_since(
+                folder.raw_name, first, lists.LIST_FIELDS, limit=mailstats.FOLDER_LIMIT
+            )
+            capped = capped or total > len(messages)
+            entries.extend((folder.name, message) for message in messages)
+        return formatting.format_subscriptions(
+            lists.rank(entries),
+            account=mail_account,
+            days=days,
+            limit=limit,
+            messages=len(entries),
+            folders=min(len(received), mailstats.MAX_FOLDERS),
+            capped=capped,
+            skipped=skipped,
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=SEND)
+async def unsubscribe(
+    uid: int,
+    folder: str = "INBOX",
+    method: str = "auto",
+    dry_run: bool = False,
+    account: str | None = None,
+) -> str:
+    """Leave the mailing list a message came from, in one call. Confirm with the user first.
+
+    Uses the message's List-Unsubscribe header: a one-click request (RFC 8058)
+    when the sender offers one, else an email to the list's unsubscribe
+    address, sent from this mailbox under its sending rules. A sender that
+    only offers a web page gets its link back, for the person to open. Junk
+    is refused (answering spam confirms the address), and so is a message
+    whose DKIM signature the receiving server found wrong (it may be forged).
+
+    Args:
+        uid: The UID of a message from that list (list_subscriptions shows one).
+        folder: The folder that UID belongs to.
+        method: "auto" (one click when offered, else email), "one_click" or
+            "email", for instance to try email after a one-click request failed.
+        dry_run: Show what would be done, and do nothing.
+        account: Which mailbox the message is in (address, label or id).
+    """
+    try:
+        method = (method or "auto").strip().lower().replace("-", "_")
+        if method not in ("auto", "one_click", "email"):
+            raise ToolError(f'method must be "auto", "one_click" or "email", not {method!r}.')
+        mail_account, client = _resolve(account)
+        _ensure_writable(mail_account, "unsubscribing")
+        raw_folder = await client.resolve_folder(folder)
+        if raw_folder == await client.folder_for_role("junk"):
+            raise _denied(
+                "That message is in Junk. Nothing was done: unsubscribing from spam "
+                "tells the sender the address is read. If it is a real newsletter, "
+                "move it out of Junk first."
+            )
+        header = lists.parse_header(await client.fetch_header(folder, uid))
+        name, address = lists.sender(header)
+        who = f"{name} <{address}>" if name else address or "this sender"
+        who = formatting.one_line(who)
+        ways = lists.methods(
+            str(header.get("List-Unsubscribe") or ""),
+            str(header.get("List-Unsubscribe-Post") or ""),
+        )
+        if not ways:
+            return (
+                f"UID {uid} in {folder} ({who}) has no List-Unsubscribe header, so "
+                "there is no standard way to leave. A server-side filter "
+                "(set_filter) or moving such mail to Junk are the other ways."
+            )
+        verdict = lists.dkim_verdict(header)
+        if verdict and verdict != "pass":
+            raise _denied(
+                f"Nothing was done: the server that received this message found its "
+                f"DKIM signature {verdict}, so the unsubscribe address may be a "
+                "forger's. Leave the list from a message that passes, or from the "
+                "sender's website."
+            )
+        unchecked = (
+            "" if verdict else " The receiving server recorded no DKIM result for it."
+        )
+
+        if method == "one_click" and not ways.one_click:
+            raise ToolError(
+                f"{who} does not offer one-click unsubscribing (RFC 8058)."
+                + _other_ways(ways)
+            )
+        if method == "email" and not ways.mailto:
+            raise ToolError(f"{who} gives no address to unsubscribe by email." + _other_ways(ways))
+
+        if ways.one_click and method != "email":
+            url = ways.https[0]
+            host = urlsplit(url).hostname or url
+            if dry_run:
+                return (
+                    f"Dry run: nothing was sent. Leaving the list of {who} takes one "
+                    f"request: a POST of `{lists.ONE_CLICK_BODY}` to {host} (RFC 8058), "
+                    f"without cookies or login.{unchecked} Call again without dry_run "
+                    "to do it."
+                )
+            result = await lists.one_click(url)
+            if result.ok:
+                return formatting.format_action(
+                    f"Unsubscribed from {who} ({mail_account.address}): {result.message}",
+                    note="Lists may take a few days to stop sending. Messages "
+                    "already received stay where they are." + unchecked,
+                )
+            message = f"Error: {result.message}" + _other_ways(ways, after_click=True)
+            activity.note_error(message)
+            return message
+
+        if ways.mailto and method != "one_click":
+            target, subject, body = lists.mailto_parts(ways.mailto[0])
+            outgoing = build_message(
+                mail_account,
+                to=target,
+                subject=subject or "unsubscribe",
+                body=body or "unsubscribe",
+            )
+            _ensure_may_send(mail_account, outgoing.recipients)
+            if dry_run:
+                return _send_preview(
+                    mail_account,
+                    what="unsubscribe request",
+                    headers=outgoing.message,
+                    recipients=outgoing.recipients,
+                    envelope_from=outgoing.envelope_from,
+                    body=body or "unsubscribe",
+                )
+            result = await _send(
+                mail_account, outgoing.as_bytes(), outgoing.recipients,
+                sender=outgoing.envelope_from,
+            )
+            saved, save_problem = await _save_copy(
+                client, "sent", outgoing.as_bytes(), "\\Seen"
+            )
+            return formatting.format_action(
+                f"Asked {who} to unsubscribe {mail_account.address}, by email to "
+                f"{target}.",
+                saved_to=saved,
+                save_problem=save_problem,
+                note="Lists may take a few days to stop sending." + unchecked,
+            )
+
+        return (
+            f"{who} only offers a web page to unsubscribe, which needs a person: "
+            "the gateway does not fill in forms. Open it yourself (the link comes "
+            f"from the message):\n{ways.https[0]}"
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+def _other_ways(ways: lists.Methods, *, after_click: bool = False) -> str:
+    """What else the list offers, for a refusal or a failed request."""
+    out = ""
+    if ways.mailto and after_click:
+        out += (
+            " The list also takes an email at "
+            f"{lists.mailto_parts(ways.mailto[0])[0]}: call unsubscribe again with "
+            'method="email".'
+        )
+    elif ways.one_click:
+        out += ' It offers one click: use method="one_click" or "auto".'
+    elif ways.mailto:
+        out += ' It takes an email: use method="email" or "auto".'
+    if ways.https:
+        out += f" Its web page, for the person to open: {ways.https[0]}"
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Tools: filters on the mail server (Sieve, over ManageSieve)
+# ---------------------------------------------------------------------------
+
+
+def _filters_account(selector: str | None) -> MailAccount:
+    """The mailbox a filter call is about, if its owner turned filters on."""
+    account = _current_account_set().resolve(selector)
+    activity.note_account(account.address)
+    if not account.sieve:
+        raise ToolError(
+            f"Server-side filters are off for {account.address}. The owner can turn "
+            "them on in the mailbox's settings in the web UI, if the mail service "
+            "offers ManageSieve (iCloud and Gmail do not)."
+        )
+    return account
+
+
+async def _with_sieve(account: MailAccount, work: Any) -> Any:
+    """Run ``work(client)`` in one ManageSieve session, off the event loop."""
+
+    def run() -> Any:
+        with SieveClient(account) as client:
+            return work(client)
+
+    return await asyncio.to_thread(run)
+
+
+def _fenced(text: str, language: str = "") -> str:
+    """A Markdown code block that no run of backticks in ``text`` can close."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{text.rstrip()}\n{fence}"
+
+
+def _script_diff(previous: str, script: str) -> str:
+    lines = list(
+        difflib.unified_diff(
+            previous.splitlines(), script.splitlines(), "before", "after", lineterm="", n=2
+        )
+    )
+    return _fenced("\n".join(lines), "diff") if lines else "No change."
+
+
+@mcp.tool(annotations=READ)
+async def list_filters(account: str | None = None) -> str:
+    """List the filter scripts (Sieve) on the mail server, and which one runs.
+
+    Only one script is active at a time: the server runs it on every message
+    that arrives. Read one with get_filter.
+
+    Args:
+        account: Which mailbox to look at (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+
+        def work(client: SieveClient) -> tuple[list[Any], str, str]:
+            return (
+                client.list_scripts(),
+                client.capabilities.get("SIEVE", ""),
+                client.capabilities.get("IMPLEMENTATION", ""),
+            )
+
+        scripts, extensions, implementation = await _with_sieve(mailbox, work)
+        host = mailbox.sieve_host or mailbox.imap_host
+        lines = [f"Filter scripts of {mailbox.address} ({host}): {len(scripts)}"]
+        if implementation:
+            lines[0] += f", server {implementation}"
+        lines.append("")
+        for script in scripts:
+            lines.append(f"- `{script.name}`" + (" (active: it runs)" if script.active else ""))
+        if not scripts:
+            lines.append("No script yet: nothing filters the mail on the server.")
+        elif not any(script.active for script in scripts):
+            lines.append("")
+            lines.append("No script is active, so none of them runs.")
+        if extensions:
+            lines += ["", f"Extensions the server knows (for `require`): {extensions}"]
+        return "\n".join(lines)
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def get_filter(name: str | None = None, account: str | None = None) -> str:
+    """Read a filter script (Sieve) from the mail server.
+
+    Args:
+        name: The script, as list_filters shows it. Omit it for the active one.
+        account: Which mailbox to look at (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+
+        def work(client: SieveClient) -> tuple[str, bool, str]:
+            scripts = client.list_scripts()
+            if name:
+                wanted = check_name(name)
+                found = next((s for s in scripts if s.name == wanted), None)
+                if found is None:
+                    known = ", ".join(f"`{s.name}`" for s in scripts) or "none"
+                    raise ToolError(f"No filter script named {wanted!r}. Scripts: {known}.")
+            else:
+                found = next((s for s in scripts if s.active), None)
+                if found is None:
+                    raise ToolError(
+                        f"No script is active on {mailbox.address}. Pass the name of "
+                        "one that list_filters shows."
+                    )
+            return found.name, found.active, client.get_script(found.name)
+
+        script_name, active, text = await _with_sieve(mailbox, work)
+        state = "active: it runs on every message that arrives" if active else "not active"
+        return "\n".join(
+            [
+                f"Filter script `{script_name}` of {mailbox.address} ({state}):",
+                "",
+                _fenced(text, "sieve"),
+            ]
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def set_filter(
+    name: str,
+    script: str,
+    activate: bool = False,
+    dry_run: bool = False,
+    account: str | None = None,
+) -> str:
+    """Write a filter script (Sieve, RFC 5228) on the mail server.
+
+    The whole script is replaced: read it with get_filter, change it, and send
+    it back complete. The server checks it before anything is saved. A script
+    may file, copy, flag and stop (fileinto, keep, addflag, stop...), each
+    extension named in `require`. Rules that forward, answer, bounce, discard
+    or hand mail to a program (redirect, vacation, notify, report, reject,
+    ereject, discard, pipe, filter, execute) are refused, except those the
+    script on the server already holds, kept exactly as they are.
+
+    Example:
+        require ["fileinto"];
+        if header :contains "list-id" "newsletter.example.com" {
+            fileinto "Newsletters";
+            stop;
+        }
+
+    Args:
+        name: The script's name. An existing name replaces that script.
+        script: The complete script.
+        activate: Make it the active script. Only one runs: the script active
+            before stops running.
+        dry_run: Check the script and show the change, and save nothing.
+        account: Which mailbox to act on (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+        _ensure_writable(mailbox, "changing its filters")
+        wanted = check_name(name)
+        if not script.strip():
+            raise ToolError("The script is empty. To remove a script, use delete_filter.")
+        if len(script.encode("utf-8")) > MAX_SCRIPT_BYTES:
+            raise ToolError(
+                f"The script is longer than {MAX_SCRIPT_BYTES // 1024} KB, which this "
+                "gateway does not send."
+            )
+
+        def work(client: SieveClient) -> tuple[str, bool, str, bool]:
+            scripts = client.list_scripts()
+            existing = next((s for s in scripts if s.name == wanted), None)
+            previous = client.get_script(wanted) if existing else ""
+            active = next((s.name for s in scripts if s.active), "")
+            refused = refused_actions(script, previous)
+            if refused:
+                what = "; ".join(f"{a} ({ACTION_MEANINGS[a]})" for a in refused)
+                raise _denied(
+                    f"Nothing was saved: the agent may not set up rules that use {what}. "
+                    "A filter runs on every message that arrives, so such a rule could "
+                    "send the mail away or lose it unseen. The owner can write it in "
+                    "their webmail. Rules of this kind already in the script may stay, "
+                    "unchanged."
+                )
+            problem = client.check_script(script)
+            if problem:
+                raise ToolError(f"The server refused the script, and nothing was saved: {problem}")
+            if not dry_run:
+                client.put_script(wanted, script)
+                if activate and active != wanted:
+                    client.set_active(wanted)
+            return previous, existing is not None, active, problem is not None
+
+        previous, existed, active, checked = await _with_sieve(mailbox, work)
+        runs = active == wanted or activate
+        if dry_run:
+            verdict = (
+                "The server accepts this script"
+                if checked
+                else "This server cannot check a script without saving it (no CHECKSCRIPT), "
+                "so it will check it when it is saved"
+            )
+            head = f"Dry run: nothing was saved. {verdict}; `{wanted}` would be "
+        else:
+            head = f"Saved the filter script `{wanted}` on {mailbox.address}; it was "
+        lines = [head + ("replaced." if existed else "created.")]
+        if runs:
+            verb = "would apply" if dry_run else "applies"
+            lines.append(f"It is the active script: it {verb} to mail arriving from now on.")
+            if activate and active and active != wanted:
+                lines.append(
+                    f"`{active}` {'would stop' if dry_run else 'stopped'} running: only one "
+                    "script is active at a time."
+                )
+        else:
+            lines.append(
+                "It is not active, so it does not run. Pass activate=true to make it "
+                "the active script."
+            )
+        lines += ["", "Changes:", _script_diff(previous, script)]
+        if previous and not dry_run:
+            lines += [
+                "",
+                "The previous version, to put it back with set_filter if needed:",
+                _fenced(previous, "sieve"),
+            ]
+        return "\n".join(lines)
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def delete_filter(name: str, dry_run: bool = False, account: str | None = None) -> str:
+    """Delete a filter script from the mail server. The active script cannot be deleted.
+
+    Args:
+        name: The script, as list_filters shows it.
+        dry_run: Show the script that would be deleted, and delete nothing.
+        account: Which mailbox to act on (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+        _ensure_writable(mailbox, "deleting its filters")
+        wanted = check_name(name)
+
+        def work(client: SieveClient) -> str:
+            scripts = client.list_scripts()
+            found = next((s for s in scripts if s.name == wanted), None)
+            if found is None:
+                known = ", ".join(f"`{s.name}`" for s in scripts) or "none"
+                raise ToolError(f"No filter script named {wanted!r}. Scripts: {known}.")
+            if found.active:
+                raise ToolError(
+                    f"`{wanted}` is the active script, so it cannot be deleted. Make "
+                    "another script active first (set_filter with activate=true)."
+                )
+            text = client.get_script(wanted)
+            if not dry_run:
+                client.delete_script(wanted)
+            return text
+
+        text = await _with_sieve(mailbox, work)
+        head = (
+            f"Dry run: nothing was deleted. `{wanted}` ({mailbox.address}) would be "
+            "deleted; it is not active, so it does not run. Its content:"
+            if dry_run
+            else f"Deleted the filter script `{wanted}` from {mailbox.address}. Its "
+            "content, to write it again with set_filter if needed:"
+        )
+        return "\n".join([head, "", _fenced(text, "sieve")])
+    except Exception as e:
+        return _handle(e)
 
 
 # ---------------------------------------------------------------------------

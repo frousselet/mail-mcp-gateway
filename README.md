@@ -3,8 +3,9 @@
 An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox,
 any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
-sort and send mail, read and write calendars, and find people, through
-**34 tools**.
+sort and send mail, leave mailing lists, read and write calendars, find
+people and sort arriving mail with the server's own filters, through
+**40 tools**.
 
 It is built to be run once and shared:
 
@@ -160,6 +161,67 @@ and a phone number matches whatever its format (the last nine digits are
 compared). Photos are not kept. The agent can find and read contacts, never
 change them; a card's note is shown as untrusted text, since shared and
 imported cards are written by others.
+
+### Mailing lists
+
+| Tool                 | Description                                                    |
+| -------------------- | -------------------------------------------------------------- |
+| `list_subscriptions` | The lists and newsletters that sent the most, unread counts, how to leave each |
+| `unsubscribe`        | Leave a list in one call, from one of its messages; `dry_run`  |
+
+`list_subscriptions` reads only header fields (From, List-Id, List-Unsubscribe,
+List-Unsubscribe-Post, Precedence, Message-ID) of what arrived over the last
+30 days, or up to 180: the inbox, archives and the person's own folders, not
+Junk, Trash, Sent or Drafts. Bulk mail (List-Unsubscribe, List-Id or
+`Precedence: bulk`) is grouped by List-Id, else by sender, and the lists that
+sent the most come first, with how many of their messages are still unread
+and the latest one's UID and folder. A message under two Gmail labels counts
+once. Nothing is marked read.
+
+`unsubscribe` follows the message's `List-Unsubscribe` (RFC 2369):
+
+- **one click** (RFC 8058) when the sender offers it: one POST of
+  `List-Unsubscribe=One-Click` to its HTTPS address, without cookie or login,
+  redirects not followed;
+- else **by email** to its `mailto:` address, sent from the mailbox like any
+  message, so the sending rules (connector, drafts only, allowed recipients,
+  limits) apply and a copy goes to Sent;
+- a sender that only gives a **web page** gets its link back, for the person
+  to open: the gateway does not fill in forms.
+
+`method="email"` or `"one_click"` picks one, for instance after a one-click
+request failed. Messages in Junk are refused (answering spam confirms the
+address), and so is a message whose DKIM signature the receiving server
+recorded as anything but `pass` in its `Authentication-Results`, since its
+unsubscribe address may be a forger's. A read-only mailbox cannot unsubscribe.
+
+### Filters on the mail server (Sieve)
+
+| Tool             | Description                                                      |
+| ---------------- | ---------------------------------------------------------------- |
+| `list_filters`   | The filter scripts on the server, which one runs, its extensions |
+| `get_filter`     | Read a script (the active one by default)                        |
+| `set_filter`     | Write a whole script, checked by the server first; `dry_run`     |
+| `delete_filter`  | Delete a script that is not active; `dry_run`                    |
+
+Tick **Let the agent read and change the filters (Sieve)** in a mailbox's
+settings to use them. The gateway reaches the server's ManageSieve service
+(RFC 5804, port 4190, STARTTLS or SSL/TLS, never in clear) with the mailbox's
+password; the server is the IMAP server unless another one is given. Dovecot
+and the services built on it speak ManageSieve; iCloud and Gmail do not, and
+a mailbox that signs in with OAuth cannot use it. *Test connection* checks it.
+
+A filter runs on every message that arrives, without anyone looking, so the
+agent may sort, file, copy and flag, but not write rules that send mail away
+or destroy it: `redirect`, `vacation`, `notify`, `report`, `reject`,
+`ereject`, `discard`, and Dovecot's `pipe`, `filter` and `execute`. Such rules
+that the script on the server already holds may stay, if they come back
+exactly as they were, conditions included, and use no variables; that is
+what lets the agent add a rule to a script that also holds the owner's
+automatic reply. The server checks every script (`CHECKSCRIPT`) before it is
+saved, and `set_filter` returns the previous version. Only one script runs at
+a time: activating another one stops the one that ran, and the tool says so.
+With *Read only*, the agent can read the filters but not change them.
 
 ### Full-text index
 
@@ -522,10 +584,11 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp/<id>     34 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     40 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  │                                          │───▶ CardDAV
+                 │                                          │───▶ ManageSieve
                  └──────────────────────────────────────────┘
               encrypted store (Fernet), sealed full-text index
 ```
@@ -551,6 +614,8 @@ picks the one to act on.
 | `contacts.py`       | Address book accounts, the vCard reader, contact search    |
 | `events.py`         | iCalendar parsing and building, and time parsing           |
 | `smtp_client.py`    | SMTP submission                                            |
+| `sieve.py`          | ManageSieve client, and what a filter script may do        |
+| `unsubscribe.py`    | Mailing list ranking, List-Unsubscribe and one-click POST  |
 | `message.py`        | Parsing: encoded headers, multipart, HTML, attachments     |
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
@@ -581,10 +646,14 @@ picks the one to act on.
   with one of your own passkeys, so a session left open on a shared computer
   is not enough to copy it.
 - Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
-  `idempotentHint`, `openWorldHint`), so a client can let the fifteen reading
-  tools through and ask before the others. Sending, replying, forwarding and
-  calendar changes are marked open world: people outside the mailbox hear
-  about them.
+  `idempotentHint`, `openWorldHint`), so a client can let the twenty-two reading
+  tools through and ask before the others. Sending, replying, forwarding,
+  unsubscribing and calendar changes are marked open world: people outside
+  the mailbox hear about them.
+- An unsubscribe link comes from whoever sent the message, so the one-click
+  request refuses private, loopback and link-local addresses even where
+  `MAIL_ALLOW_PRIVATE_TARGETS` allows them for the owner's own servers, and
+  even in single-mailbox mode, and connects to the address it checked.
 - Each user only sees and can only delete their own connectors and mailboxes;
   every write checks ownership.
 - Deleting a connector, or issuing it a new secret, immediately revokes the
