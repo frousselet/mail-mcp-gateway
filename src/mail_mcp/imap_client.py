@@ -969,6 +969,67 @@ class ImapClient:
             out.extend(_parse_index_items(data))
         return out, total
 
+    async def uids_after(self, raw: str, after: int) -> tuple[int, int, list[int]]:
+        """``(UIDVALIDITY, UIDNEXT, UIDs above after)`` of one folder.
+
+        Read-only (EXAMINE). When the server's UIDNEXT shows nothing new, no
+        search is sent. A 0 means the server did not say.
+        """
+
+        def _new(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            validity = _number_of(conn.response("UIDVALIDITY")[1])
+            following = _number_of(conn.response("UIDNEXT")[1])
+            if following and following <= after + 1:
+                return validity, following, []
+            status, data = conn.uid("SEARCH", "UID", f"{after + 1}:*")
+            if status != "OK":
+                raise ImapError(
+                    f"Could not list the new messages of {mutf7.decode(raw)!r}.",
+                    detail=_first(data),
+                )
+            # "n:*" always names the last message, even when its UID is below n.
+            found = sorted(
+                int(u) for u in (data[0] or b"").split() if u.isdigit() and int(u) > after
+            )
+            return validity, following, found
+
+        return await self._call(_new)
+
+    async def fetch_for_rules(self, raw: str, uids: list[int]) -> list[dict[str, Any]]:
+        """The header, size and flags of each message. Nothing is marked read."""
+        if not uids:
+            return []
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid(
+                "FETCH", _uid_set(uids), "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])"
+            )
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError("Could not read the headers of new messages.", detail=_first(data))
+        items = _parse_index_items(data)
+        for item in items:
+            head = item["raw"]
+            # A server that sent the whole message: keep the header only.
+            for end in (b"\r\n\r\n", b"\n\n"):
+                if end in head:
+                    item["raw"] = head.split(end, 1)[0] + end
+                    break
+        return items
+
     async def fetch_header(self, folder: str | None, uid: int) -> bytes:
         """The whole header of one message, without its body. Nothing is marked read."""
         raw = await self.resolve_folder(folder)
@@ -1134,6 +1195,39 @@ class ImapClient:
             done=present, missing=[u for u in uids if u not in present], how=how
         )
 
+    async def copy(
+        self, folder: str | None, uids: list[int], destination: str
+    ) -> Outcome:
+        """Copy messages to another folder; the originals stay where they are."""
+        self._guard_read_only("copying messages")
+        if not uids:
+            return Outcome()
+        source = await self.resolve_folder(folder)
+        target = await self.resolve_folder(destination)
+        present: list[int] = []
+
+        def _copy(conn: imaplib.IMAP4):
+            nonlocal present
+            status, data = conn.select(quote(source), readonly=False)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(source)!r} for writing.",
+                    detail=_first(data),
+                )
+            self._selected = (source, False)
+            present = _present(conn, uids)
+            if not present:
+                return "OK", [b""]
+            return conn.uid("COPY", _uid_set(present), quote(target))
+
+        # Never retried: a COPY that ran before the link dropped would run twice.
+        status, data = await self._call(_copy, retry=False)
+        if status != "OK":
+            raise ImapError(
+                f"Could not copy messages to {destination!r}.", detail=_first(data)
+            )
+        return Outcome(done=present, missing=[u for u in uids if u not in present])
+
     async def expunge(
         self,
         folder: str | None,
@@ -1222,6 +1316,15 @@ def _quiet_logout(conn: imaplib.IMAP4) -> None:
         conn.logout()
     except Exception:
         pass
+
+
+def _number_of(values: Any) -> int:
+    """The number in an untagged response code (``[UIDNEXT 42]``), or 0."""
+    for value in values or []:
+        text = value.decode(errors="replace") if isinstance(value, bytes) else str(value)
+        if text.strip().isdigit():
+            return int(text.strip())
+    return 0
 
 
 def _first(data: Any) -> str:

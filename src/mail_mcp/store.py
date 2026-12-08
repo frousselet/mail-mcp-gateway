@@ -594,6 +594,8 @@ class ConnectionStore:
                 return False
             self._data["connections"].pop(connection_id, None)
             self._drop_client_tokens(record["client_id"])
+            for account_id in record.get("accounts", {}):
+                self._forget_rules_mark(account_id)
             await self._save()
             return True
 
@@ -689,6 +691,57 @@ class ConnectionStore:
             sends[account_id] = stamps
             await self._save()
 
+    # --- where the gateway's rules stopped, per mailbox ---
+
+    def rules_mark(self, account_id: str) -> tuple[int, int] | None:
+        """``(UIDVALIDITY, last UID the rules saw)`` of a mailbox's inbox, if any."""
+        mark = self._data.get("rules_marks", {}).get(account_id)
+        if not isinstance(mark, list) or len(mark) != 2:
+            return None
+        return int(mark[0]), int(mark[1])
+
+    async def set_rules_mark(self, account_id: str, uidvalidity: int, uid: int) -> None:
+        async with self._lock:
+            existing = {
+                box_id
+                for record in self._data["connections"].values()
+                for box_id in record.get("accounts", {})
+            }
+            marks = {
+                box_id: mark
+                for box_id, mark in self._data.get("rules_marks", {}).items()
+                if box_id in existing
+            }
+            if account_id in existing:
+                marks[account_id] = [int(uidvalidity), int(uid)]
+            self._data["rules_marks"] = marks
+            await self._save()
+
+    def _forget_rules_mark(self, account_id: str) -> None:
+        self._data.get("rules_marks", {}).pop(account_id, None)
+
+    async def set_rules(
+        self,
+        connection_id: str,
+        account_id: str,
+        rules: str,
+        owner_id: str | None = None,
+    ) -> bool:
+        """Replace the rules the gateway runs on a mailbox's new mail."""
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return False
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return False
+            box = record.get("accounts", {}).get(account_id)
+            if box is None:
+                return False
+            box["rules"] = rules
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return True
+
     # --- mailboxes inside a connection ---
 
     async def add_account(
@@ -745,6 +798,10 @@ class ConnectionStore:
             if account.auth != AUTH_PASSWORD:
                 # No password any more: the calendars using it keep the last one.
                 self._unlink_calendars(record, account.account_id, current)
+            if not account.rules_on:
+                # Turned on again later, the rules start from the mail that
+                # arrives then, not from everything that came in between.
+                self._forget_rules_mark(account.account_id)
             record["accounts"][account.account_id] = stored
             record["revision"] = record.get("revision", 0) + 1
             await self._save()
@@ -762,6 +819,7 @@ class ConnectionStore:
             removed = record.get("accounts", {}).pop(account_id, None)
             if removed is None:
                 return False
+            self._forget_rules_mark(account_id)
             # The calendars using its password keep a copy of it.
             self._unlink_calendars(record, account_id, removed)
             if record.get("default_account_id") == account_id:
@@ -1103,6 +1161,8 @@ class ConnectionStore:
                     self._data["connections"].pop(connection_id, None)
                     self._drop_client_tokens(record["client_id"])
                     clients.append(record["client_id"])
+                    for account_id in record.get("accounts", {}):
+                        self._forget_rules_mark(account_id)
             await self._save()
             return clients
 

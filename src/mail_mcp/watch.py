@@ -1,0 +1,421 @@
+"""The gateway's own rules, run on new mail as it reaches the inbox.
+
+For each mailbox whose owner turned on "Apply rules in the gateway", a task
+watches the inbox: with IMAP IDLE when the server offers it (the server says
+the moment mail arrives), otherwise by asking at a steady pace. Each new
+message is read (its header only, without marking it read), the mailbox's
+rules (:mod:`mail_mcp.rules`) decide, and the decision is carried out with
+IMAP: flags first, then copies, then the move.
+
+The last message the rules saw is kept in the store, per mailbox. Mail that
+arrives while the gateway is stopped is sorted when it starts again; rules
+turned off and on again start from the mail that arrives then. A message is
+never sorted twice.
+
+What the rules did lately stays in memory, for the mailbox's Filters page and
+for ``get_rules``: who sent it, its subject and where it went.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import logging
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Any
+
+from mail_mcp import rules as rulebook
+from mail_mcp.accounts import MailAccount
+from mail_mcp.idle import IDLE_SECONDS, IdleSession
+from mail_mcp.imap_client import ImapClient, ImapError
+from mail_mcp.xoauth2 import TokenError
+
+logger = logging.getLogger("mail-mcp.watch")
+
+POLL_SECONDS = 120  # between two looks at an inbox whose server has no IDLE
+BATCH = 50  # messages read per FETCH
+RECENT = 50  # actions remembered per mailbox
+MAX_WAITING = 64  # mailboxes waiting with IDLE at once; the others are polled
+NO_IDLE_RETRY = 6 * 3600  # how long a server without IDLE is polled before asking again
+BACKOFF = (30, 60, 120, 300, 900)
+PREVIEW = 20
+UID_MAX = 4294967295
+
+
+@dataclass
+class Action:
+    """What the rules did to one message."""
+
+    at: float
+    uid: int
+    sender: str
+    subject: str
+    did: str
+    problem: str = ""
+
+
+@dataclass
+class WatchState:
+    """How the watch of one mailbox is going, for its page and for the agent."""
+
+    mode: str = ""  # "idle" or "poll"
+    started_at: float = 0.0
+    checked_at: float = 0.0
+    problem: str = ""
+    problem_at: float = 0.0
+    sorted_count: int = 0  # messages the rules acted on since the gateway started
+    recent: deque[Action] = field(default_factory=lambda: deque(maxlen=RECENT))
+
+
+def _fingerprint(account: MailAccount) -> str:
+    """What the watch's connections depend on: a change means reconnecting."""
+    parts = [
+        account.address,
+        account.imap_host,
+        str(account.imap_port),
+        account.imap_security,
+        account.imap_username,
+        account.auth,
+        str(account.verify_ssl),
+        str(account.read_only),
+        hashlib.sha256(account.secret.encode("utf-8")).hexdigest(),
+    ]
+    return "\x00".join(parts)
+
+
+class Watcher:
+    """Runs the rules of every mailbox that has them turned on."""
+
+    def __init__(
+        self,
+        store: Any,
+        *,
+        client_factory=ImapClient,
+        idle_factory=IdleSession,
+        poll_seconds: float = POLL_SECONDS,
+        idle_seconds: float = IDLE_SECONDS,
+        use_idle: bool = True,
+    ):
+        self._store = store
+        self._client_factory = client_factory
+        self._idle_factory = idle_factory
+        self.poll_seconds = poll_seconds
+        self.idle_seconds = idle_seconds
+        self.use_idle = use_idle
+        self._tasks: dict[str, tuple[str, asyncio.Task]] = {}
+        self._states: dict[str, WatchState] = {}
+        self._compiled: dict[str, rulebook.Rules] = {}
+        self._executor: ThreadPoolExecutor | None = None
+        self._running = False
+
+    # --- which mailboxes ------------------------------------------------------
+
+    def wanted(self) -> dict[str, tuple[str, MailAccount]]:
+        """``{account_id: (connection_id, mailbox)}`` of the mailboxes to watch."""
+        out: dict[str, tuple[str, MailAccount]] = {}
+        for connection in self._store.list_connections():
+            for account in connection.accounts:
+                if account.rules_on and not account.read_only:
+                    out[account.account_id] = (connection.connection_id, account)
+        return out
+
+    def _lookup(self, connection_id: str, account_id: str) -> MailAccount | None:
+        connection = self._store.get_connection(connection_id)
+        if connection is None:
+            return None
+        for account in connection.accounts:
+            if account.account_id == account_id and account.rules_on and not account.read_only:
+                return account
+        return None
+
+    def state(self, account_id: str) -> WatchState | None:
+        return self._states.get(account_id)
+
+    # --- life cycle -----------------------------------------------------------
+
+    async def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self._executor = ThreadPoolExecutor(MAX_WAITING, thread_name_prefix="imap-idle")
+        self.reconcile()
+
+    def reconcile(self) -> None:
+        """Start, restart or stop watches to match the mailboxes' settings now."""
+        if not self._running:
+            return
+        wanted = self.wanted()
+        for account_id, (print_, task) in list(self._tasks.items()):
+            target = wanted.get(account_id)
+            if target is None or _fingerprint(target[1]) != print_ or task.done():
+                task.cancel()
+                self._tasks.pop(account_id, None)
+        for account_id, (connection_id, account) in wanted.items():
+            if account_id in self._tasks:
+                continue
+            task = asyncio.create_task(self._watch(connection_id, account_id))
+            self._tasks[account_id] = (_fingerprint(account), task)
+        for account_id in list(self._states):
+            if account_id not in wanted:
+                self._states.pop(account_id, None)
+
+    async def stop(self) -> None:
+        self._running = False
+        tasks = [task for _, task in self._tasks.values()]
+        self._tasks.clear()
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    # --- one mailbox ----------------------------------------------------------
+
+    async def _watch(self, connection_id: str, account_id: str) -> None:
+        state = self._states.setdefault(account_id, WatchState())
+        state.started_at = time.time()
+        client: Any = None
+        waiter: IdleSession | None = None
+        retry_idle_at = 0.0
+        failures = 0
+        try:
+            while True:
+                account = self._lookup(connection_id, account_id)
+                if account is None:
+                    return
+                try:
+                    if client is None:
+                        client = self._client_factory(account)
+                    if waiter is None and self.use_idle and time.time() >= retry_idle_at:
+                        waiter = await self._open_waiter(account)
+                        if waiter is None:
+                            retry_idle_at = time.time() + NO_IDLE_RETRY
+                    state.mode = "idle" if waiter is not None else "poll"
+                    await self.check(account, client)
+                    state.checked_at = time.time()
+                    state.problem = ""
+                    failures = 0
+                    if waiter is not None:
+                        await waiter.wait(self.idle_seconds)
+                    else:
+                        await asyncio.sleep(self.poll_seconds)
+                except asyncio.CancelledError:
+                    raise
+                except (ImapError, OSError, TokenError, rulebook.RuleError) as e:
+                    failures += 1
+                    message = getattr(e, "message", "") or str(e)
+                    detail = getattr(e, "detail", "")
+                    state.problem = message
+                    state.problem_at = time.time()
+                    logger.warning(
+                        "Rules for %s paused: %s %s", account.address, message, detail
+                    )
+                    waiter = await _closed(waiter)
+                    client = await _closed(client)
+                    await asyncio.sleep(BACKOFF[min(failures, len(BACKOFF)) - 1])
+        finally:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(_closed(waiter))
+            with contextlib.suppress(Exception):
+                await asyncio.shield(_closed(client))
+
+    async def _open_waiter(self, account: MailAccount) -> IdleSession | None:
+        if self._executor is None:
+            return None
+        waiter = self._idle_factory(account, self._executor)
+        try:
+            if await waiter.open():
+                return waiter
+        except BaseException:
+            await _closed(waiter)
+            raise
+        await _closed(waiter)
+        logger.info("%s offers no IDLE: its inbox is checked every %d s",
+                    account.address, int(self.poll_seconds))
+        return None
+
+    def _rules(self, account: MailAccount) -> rulebook.Rules:
+        compiled = self._compiled.get(account.rules)
+        if compiled is None:
+            compiled = rulebook.compile_rules(account.rules)
+            if len(self._compiled) > 256:
+                self._compiled.clear()
+            self._compiled[account.rules] = compiled
+        return compiled
+
+    async def check(self, account: MailAccount, client: Any) -> int:
+        """Run the rules on what reached the inbox since the last look.
+
+        Returns how many messages they acted on. The first look at a mailbox
+        (or at an inbox the server renumbered) only notes where it stands.
+        """
+        try:
+            rules = self._rules(account)
+        except rulebook.RuleError as e:
+            raise rulebook.RuleError(f"The rules cannot run: {e}") from e
+        mark = self._store.rules_mark(account.account_id)
+        after = mark[1] if mark is not None else UID_MAX - 1
+        validity, following, new = await client.uids_after("INBOX", after)
+        if mark is None or (validity and mark[0] != validity):
+            if mark is not None:
+                logger.info("The inbox of %s was renumbered: rules start from now",
+                            account.address)
+            top = following - 1 if following else max(
+                (await client.folder_uids("INBOX"))[1], default=0
+            )
+            await self._store.set_rules_mark(account.account_id, validity, top)
+            return 0
+        if not new:
+            return 0
+        if rules.empty:
+            await self._store.set_rules_mark(account.account_id, validity, new[-1])
+            return 0
+        folders = await client.list_folders()
+        names = {folder.name for folder in folders} | {folder.raw_name for folder in folders}
+        state = self._states.setdefault(account.account_id, WatchState())
+        acted = 0
+        for start in range(0, len(new), BATCH):
+            batch = new[start : start + BATCH]
+            items = await client.fetch_for_rules("INBOX", batch)
+            groups: dict[rulebook.Decision, list[tuple[dict[str, Any], rulebook.Message]]] = {}
+            for item in items:
+                message = rulebook.Message(item["raw"], item["size"])
+                decision = rulebook.evaluate(rules, message, names)
+                if decision.acts:
+                    groups.setdefault(decision, []).append((item, message))
+            for decision, group in groups.items():
+                problem, did = await self._apply(client, decision, [item for item, _ in group])
+                for item, message in group:
+                    about = rulebook.summary(message)
+                    state.recent.appendleft(
+                        Action(time.time(), item["uid"], about["from"], about["subject"],
+                               did, problem)
+                    )
+                acted += len(group)
+            await self._store.set_rules_mark(account.account_id, validity, batch[-1])
+        if acted:
+            state.sorted_count += acted
+            logger.info("Rules for %s acted on %d new message(s)", account.address, acted)
+        return acted
+
+    # --- carrying out a decision ----------------------------------------------
+
+    async def _apply(
+        self, client: Any, decision: rulebook.Decision, items: list[dict[str, Any]]
+    ) -> tuple[str, str]:
+        """Carry out one decision on messages of the inbox: ``(problem, what was done)``."""
+        uids = [item["uid"] for item in items]
+        had = {item["uid"]: {flag.lower() for flag in item["flags"]} for item in items}
+        problems: list[str] = []
+        targets: list[tuple[rulebook.Filing, str]] = []
+        for filing in decision.filings:
+            raw = await self._target(client, filing)
+            if raw is None:
+                problems.append(f"the folder {filing.folder} does not exist")
+            else:
+                targets.append((filing, raw))
+        moved: tuple[rulebook.Filing, str] | None = None
+        if not decision.keep and targets and targets[-1][0] is decision.filings[-1]:
+            moved = targets.pop()
+        done: list[str] = []
+        for filing, raw in targets:
+            await self._copy(client, uids, raw, filing.flags, had)
+            done.append(f"copied to {filing.folder}{rulebook.flag_note(filing.flags)}")
+        if moved is not None:
+            filing, raw = moved
+            if filing.flags:
+                await client.store_flags("INBOX", uids, list(filing.flags), add=True)
+            await client.move("INBOX", uids, raw)
+            done.append(f"moved to {filing.folder}{rulebook.flag_note(filing.flags)}")
+        elif decision.keep and decision.keep_flags:
+            await client.store_flags("INBOX", uids, list(decision.keep_flags), add=True)
+            done.append(f"kept in the inbox{rulebook.flag_note(decision.keep_flags)}")
+        elif problems:
+            done.append("left in the inbox")
+        return "; ".join(problems), "; ".join(done) or "left in the inbox"
+
+    @staticmethod
+    async def _target(client: Any, filing: rulebook.Filing) -> str | None:
+        """The raw name of a rule's folder, created if the rule asks; None if missing."""
+        raw = await client.resolve_folder(filing.folder)
+        if raw == "INBOX":
+            return raw
+        for refresh in (False, True):
+            folders = await client.list_folders(refresh=refresh)
+            if any(folder.raw_name == raw and folder.selectable for folder in folders):
+                return raw
+        if not filing.create:
+            return None
+        await client.create_folder(filing.folder)
+        return await client.resolve_folder(filing.folder)
+
+    @staticmethod
+    async def _copy(
+        client: Any, uids: list[int], raw: str, flags: tuple[str, ...], had: dict[int, set[str]]
+    ) -> None:
+        """Copy with the rule's flags, which the message in the inbox does not keep."""
+        if not flags:
+            await client.copy("INBOX", uids, raw)
+            return
+        by_missing: dict[tuple[str, ...], list[int]] = {}
+        for uid in uids:
+            missing = tuple(flag for flag in flags if flag.lower() not in had.get(uid, set()))
+            by_missing.setdefault(missing, []).append(uid)
+        for missing, group in by_missing.items():
+            if missing:
+                await client.store_flags("INBOX", group, list(missing), add=True)
+            await client.copy("INBOX", group, raw)
+            if missing:
+                await client.store_flags("INBOX", group, list(missing), add=False)
+
+    # --- trying rules out -----------------------------------------------------
+
+    async def preview(
+        self, rules: rulebook.Rules, client: Any, count: int = PREVIEW
+    ) -> list[dict[str, Any]]:
+        """What ``rules`` would do to the newest messages of the inbox; nothing changes."""
+        _, uids = await client.folder_uids("INBOX")
+        newest = uids[-max(0, count):] if count else []
+        if not newest:
+            return []
+        folders = await client.list_folders()
+        names = {folder.name for folder in folders} | {folder.raw_name for folder in folders}
+        out: list[dict[str, Any]] = []
+        for item in sorted(
+            await client.fetch_for_rules("INBOX", newest), key=lambda i: -i["uid"]
+        ):
+            message = rulebook.Message(item["raw"], item["size"])
+            decision = rulebook.evaluate(rules, message, names)
+            missing = [
+                filing.folder
+                for filing in decision.filings
+                if not filing.create
+                and filing.folder not in names
+                and (await client.resolve_folder(filing.folder)) not in names
+            ]
+            about = rulebook.summary(message)
+            out.append(
+                {
+                    "uid": item["uid"],
+                    "from": about["from"],
+                    "subject": about["subject"],
+                    "did": decision.describe(),
+                    "acts": decision.acts,
+                    "missing": missing,
+                }
+            )
+        return out
+
+
+async def _closed(thing: Any) -> None:
+    if thing is not None:
+        with contextlib.suppress(Exception):
+            await thing.close()
+    return None

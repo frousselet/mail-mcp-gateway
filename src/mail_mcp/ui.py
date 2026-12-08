@@ -470,6 +470,7 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
                 ("IMAP", box["imap"]),
                 ("SMTP", box["smtp"]),
                 ("Filters", box.get("sieve", "")),
+                ("Rules", "In the gateway" if box.get("rules") else ""),
                 ("Sign-in", box["auth"]),
             ])
             + (f'<p class="note">{esc(box["index"])}</p>' if box.get("index") else "")
@@ -485,7 +486,7 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
                 f'<a class="btn small secondary" href="/mailboxes/filters?connection_id='
                 f'{esc(connection["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
                 "Filters</a>"
-                if box.get("sieve")
+                if box.get("sieve") or box.get("rules")
                 else ""
             )
             + f'<a class="btn small secondary" href="/mailboxes/edit?connection_id='
@@ -1487,6 +1488,18 @@ def mailbox_form_page(
       Excel, PowerPoint and OpenDocument files up to 10 MB. Scans, images, encrypted
       files, programs and documents with macros are skipped. Changing this reads the
       mailbox again.</span>
+    </label>
+  </fieldset>
+
+  <fieldset class="scope">
+    <legend>Rules in the gateway</legend>
+    <label class="check" for="rules_on">
+      <input type="checkbox" id="rules_on" name="rules_on" value="1"{_checked(values, "rules_on")}>
+      <span><strong>Apply rules in the gateway.</strong> The gateway sorts each new
+      message of the inbox as soon as it arrives, on any mail service, iCloud and Gmail
+      included. You or the agent write the rules on the Filters page. Mail that arrives
+      while the gateway is stopped is sorted when it starts again. Not with Read
+      only.</span>
     </label>
   </fieldset>
 
@@ -3222,7 +3235,7 @@ def mailbox_stats_page(
             f'<a class="btn secondary" href="/mailboxes/edit?connection_id='
             f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">Edit settings</a>'
         )
-        if box.get("sieve"):
+        if box.get("sieve") or box.get("rules"):
             settings = (
                 f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
                 f'connection_id={esc(box["connection_id"])}&amp;account_id='
@@ -3354,8 +3367,16 @@ def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
     return page(body, title=view["address"], wide=True, email=email, current="connectors")
 
 
+RULES_EXAMPLE = """require ["fileinto", "imap4flags"];
+if header :contains "list-id" "newsletter.example.com" {
+    addflag "\\Seen";
+    fileinto "Newsletters";
+    stop;
+}"""
+
+
 def mailbox_filters_page(email: str, view: dict[str, Any]) -> str:
-    """The filter scripts on a mailbox's server, as they are: read only."""
+    """A mailbox's rules: those the gateway runs, and the scripts on its server."""
     query = (f'connection_id={esc(view["connection_id"])}'
              f'&amp;account_id={esc(view["account_id"])}')
     trail = [
@@ -3363,59 +3384,147 @@ def mailbox_filters_page(email: str, view: dict[str, Any]) -> str:
         (view["address"], f"/mailboxes/stats?{query.replace('&amp;', '&')}"),
     ]
     settings = f'<a class="btn secondary" href="/mailboxes/edit?{query}">Edit settings</a>'
-    if not view["enabled"]:
-        body = f"""
+    body = f"""
 {_header("Filters", settings, trail=trail)}
-<section class="sheet">
-  <p>Server-side filters are off for {esc(view["address"])}. Turn on <strong>Let the
-  agent read and change the filters (Sieve)</strong> in its settings. iCloud and Gmail
-  do not offer them.</p>
-</section>
+{_block("gateway", "Rules in the gateway", _gateway_rules(view))}
+{_block("server", "Filters on the mail server", _server_filters(view))}
 """
-        return page(body, title=f"Filters of {view['address']}", email=email, current="connectors")
+    return page(body, title=f"Filters of {view['address']}", email=email, current="connectors")
+
+
+def _gateway_rules(view: dict[str, Any]) -> str:
+    if not view.get("rules_on"):
+        return (
+            '<div class="panel"><p class="panel-empty">Off. Turn on <strong>Apply rules in '
+            "the gateway</strong> in the mailbox settings to sort new mail here, on any "
+            "mail service.</p></div>"
+        )
+    watch = view.get("watch") or {}
+    now = view.get("now") or 0
+    if watch.get("mode") == "idle":
+        state = "The gateway waits for new mail and sorts it as soon as it arrives."
+    elif watch.get("mode") == "poll":
+        state = (f"This server cannot announce new mail: the gateway checks the inbox every "
+                 f"{max(1, int(watch.get('poll_seconds', 120) // 60))} min.")
+    else:
+        state = "The gateway is starting to watch the inbox."
+    parts = [f'<p class="lead">{esc(state)}'
+             + (f" Last check {_ago(watch['checked_at'], now)}." if watch.get("checked_at") else "")
+             + "</p>"]
+    if watch.get("problem"):
+        parts.append(_notice(f"Paused: {watch['problem']}", "error"))
+    if view.get("rules_notice"):
+        parts.append(_notice(view["rules_notice"], "ok"))
+    if view.get("rules_error"):
+        parts.append(_notice(view["rules_error"], "error"))
+    hidden = _hidden({"connection_id": view["connection_id"], "account_id": view["account_id"]})
+    parts.append(f"""<form method="post" action="/mailboxes/rules" class="rules-form">
+  {hidden}
+  <label class="field" for="rules">Rules (Sieve)<span class="hint">They apply to mail that
+    arrives after you save, never to mail already in the inbox.</span>
+    <textarea id="rules" name="rules" class="mono" rows="10" spellcheck="false"
+      autocomplete="off" placeholder="{esc(RULES_EXAMPLE)}">{esc(view.get("rules", ""))}</textarea></label>
+  <div class="actions">
+    <button name="do" value="save" data-busy="Saving">Save</button>
+    <button name="do" value="preview" class="secondary" data-busy="Trying">Try on the 20 newest messages</button>
+  </div>
+</form>
+<details class="rules-help">
+  <summary>What rules can do</summary>
+  <p>Rules use Sieve (RFC 5228), with what IMAP allows. Actions: <code>fileinto</code>
+  (with <code>:copy</code> to keep the message in the inbox too, <code>:create</code> to
+  make the folder, <code>:flags</code>), <code>keep</code>, <code>stop</code>,
+  <code>addflag</code>, <code>setflag</code>, <code>removeflag</code>. Tests:
+  <code>header</code>, <code>address</code>, <code>exists</code>, <code>size</code>,
+  <code>allof</code>, <code>anyof</code>, <code>not</code>. Rules cannot forward, answer,
+  bounce or delete mail: file it into Trash instead.</p>
+  <pre class="script"><code>{esc(RULES_EXAMPLE)}</code></pre>
+</details>""")
+    preview = view.get("preview")
+    if preview is not None:
+        parts.append(_rules_table(
+            "preview", "Result of the try", preview,
+            empty="The inbox is empty: nothing to try the rules on.", when=False,
+        ))
+    recent = watch.get("recent") or []
+    parts.append(_rules_table(
+        "recent", "Sorted lately", recent,
+        empty="Nothing sorted since the gateway started.", when=True,
+    ))
+    return '<div class="panel">' + "\n".join(parts) + "</div>"
+
+
+def _rules_table(ident: str, title: str, rows: list[dict[str, Any]], *, empty: str,
+                 when: bool) -> str:
+    heading = f'<h3 class="panel-title" id="{esc(ident)}">{esc(title)}</h3>'
+    if not rows:
+        return f'<div class="rules-list">{heading}<p class="panel-empty">{esc(empty)}</p></div>'
+    lines = []
+    for row in rows:
+        result = row["did"]
+        if row.get("missing"):
+            result += (f" (no folder {', '.join(row['missing'])}: it would stay in the inbox)")
+        if row.get("problem"):
+            result += f" ({row['problem']})"
+        cells = ""
+        if when:
+            cells += (f'<td><span class="label">When</span><span data-ts="{esc(row["at"])}">'
+                      f'{esc(_utc(row["at"]))}</span></td>')
+        cells += (
+            f'<td><span class="label">From</span>{esc(row["from"] or "Unknown")}</td>'
+            f'<td><span class="label">Subject</span>{esc(row["subject"] or "(no subject)")}</td>'
+            f'<td><span class="label">Result</span>{esc(result)}</td>'
+        )
+        lines.append(f"<tr>{cells}</tr>")
+    head = ('<th scope="col">When</th>' if when else "") + (
+        '<th scope="col">From</th><th scope="col">Subject</th><th scope="col">Result</th>'
+    )
+    return (
+        f'<div class="rules-list">{heading}<div class="table-wrap"><table class="stack">'
+        f'<thead><tr>{head}</tr></thead><tbody>{"".join(lines)}</tbody></table></div></div>'
+    )
+
+
+def _server_filters(view: dict[str, Any]) -> str:
+    if not view["enabled"]:
+        return (
+            '<div class="panel"><p class="panel-empty">Off. Turn on <strong>Let the agent '
+            "read and change the filters (Sieve)</strong> in the mailbox settings. iCloud and "
+            "Gmail do not offer them.</p></div>"
+        )
     server = (
         f'<span class="mono">{esc(view["server"])}</span>'
         + (f", {esc(view['implementation'])}" if view.get("implementation") else "")
     )
+    lead = (f'<p class="lead">Scripts on {server}. Only the active script runs, on every '
+            "message that arrives.</p>")
     if view["error"]:
-        content = (
-            '<section class="sheet"><p class="status status-error" role="alert">'
-            f'{esc(view["error"])}</p></section>'
+        return lead + (
+            '<div class="panel"><p class="status status-error" role="alert">'
+            f'{esc(view["error"])}</p></div>'
         )
-    elif not view["scripts"]:
-        content = (
-            '<section class="sheet"><p class="muted">No filter script on the server.</p>'
-            "</section>"
+    if not view["scripts"]:
+        return lead + '<div class="panel"><p class="panel-empty">No script on the server.</p></div>'
+    blocks = []
+    if not any(script["active"] for script in view["scripts"]):
+        blocks.append(
+            '<p class="notice notice-warn">No script is active, so none of them runs.</p>'
         )
-    else:
-        blocks = []
-        if not any(script["active"] for script in view["scripts"]):
-            blocks.append(
-                '<p class="notice notice-warn">No script is active, so none of them runs.</p>'
-            )
-        for index, script in enumerate(view["scripts"], start=1):
-            badge = (
-                _badge("Active: it runs", "good") if script["active"] else _badge("Not active", "idle")
-            )
-            text = script["text"].rstrip("\n") or "(empty)"
-            blocks.append(
-                f'<section class="sheet" aria-labelledby="script-{index}">'
-                f'<div class="sheet-head"><h2 id="script-{index}" class="mono">'
-                f'{esc(script["name"])}</h2>{badge}</div>'
-                f'<pre class="script"><code>{esc(text)}</code></pre></section>'
-            )
-        content = "\n".join(blocks)
+    for index, script in enumerate(view["scripts"], start=1):
+        badge = (
+            _badge("Active: it runs", "good") if script["active"] else _badge("Not active", "idle")
+        )
+        text = script["text"].rstrip("\n") or "(empty)"
+        blocks.append(
+            f'<section class="sheet" aria-labelledby="script-{index}">'
+            f'<div class="sheet-head"><h3 id="script-{index}" class="mono">'
+            f'{esc(script["name"])}</h3>{badge}</div>'
+            f'<pre class="script"><code>{esc(text)}</code></pre></section>'
+        )
     extensions = (
         f'<p class="muted">Extensions this server knows: '
         f'<span class="mono">{esc(view["extensions"])}</span></p>'
         if view.get("extensions")
         else ""
     )
-    body = f"""
-{_header("Filters", settings, trail=trail)}
-<p class="lead">Filter scripts (Sieve) of {esc(view["address"])} on {server}. Only the
-  active script runs, on every message that arrives.</p>
-{content}
-{extensions}
-"""
-    return page(body, title=f"Filters of {view['address']}", email=email, current="connectors")
+    return lead + "\n".join(blocks) + extensions

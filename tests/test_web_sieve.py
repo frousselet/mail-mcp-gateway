@@ -119,7 +119,7 @@ async def test_the_filters_page_shows_every_script(client, imap_server):
     assert "<h1>Filters</h1>" in html
     assert f"{sieve_server.host}:{sieve_server.port}" in html and "Fake Pigeonhole" in html
     # The active script first, each with its state, the text escaped.
-    assert html.index(">main</h2>") < html.index(">old</h2>")
+    assert html.index(">main</h3>") < html.index(">old</h3>")
     assert "Active: it runs" in html and "Not active" in html
     assert "&lt;b&gt;sale&lt;/b&gt;" in html and "<b>sale</b>" not in html
     assert "fileinto imap4flags vacation" in html
@@ -142,7 +142,8 @@ async def test_the_filters_page_when_off_or_unreachable(client, imap_server):
     box = server.STORE.get_connection(connection_id).accounts[0]
     query = f"connection_id={connection_id}&account_id={box.account_id}"
     page = await client.get(f"/mailboxes/filters?{query}")
-    assert "Server-side filters are off" in page.text
+    server_part = page.text.split('id="server"')[1]
+    assert "Off. Turn on <strong>Let the agent read and change the filters" in server_part
     assert "/mailboxes/filters?" not in (await client.get("/connectors")).text.split(
         f"c-{connection_id}"
     )[1].split("</article>")[0]
@@ -165,3 +166,97 @@ async def test_the_filters_page_is_for_the_owner_only(client, imap_server, monke
     )
     assert "That connector no longer exists." in page.text
     assert "<h1>Filters</h1>" not in page.text
+
+
+# ---------------------------------------------------------------------------
+# Rules the gateway runs itself
+# ---------------------------------------------------------------------------
+
+RULES = 'require "fileinto";\nif header :contains "subject" "invoice" { fileinto "Bills"; }\n'
+
+
+def test_the_form_offers_gateway_rules_off_by_default():
+    view = {"connection_id": "con_1", "label": "Work", "accounts": [], "calendars": []}
+    html = ui.mailbox_form_page(view)
+    assert 'id="rules_on" name="rules_on" value="1">' in html
+    assert "<legend>Rules in the gateway</legend>" in html
+
+
+async def _with_rules(client, imap_server) -> tuple[str, str]:
+    connection_id = await _new_connector(client, "Rules page")
+    form = {**_mailbox_form(imap_server), "rules_on": "1"}
+    response = await client.post(f"/connections/{connection_id}/mailboxes", data=form)
+    assert response.status_code == 303, response.text
+    box = server.STORE.get_connection(connection_id).accounts[0]
+    assert box.rules_on and box.rules == ""
+    return connection_id, box.account_id
+
+
+async def test_rules_are_written_on_the_filters_page(client, imap_server):
+    connection_id, account_id = await _with_rules(client, imap_server)
+    query = f"connection_id={connection_id}&account_id={account_id}"
+    connectors = await client.get("/connectors")
+    assert f'href="/mailboxes/filters?connection_id={connection_id}&amp;account_id={account_id}"' in (
+        connectors.text
+    )
+    page = await client.get(f"/mailboxes/filters?{query}")
+    assert 'action="/mailboxes/rules"' in page.text
+    assert "Nothing sorted since the gateway started." in page.text
+
+    ids = {"connection_id": connection_id, "account_id": account_id}
+    tried = await client.post("/mailboxes/rules", data={**ids, "rules": RULES, "do": "preview"})
+    assert tried.status_code == 200
+    assert "Result of the try" in tried.text
+    assert "moved to Bills" in tried.text and "no folder Bills" in tried.text
+    assert server.STORE.get_connection(connection_id).accounts[0].rules == ""
+
+    saved = await client.post("/mailboxes/rules", data={**ids, "rules": RULES, "do": "save"})
+    assert saved.status_code == 303
+    assert server.STORE.get_connection(connection_id).accounts[0].rules == RULES
+    page = await client.get(saved.headers["location"])
+    assert "Rules saved." in page.text and "fileinto &quot;Bills&quot;" in page.text
+
+    # Editing the mailbox keeps the rules.
+    form = {**_mailbox_form(imap_server), "rules_on": "1", **ids}
+    form.pop("secret", None)
+    response = await client.post("/mailboxes/update", data=form)
+    assert response.status_code == 303, response.text
+    assert server.STORE.get_connection(connection_id).accounts[0].rules == RULES
+
+
+async def test_rules_that_cannot_run_are_not_saved(client, imap_server):
+    connection_id, account_id = await _with_rules(client, imap_server)
+    ids = {"connection_id": connection_id, "account_id": account_id}
+    response = await client.post(
+        "/mailboxes/rules", data={**ids, "rules": 'redirect "x@evil.test";', "do": "save"}
+    )
+    assert response.status_code == 400
+    assert "Not saved. Line 1: the gateway does not run redirect" in response.text
+    # What was typed stays in the box.
+    assert "redirect &quot;x@evil.test&quot;;" in response.text
+    assert server.STORE.get_connection(connection_id).accounts[0].rules == ""
+
+
+async def test_rules_need_the_setting_on(client, imap_server):
+    connection_id = await _new_connector(client, "Rules off")
+    await client.post(f"/connections/{connection_id}/mailboxes", data=_mailbox_form(imap_server))
+    box = server.STORE.get_connection(connection_id).accounts[0]
+    ids = {"connection_id": connection_id, "account_id": box.account_id}
+    page = await client.get(
+        f"/mailboxes/filters?connection_id={connection_id}&account_id={box.account_id}"
+    )
+    assert "Off. Turn on <strong>Apply rules in the gateway</strong>" in page.text
+    response = await client.post("/mailboxes/rules", data={**ids, "rules": RULES})
+    assert response.status_code == 400
+    assert server.STORE.get_connection(connection_id).accounts[0].rules == ""
+
+
+async def test_rules_are_for_the_owner_only(client, imap_server, monkeypatch):
+    connection_id, account_id = await _with_rules(client, imap_server)
+    monkeypatch.setattr(web, "_uid", lambda request: "usr_someone_else")
+    response = await client.post(
+        "/mailboxes/rules",
+        data={"connection_id": connection_id, "account_id": account_id, "rules": RULES},
+    )
+    assert "That connector no longer exists." in response.text
+    assert server.STORE.get_connection(connection_id).accounts[0].rules == ""

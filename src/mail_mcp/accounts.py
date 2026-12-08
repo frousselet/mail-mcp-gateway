@@ -117,6 +117,10 @@ class MailAccount:
     sieve_host: str = ""
     sieve_port: int = 4190
     sieve_security: str = SECURITY_STARTTLS
+    # Rules (Sieve) the gateway itself runs on new mail in the inbox, with
+    # IMAP: for services that offer no filters a client can write.
+    rules_on: bool = False
+    rules: str = ""
     timeout: float = 30.0
 
     # Optional overrides; empty means "detect via SPECIAL-USE, then by name".
@@ -192,6 +196,11 @@ class MailAccount:
             raise AccountConfigError(
                 "ManageSieve security must be ssl or starttls: the password must not "
                 "travel in clear."
+            )
+        if self.rules_on and self.read_only:
+            raise AccountConfigError(
+                "The gateway cannot apply rules to a read-only mailbox: rules move and "
+                "flag mail. Choose another access, or turn the rules off."
             )
         if self.sieve and self.auth != AUTH_PASSWORD:
             raise AccountConfigError(
@@ -291,6 +300,7 @@ class MailAccount:
             "index": self.index,
             "index_attachments": self.index_attachments,
             "filters": self.sieve,
+            "rules": self.rules_on,
             "settings_source": self.settings_source,
         }
 

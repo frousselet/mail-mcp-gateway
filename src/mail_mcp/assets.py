@@ -705,6 +705,12 @@ pre.script code {
   display: block; background: none; border: 0; padding: 0;
   font-size: var(--t-sm); color: var(--ink); overflow-wrap: anywhere;
 }
+.field textarea { resize: vertical; min-height: 10rem; line-height: var(--lh); tab-size: 4; }
+.rules-list { margin-top: var(--s6); }
+.rules-form .actions { margin-top: var(--s3); }
+.rules-help { margin: var(--s4) 0; }
+.rules-help summary { cursor: pointer; font-weight: 700; }
+.rules-help p { margin-top: var(--s3); }
 
 /* ---------------------------------------------------------------- admin */
 .facts {
