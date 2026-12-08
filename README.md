@@ -35,7 +35,7 @@ them.
 | `list_messages`    | The most recent messages in a folder, newest first              |
 | `search_messages`  | Search by sender, recipient, subject, body, date, flags, size   |
 | `search_fulltext`  | Search the gateway's own index: every folder, accents ignored   |
-| `search_semantic`  | Search the same index by meaning, in any language, with a local model |
+| `search_semantic`  | Search the same index by meaning, with a local model             |
 | `search_spam`      | Search Junk in the same index, or list its newest messages      |
 | `search_trash`     | Search Trash in the same index, or list its newest messages     |
 | `get_message`      | Read one message in full, with its attachment list              |
@@ -384,9 +384,14 @@ are kept for it, in memory.
 
 `search_fulltext` finds the words of a query. Tick **Search by meaning too** on
 an indexed mailbox (off by default) and `search_semantic` also finds messages
-by what they are about, whatever their words and in any language: "retard
-d'avion" finds "Your flight has been delayed", "ramassage des vieux meubles" a
-notice about bulky waste collection.
+by what they are about, whatever their words: "facture EDF à payer" finds
+"Votre facture d'électricité de novembre est disponible", "réunion des
+copropriétaires" a reminder of the co-owners' general meeting.
+
+Write the query in the language of the messages you are looking for. Across
+languages the model is weaker: among 14 test messages, "retard d'avion" put a
+French message about a late train first and "Your flight has been delayed"
+fourth, where "flight delayed" put it first.
 
 - **The model**: [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
   (MIT licence, multilingual, French included), in the ONNX conversion
