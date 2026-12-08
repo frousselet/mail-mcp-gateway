@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import difflib
 import json
 import logging
 import os
+import re
 import sys
 import time
 from datetime import time as dtime
@@ -64,6 +66,14 @@ from mail_mcp.fulltext import QueryError
 from mail_mcp.imap_client import ImapClient, ImapError, Outcome
 from mail_mcp.message import parse_headers, parse_message, truncate
 from mail_mcp.search import SearchError, build_criteria, describe, parse_day
+from mail_mcp.sieve import (
+    ACTION_MEANINGS,
+    MAX_SCRIPT_BYTES,
+    SieveClient,
+    SieveError,
+    check_name,
+    refused_actions,
+)
 from mail_mcp.smtp_client import SmtpError
 
 logging.basicConfig(
@@ -106,7 +116,11 @@ INSTRUCTIONS = (
     "`respond_to_event`.\n"
     "Contacts, reading: `search_contacts`, `get_contact` (every address book of "
     "the connection at once). Look a person up there before searching the mail "
-    "for their address.\n\n"
+    "for their address.\n"
+    "Filters on the mail server (Sieve, for the mailboxes `list_accounts` marks "
+    "with filters): `list_filters`, `get_filter`, `set_filter`, `delete_filter`. "
+    "A filter acts on every message that arrives, unseen: show the user the "
+    "change with `set_filter(dry_run=true)` before saving it.\n\n"
     "Messages are identified by their IMAP UID **within a folder**, so pass the "
     "same `folder` you listed them from. UIDs are stable, but they are not "
     "shared between folders: after a move, list again to get the new UID. "
@@ -556,7 +570,7 @@ async def _find_event(client: CalDavClient, uid: str, calendar: str | None):
 
 def _handle(error: Exception) -> str:
     """Turn an internal error into the text the agent sees, and log it."""
-    if isinstance(error, (ImapError, SmtpError, CalDavError, CardDavError)):
+    if isinstance(error, (ImapError, SmtpError, CalDavError, CardDavError, SieveError)):
         message = f"Error: {error.message} {error.detail}".strip()
     elif isinstance(
         error,
@@ -2189,6 +2203,281 @@ async def create_folder(name: str, account: str | None = None) -> str:
     except Exception as e:
         return _handle(e)
 
+
+
+# ---------------------------------------------------------------------------
+# Tools: filters on the mail server (Sieve, over ManageSieve)
+# ---------------------------------------------------------------------------
+
+
+def _filters_account(selector: str | None) -> MailAccount:
+    """The mailbox a filter call is about, if its owner turned filters on."""
+    account = _current_account_set().resolve(selector)
+    activity.note_account(account.address)
+    if not account.sieve:
+        raise ToolError(
+            f"Server-side filters are off for {account.address}. The owner can turn "
+            "them on in the mailbox's settings in the web UI, if the mail service "
+            "offers ManageSieve (iCloud and Gmail do not)."
+        )
+    return account
+
+
+async def _with_sieve(account: MailAccount, work: Any) -> Any:
+    """Run ``work(client)`` in one ManageSieve session, off the event loop."""
+
+    def run() -> Any:
+        with SieveClient(account) as client:
+            return work(client)
+
+    return await asyncio.to_thread(run)
+
+
+def _fenced(text: str, language: str = "") -> str:
+    """A Markdown code block that no run of backticks in ``text`` can close."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{text.rstrip()}\n{fence}"
+
+
+def _script_diff(previous: str, script: str) -> str:
+    lines = list(
+        difflib.unified_diff(
+            previous.splitlines(), script.splitlines(), "before", "after", lineterm="", n=2
+        )
+    )
+    return _fenced("\n".join(lines), "diff") if lines else "No change."
+
+
+@mcp.tool(annotations=READ)
+async def list_filters(account: str | None = None) -> str:
+    """List the filter scripts (Sieve) on the mail server, and which one runs.
+
+    Only one script is active at a time: the server runs it on every message
+    that arrives. Read one with get_filter.
+
+    Args:
+        account: Which mailbox to look at (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+
+        def work(client: SieveClient) -> tuple[list[Any], str, str]:
+            return (
+                client.list_scripts(),
+                client.capabilities.get("SIEVE", ""),
+                client.capabilities.get("IMPLEMENTATION", ""),
+            )
+
+        scripts, extensions, implementation = await _with_sieve(mailbox, work)
+        host = mailbox.sieve_host or mailbox.imap_host
+        lines = [f"Filter scripts of {mailbox.address} ({host}): {len(scripts)}"]
+        if implementation:
+            lines[0] += f", server {implementation}"
+        lines.append("")
+        for script in scripts:
+            lines.append(f"- `{script.name}`" + (" (active: it runs)" if script.active else ""))
+        if not scripts:
+            lines.append("No script yet: nothing filters the mail on the server.")
+        elif not any(script.active for script in scripts):
+            lines.append("")
+            lines.append("No script is active, so none of them runs.")
+        if extensions:
+            lines += ["", f"Extensions the server knows (for `require`): {extensions}"]
+        return "\n".join(lines)
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def get_filter(name: str | None = None, account: str | None = None) -> str:
+    """Read a filter script (Sieve) from the mail server.
+
+    Args:
+        name: The script, as list_filters shows it. Omit it for the active one.
+        account: Which mailbox to look at (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+
+        def work(client: SieveClient) -> tuple[str, bool, str]:
+            scripts = client.list_scripts()
+            if name:
+                wanted = check_name(name)
+                found = next((s for s in scripts if s.name == wanted), None)
+                if found is None:
+                    known = ", ".join(f"`{s.name}`" for s in scripts) or "none"
+                    raise ToolError(f"No filter script named {wanted!r}. Scripts: {known}.")
+            else:
+                found = next((s for s in scripts if s.active), None)
+                if found is None:
+                    raise ToolError(
+                        f"No script is active on {mailbox.address}. Pass the name of "
+                        "one that list_filters shows."
+                    )
+            return found.name, found.active, client.get_script(found.name)
+
+        script_name, active, text = await _with_sieve(mailbox, work)
+        state = "active: it runs on every message that arrives" if active else "not active"
+        return "\n".join(
+            [
+                f"Filter script `{script_name}` of {mailbox.address} ({state}):",
+                "",
+                _fenced(text, "sieve"),
+            ]
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def set_filter(
+    name: str,
+    script: str,
+    activate: bool = False,
+    dry_run: bool = False,
+    account: str | None = None,
+) -> str:
+    """Write a filter script (Sieve, RFC 5228) on the mail server.
+
+    The whole script is replaced: read it with get_filter, change it, and send
+    it back complete. The server checks it before anything is saved. A script
+    may file, copy, flag and stop (fileinto, keep, addflag, stop...), each
+    extension named in `require`. Rules that forward, answer, bounce, discard
+    or hand mail to a program (redirect, vacation, notify, report, reject,
+    ereject, discard, pipe, filter, execute) are refused, except those the
+    script on the server already holds, kept exactly as they are.
+
+    Example:
+        require ["fileinto"];
+        if header :contains "list-id" "newsletter.example.com" {
+            fileinto "Newsletters";
+            stop;
+        }
+
+    Args:
+        name: The script's name. An existing name replaces that script.
+        script: The complete script.
+        activate: Make it the active script. Only one runs: the script active
+            before stops running.
+        dry_run: Check the script and show the change, and save nothing.
+        account: Which mailbox to act on (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+        _ensure_writable(mailbox, "changing its filters")
+        wanted = check_name(name)
+        if not script.strip():
+            raise ToolError("The script is empty. To remove a script, use delete_filter.")
+        if len(script.encode("utf-8")) > MAX_SCRIPT_BYTES:
+            raise ToolError(
+                f"The script is longer than {MAX_SCRIPT_BYTES // 1024} KB, which this "
+                "gateway does not send."
+            )
+
+        def work(client: SieveClient) -> tuple[str, bool, str, bool]:
+            scripts = client.list_scripts()
+            existing = next((s for s in scripts if s.name == wanted), None)
+            previous = client.get_script(wanted) if existing else ""
+            active = next((s.name for s in scripts if s.active), "")
+            refused = refused_actions(script, previous)
+            if refused:
+                what = "; ".join(f"{a} ({ACTION_MEANINGS[a]})" for a in refused)
+                raise _denied(
+                    f"Nothing was saved: the agent may not set up rules that use {what}. "
+                    "A filter runs on every message that arrives, so such a rule could "
+                    "send the mail away or lose it unseen. The owner can write it in "
+                    "their webmail. Rules of this kind already in the script may stay, "
+                    "unchanged."
+                )
+            problem = client.check_script(script)
+            if problem:
+                raise ToolError(f"The server refused the script, and nothing was saved: {problem}")
+            if not dry_run:
+                client.put_script(wanted, script)
+                if activate and active != wanted:
+                    client.set_active(wanted)
+            return previous, existing is not None, active, problem is not None
+
+        previous, existed, active, checked = await _with_sieve(mailbox, work)
+        runs = active == wanted or activate
+        if dry_run:
+            verdict = (
+                "The server accepts this script"
+                if checked
+                else "This server cannot check a script without saving it (no CHECKSCRIPT), "
+                "so it will check it when it is saved"
+            )
+            head = f"Dry run: nothing was saved. {verdict}; `{wanted}` would be "
+        else:
+            head = f"Saved the filter script `{wanted}` on {mailbox.address}; it was "
+        lines = [head + ("replaced." if existed else "created.")]
+        if runs:
+            verb = "would apply" if dry_run else "applies"
+            lines.append(f"It is the active script: it {verb} to mail arriving from now on.")
+            if activate and active and active != wanted:
+                lines.append(
+                    f"`{active}` {'would stop' if dry_run else 'stopped'} running: only one "
+                    "script is active at a time."
+                )
+        else:
+            lines.append(
+                "It is not active, so it does not run. Pass activate=true to make it "
+                "the active script."
+            )
+        lines += ["", "Changes:", _script_diff(previous, script)]
+        if previous and not dry_run:
+            lines += [
+                "",
+                "The previous version, to put it back with set_filter if needed:",
+                _fenced(previous, "sieve"),
+            ]
+        return "\n".join(lines)
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def delete_filter(name: str, dry_run: bool = False, account: str | None = None) -> str:
+    """Delete a filter script from the mail server. The active script cannot be deleted.
+
+    Args:
+        name: The script, as list_filters shows it.
+        dry_run: Show the script that would be deleted, and delete nothing.
+        account: Which mailbox to act on (address, label or id).
+    """
+    try:
+        mailbox = _filters_account(account)
+        _ensure_writable(mailbox, "deleting its filters")
+        wanted = check_name(name)
+
+        def work(client: SieveClient) -> str:
+            scripts = client.list_scripts()
+            found = next((s for s in scripts if s.name == wanted), None)
+            if found is None:
+                known = ", ".join(f"`{s.name}`" for s in scripts) or "none"
+                raise ToolError(f"No filter script named {wanted!r}. Scripts: {known}.")
+            if found.active:
+                raise ToolError(
+                    f"`{wanted}` is the active script, so it cannot be deleted. Make "
+                    "another script active first (set_filter with activate=true)."
+                )
+            text = client.get_script(wanted)
+            if not dry_run:
+                client.delete_script(wanted)
+            return text
+
+        text = await _with_sieve(mailbox, work)
+        head = (
+            f"Dry run: nothing was deleted. `{wanted}` ({mailbox.address}) would be "
+            "deleted; it is not active, so it does not run. Its content:"
+            if dry_run
+            else f"Deleted the filter script `{wanted}` from {mailbox.address}. Its "
+            "content, to write it again with set_filter if needed:"
+        )
+        return "\n".join([head, "", _fenced(text, "sieve")])
+    except Exception as e:
+        return _handle(e)
 
 
 # ---------------------------------------------------------------------------
