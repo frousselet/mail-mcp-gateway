@@ -145,8 +145,7 @@ async def test_search_by_meaning_is_ticked_computed_and_shown(monkeypatch, clien
         await asyncio.sleep(0.05)
     assert not web.THEMES.pending([box.account_id])
     home = await client.get("/")
-    # (how many of the three fall in the last 12 weeks depends on today)
-    assert re.search(r"Too few messages: [0-3] in 12 weeks, 40 needed\.", home.text)
+    assert "Too few messages: 3, 40 needed." in home.text
 
     edit = await client.get(
         f"/mailboxes/edit?connection_id={connection_id}&account_id={box.account_id}"

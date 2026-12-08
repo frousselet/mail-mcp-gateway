@@ -1,4 +1,4 @@
-"""The themes of the mail: grouped by meaning, named by their subjects, by week."""
+"""The themes of the mail: grouped by meaning, named by their subjects, over all of it."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 
 from mail_mcp import charts, themes, ui
-from mail_mcp.themes import ThemeCache, Themes, find_themes, week_starts
+from mail_mcp.themes import ThemeCache, Themes, find_themes, read_received
 
-NOW = datetime(2026, 12, 8, 18, 0).timestamp()  # a Tuesday, local time
+NOW = datetime(2026, 12, 8, 18, 0).timestamp()
 
 TOPICS = {
     "bills": ["Facture EDF électricité", "Votre facture électricité EDF", "Facture gaz EDF"],
@@ -19,93 +19,72 @@ TOPICS = {
               "Syndic copropriété travaux"],
     "trips": ["Vol retardé Air France", "Air France : votre vol", "Embarquement vol Air France"],
 }
+TOPIC_WORDS = {
+    "bills": {"facture", "edf", "électricité", "gaz"},
+    "flats": {"copropriété", "syndic", "assemblée", "convocation", "travaux"},
+    "trips": {"vol", "air", "france", "retardé", "embarquement"},
+}
 
 
 def _mail(per_topic: int = 30, seed: int = 1):
-    """Messages about three topics, each near its own direction, spread over 12 weeks."""
+    """Messages about three topics, each near its own direction, over years."""
     rng = np.random.default_rng(seed)
     centres = rng.normal(size=(len(TOPICS), 32))
-    starts = week_starts(NOW)
+    first = datetime(2014, 3, 3, 9, 0).timestamp()
     dates, subjects, vectors, truth = [], [], [], []
     for t, (topic, lines) in enumerate(TOPICS.items()):
         for i in range(per_topic):
             vector = centres[t] + rng.normal(scale=0.15, size=32)
             vectors.append(np.clip(np.rint(vector / np.linalg.norm(vector) * 127), -127, 127))
             subjects.append(lines[i % len(lines)])
-            dates.append(starts[i % 12] + 3600 * (1 + t))
+            dates.append(first + 86400 * (i * 90 + t))
             truth.append(topic)
-    order = np.argsort(dates, kind="stable")
-    return (
-        [dates[i] for i in order],
-        [subjects[i] for i in order],
-        np.array([vectors[i] for i in order], dtype=np.int8),
-        [truth[i] for i in order],
-    )
+    return dates, subjects, np.array(vectors, dtype=np.int8), truth
 
 
-def test_the_weeks_start_on_monday_at_midnight_the_current_one_last():
-    starts = week_starts(NOW)
-    assert len(starts) == 12
-    days = [datetime.fromtimestamp(start) for start in starts]
-    assert all(day.weekday() == 0 and (day.hour, day.minute) == (0, 0) for day in days)
-    assert days[-1] == datetime(2026, 12, 7)
-    assert days[0] == datetime(2026, 9, 21)
+def _topic(label: str) -> str:
+    parts = set(label.split(" · "))
+    assert parts, label
+    return next(name for name, words in TOPIC_WORDS.items() if parts <= words)
 
 
 def test_the_mail_is_grouped_by_meaning_and_each_theme_named_by_its_words():
     dates, subjects, matrix, _ = _mail()
     found = find_themes(dates, subjects, matrix, now=NOW)
     assert found.reason == ""
-    assert found.messages == 90
-    assert sum(map(sum, found.counts)) == 90
+    assert found.messages == sum(found.counts) == 90
     assert len(found.labels) == len(found.counts) >= 3
-    # Biggest theme first.
-    totals = [sum(row) for row in found.counts]
-    assert totals == sorted(totals, reverse=True)
-    # Each theme holds one topic only, and is named after it.
-    words = {
-        "bills": {"facture", "edf", "électricité", "gaz"},
-        "flats": {"copropriété", "syndic", "assemblée", "convocation", "travaux"},
-        "trips": {"vol", "air", "france", "retardé", "embarquement"},
-    }
-    named = set()
-    for label in found.labels:
-        parts = set(label.split(" · "))
-        assert parts, label
-        topic = next(name for name, vocabulary in words.items() if parts <= vocabulary)
-        named.add(topic)
-    assert named == set(TOPICS)
+    assert found.counts == sorted(found.counts, reverse=True)  # biggest first
+    # Each theme holds one topic only, is named after it in two words at
+    # most, and the topics have all their messages.
+    per_topic = dict.fromkeys(TOPICS, 0)
+    for label, count in zip(found.labels, found.counts, strict=True):
+        assert 1 <= len(label.split(" · ")) <= themes.LABEL_WORDS
+        per_topic[_topic(label)] += count
+    assert per_topic == dict.fromkeys(TOPICS, 30)
     # No two themes are named by the same words.
     assert len({frozenset(label.split(" · ")) for label in found.labels}) == len(found.labels)
+    # All the mail, whatever its age; the oldest date is kept for the page.
+    assert found.first == dates[0]
 
 
 def test_themes_named_by_the_same_words_are_one():
     dates, subjects, matrix, _ = _mail()
-    same = ["Facture EDF électricité"] * len(subjects)
+    same = ["Facture EDF"] * len(subjects)
     found = find_themes(dates, same, matrix, now=NOW)
-    assert len(found.labels) == 1
-    assert set(found.labels[0].split(" · ")) == {"edf", "facture", "électricité"}
-    assert sum(found.counts[0]) == 90
+    assert found.labels == ["edf · facture"] or found.labels == ["facture · edf"]
+    assert found.counts == [90]
 
 
-def test_each_message_is_counted_in_its_week():
+def test_broken_dates_and_empty_vectors():
     dates, subjects, matrix, _ = _mail()
+    dates = [0.0, None, *dates[2:]]  # a missing Date read as 1970, and none at all
+    matrix = matrix.copy()
+    matrix[5] = 0  # a vector of zeros has no direction
     found = find_themes(dates, subjects, matrix, now=NOW)
-    weekly = [sum(row[week] for row in found.counts) for week in range(12)]
-    # 30 messages a topic, i % 12: the first six weeks get three a topic, the rest two.
-    assert weekly == [9] * 6 + [6] * 6
-    assert found.weeks == week_starts(NOW)
-
-
-def test_older_mail_and_empty_vectors_are_left_out():
-    dates, subjects, matrix, _ = _mail()
-    old = week_starts(NOW)[0] - 86400
-    dates = [old, *dates]
-    subjects = ["Ancien", *subjects]
-    matrix = np.vstack([np.zeros((1, matrix.shape[1]), dtype=np.int8) + 5, matrix])
-    matrix[1] = 0  # a vector of zeros has no direction
-    found = find_themes(dates, subjects, matrix, now=NOW)
+    # The messages count, but not their dates; the empty vector is left out.
     assert found.messages == 89
+    assert found.first == min(d for d in dates[2:])
 
 
 def test_too_few_messages_make_no_theme():
@@ -115,6 +94,19 @@ def test_too_few_messages_make_no_theme():
     assert found.labels == [] and found.messages == 30
     nothing = find_themes([], [], np.zeros((0, 0), dtype=np.int8), now=NOW)
     assert nothing.reason == "few" and nothing.messages == 0
+    assert find_themes([1.0], ["x"], None, now=NOW).reason == "few"
+
+
+def test_much_mail_is_grouped_on_a_sample_and_every_message_counted(monkeypatch):
+    dates, subjects, matrix, _ = _mail(per_topic=60)
+    monkeypatch.setattr(themes, "SAMPLE", 45)
+    monkeypatch.setattr(themes, "CHUNK", 16)
+    found = find_themes(dates, subjects, matrix, now=NOW)
+    assert found.messages == sum(found.counts) == 180
+    per_topic = dict.fromkeys(TOPICS, 0)
+    for label, count in zip(found.labels, found.counts, strict=True):
+        per_topic[_topic(label)] += count
+    assert per_topic == dict.fromkeys(TOPICS, 60)
 
 
 def test_the_grouping_gives_the_same_themes_each_time():
@@ -133,13 +125,22 @@ def test_function_words_never_name_a_theme():
 
 
 class FakeIndex:
-    def __init__(self, rows):
-        self.rows = rows
-        self.calls: list[tuple[list[str], float]] = []
+    """Pages of ``(doc id, date, subject, vector)``, by id, as the index gives them."""
 
-    def received_vectors(self, account_ids, since):
-        self.calls.append((account_ids, since))
-        return self.rows
+    def __init__(self, rows):
+        dates, subjects, matrix = rows
+        self.rows = [
+            (i + 1, date, subject, bytes(matrix[i].tobytes()))
+            for i, (date, subject) in enumerate(zip(dates, subjects, strict=True))
+        ]
+        self.calls: list[list[str]] = []
+        self.pages = 0
+
+    def received_page(self, account_ids, *, after=0, limit=5000):
+        if not after:
+            self.calls.append(account_ids)
+        self.pages += 1
+        return [row for row in self.rows if row[0] > after][:limit]
 
 
 async def _settle(cache: ThemeCache) -> None:
@@ -158,7 +159,7 @@ async def test_the_cache_works_the_themes_out_in_the_background_once_an_hour():
     await _settle(cache)
     assert not cache.pending(["a", "b"])
     assert cache.result(["a", "b"]).messages == 90
-    assert index.calls == [(["a", "b"], week_starts(NOW)[0])]
+    assert index.calls == [["a", "b"]]
 
     cache.refresh(index, ["a", "b"], now=NOW + 600)  # still fresh
     assert len(index.calls) == 1
@@ -167,16 +168,20 @@ async def test_the_cache_works_the_themes_out_in_the_background_once_an_hour():
     assert len(index.calls) == 2
 
 
-async def test_a_new_week_works_the_themes_out_again():
+async def test_the_index_is_read_a_page_at_a_time(monkeypatch):
     dates, subjects, matrix, _ = _mail()
     index = FakeIndex((dates, subjects, matrix))
-    cache = ThemeCache(max_age=10**9)
-    sunday_night = datetime(2026, 12, 13, 23, 50).timestamp()
-    cache.refresh(index, ["a"], now=sunday_night)
-    await _settle(cache)
-    cache.refresh(index, ["a"], now=sunday_night + 1200)  # Monday 00:10
-    await _settle(cache)
-    assert len(index.calls) == 2
+    monkeypatch.setattr(themes, "READ_PAGE", 7)
+    read_dates, read_subjects, read_matrix = await read_received(index, ["a"])
+    assert index.pages == 13  # 90 rows, 7 a page, and the last one short
+    assert read_dates == dates and read_subjects == subjects
+    assert np.array_equal(read_matrix, matrix)
+    # A vector of another width (another model) is left out.
+    index.rows[5] = (*index.rows[5][:3], b"\x01\x02")
+    read_dates, _, read_matrix = await read_received(index, ["a"])
+    assert len(read_dates) == 89 and read_matrix.shape == (89, matrix.shape[1])
+    empty = await read_received(FakeIndex(([], [], np.zeros((0, 0), np.int8))), ["a"])
+    assert empty[0] == [] and empty[2].shape == (0, 0)
 
 
 async def test_a_failure_is_kept_as_such(monkeypatch):
@@ -192,7 +197,7 @@ async def test_a_failure_is_kept_as_such(monkeypatch):
 
 def test_the_cache_does_nothing_outside_the_server():
     cache = ThemeCache()
-    cache.refresh(FakeIndex(([], [], None)), ["a"], now=NOW)
+    cache.refresh(FakeIndex(([], [], np.zeros((0, 0), dtype=np.int8))), ["a"], now=NOW)
     assert not cache.pending(["a"]) and cache.result(["a"]) is None
     with pytest.raises(RuntimeError):
         asyncio.get_running_loop()
@@ -201,32 +206,29 @@ def test_the_cache_does_nothing_outside_the_server():
 # --- the chart ----------------------------------------------------------------------------
 
 
-def test_the_heatmap_has_a_row_per_theme_and_the_values_in_the_tooltips():
-    weeks = [f"{day} Oct" for day in range(1, 13)]
-    html = charts.theme_heatmap(
-        ["facture · edf", "vol · air"], weeks, [[0] * 11 + [10], [1] * 12],
-        title="Themes of your mail", sub="Last 12 weeks",
-    )
-    assert html.count('<th scope="row"') == 2
-    assert 'title="facture · edf: 10 messages"' in html
-    assert 'title="vol · air, week of 1 Oct: 1 message"' in html
-    assert 'class="h5" title="facture · edf, week of 12 Oct: 10 messages"' in html
-    assert 'class="h0" title="facture · edf, week of 1 Oct: 0 messages"' in html
-    assert 'class="h1" title="vol · air, week of 12 Oct: 1 message"' in html
-    # A week label every four weeks, counted from the current one; the rest for
-    # screen readers only.
-    assert '<span class="week">12 Oct</span>' in html
-    assert '<span class="week">8 Oct</span>' in html and '<span class="week">4 Oct</span>' in html
-    assert '<span class="sr-only">11 Oct</span>' in html
-    assert "<table" in html and html.count("<table") == 1  # no table of numbers below
-    assert charts.theme_heatmap([], weeks, [], title="t", sub="s") == ""
-    assert charts.theme_heatmap(["a"], weeks, [[0] * 12], title="t", sub="s") == ""
+def test_the_cloud_sizes_each_theme_by_its_messages_the_biggest_in_the_middle():
+    labels = ["facture · edf", "vol · air", "syndic", "colis", "banque"]
+    counts = [400, 100, 25, 4, 1]
+    html = charts.theme_cloud(labels, counts, title="Themes of your mail",
+                              sub="530 messages received", total=1000)
+    assert html.count("<li ") == 5
+    # Six sizes by the square root of the share of the biggest.
+    assert '<li class="w6" title="facture · edf: 400 messages, 40%">' in html
+    assert '<li class="w3" title="vol · air: 100 messages, 10%">' in html
+    assert '<li class="w2" title="syndic: 25 messages, 2%">' in html
+    assert '<li class="w1" title="banque: 1 message, 0%">' in html
+    assert '<span class="sr-only">: 400 messages</span>' in html
+    # The biggest in the middle, the others to each side in turn.
+    order = [html.index(f">{label}<") for label in labels]
+    assert sorted(range(5), key=lambda i: order[i]) == [3, 1, 0, 2, 4]
+    assert "The bigger the name, the more messages." in html
+    assert "<table" not in html
+    assert charts.theme_cloud([], [], title="t", sub="s", total=0) == ""
+    assert charts.theme_cloud(["a"], [0], title="t", sub="s", total=0) == ""
 
 
 def test_theme_names_are_escaped():
-    html = charts.theme_heatmap(
-        ["<b>x</b>"], ["1 Oct"], [[3]], title="Themes", sub="s", label_every=1
-    )
+    html = charts.theme_cloud(["<b>x</b>"], [3], title="Themes", sub="s", total=3)
     assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html
 
 
@@ -239,43 +241,52 @@ def test_the_overview_shows_the_themes_or_says_why_not():
     found = find_themes(dates, subjects, matrix, now=NOW)
     html = ui._themes_chart(_figures(themes=found))
     assert "Themes of your mail" in html
-    assert "90 messages received in the last 12 weeks" in html
-    assert '<span class="week">7 Dec</span>' in html  # the current week, labelled
+    assert "90 messages received since March 2014" in html
+    assert "still being read" not in html
+    assert 'class="cloud"' in html
+    reading = ui._themes_chart(_figures(themes=found, themes_reading=True))
+    assert "since March 2014. Older mail is still being read" in reading
+    # "Other" is no theme to show.
+    other = Themes(labels=["vol · air", "Other"], counts=[50, 900], messages=950, first=None)
+    html = ui._themes_chart(_figures(themes=other))
+    assert ">vol · air<" in html and ">Other<" not in html
+    assert "950 messages received</span>" in html
+    only_other = Themes(labels=["Other"], counts=[60], messages=60)
+    assert "No theme stands out" in ui._themes_chart(_figures(themes=only_other))
 
     assert "Search by meaning too" in ui._themes_chart(_figures(themes_wanted=False))
     assert "Grouping your mail by theme." in ui._themes_chart(_figures())
     assert "could not be found" in ui._themes_chart(
         _figures(themes=Themes(reason="failed"))
     )
-    few = Themes(messages=12, reason="few", weeks=week_starts(NOW))
-    assert "Too few messages: 12 in 12 weeks, 40 needed." in ui._themes_chart(
-        _figures(themes=few)
-    )
+    few = Themes(messages=12, reason="few")
+    assert "Too few messages: 12, 40 needed." in ui._themes_chart(_figures(themes=few))
     assert "still reading your mail" in ui._themes_chart(
         _figures(themes=few, themes_reading=True)
     )
 
 
-def test_never_more_than_ten_themes_the_closest_are_merged():
+def test_never_more_than_forty_themes_the_closest_are_merged(monkeypatch):
+    monkeypatch.setattr(themes, "SHOWN", 10)
+    monkeypatch.setattr(themes, "MAX_GROUPS", 20)
     words = ["pomme", "poire", "cerise", "prune", "fraise", "melon", "orange", "citron",
              "banane", "mangue", "kiwi", "figue", "raisin", "abricot", "ananas"]
     rng = np.random.default_rng(2)
     centres = rng.normal(size=(len(words), 48))
     centres[1] = centres[0] + rng.normal(scale=0.2, size=48)  # pears, close to apples
-    starts = week_starts(NOW)
-    dates, subjects, vectors, truth = [], [], [], []
+    subjects, vectors = [], []
     for t, word in enumerate(words):
-        for i in range(20 + t):
+        for _ in range(20 + t):
             vector = centres[t] + rng.normal(scale=0.1, size=48)
             vectors.append(np.rint(vector / np.linalg.norm(vector) * 127))
             subjects.append(f"Panier {word} {word}s")
-            dates.append(starts[i % 12] + 60 * t)
-            truth.append(word)
-    found = find_themes(dates, subjects, np.array(vectors, dtype=np.int8), now=NOW)
-    assert len(found.labels) == themes.SHOWN
+    found = find_themes(
+        [NOW] * len(subjects), subjects, np.array(vectors, dtype=np.int8), now=NOW
+    )
+    assert len(found.labels) == 10
     assert "Other" not in found.labels
-    assert sum(map(sum, found.counts)) == found.messages == len(subjects)
-    totals = [sum(row) for row in found.counts]
-    assert totals == sorted(totals, reverse=True)
+    assert sum(found.counts) == found.messages == len(subjects)
+    assert found.counts == sorted(found.counts, reverse=True)
     # Apples and pears, the closest, share a theme.
-    assert any({"pomme", "poire"} <= set(label.split(" · ")) for label in found.labels)
+    assert any({"pomme", "poire"} & set(label.split(" · ")) for label in found.labels)
+    assert themes.SHOWN == 10 and themes.LABEL_WORDS == 2

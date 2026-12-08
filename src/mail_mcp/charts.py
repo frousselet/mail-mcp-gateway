@@ -19,6 +19,7 @@ screen readers; the exact value of every mark is in its tooltip.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
@@ -387,52 +388,40 @@ def week_heatmap(
 </figure>"""
 
 
-def theme_heatmap(
+def theme_cloud(
     labels: Sequence[str],
-    weeks: Sequence[str],
-    counts: Sequence[Sequence[int]],
+    counts: Sequence[int],
     *,
     title: str,
     sub: str,
-    label_every: int = 4,
+    total: int,
 ) -> str:
-    """Themes by week, darker where there is more: one row per theme, one
-    column per week (``weeks`` are their labels, such as "6 Oct"). The count
-    of every cell is in its tooltip and for screen readers; the total of a
-    theme is in the tooltip of its name.
+    """Themes as a cloud: the more messages a theme has, the bigger its name
+    (six sizes, by the square root of its share of the biggest, so that the
+    area of a name follows its count), the biggest in the middle. The count
+    and share of each theme of ``total`` are in its tooltip and for screen
+    readers.
     """
-    top = max((value for row in counts for value in row), default=0)
-    if not top or not labels:
+    themes = [(label, count) for label, count in zip(labels, counts, strict=True) if count > 0]
+    if not themes:
         return ""
-    last = len(weeks) - 1
-    head = "".join(
-        f'<th scope="col"><span class="week">{_esc(week)}</span></th>'
-        if (last - i) % label_every == 0
-        else f'<th scope="col"><span class="sr-only">{_esc(week)}</span></th>'
-        for i, week in enumerate(weeks)
-    )
-    body = []
-    for label, row in zip(labels, counts, strict=True):
-        cells = "".join(
-            f'<td class="h{0 if not value else max(1, -(-5 * value // top))}" '
-            f'title="{_esc(label)}, week of {_esc(week)}: {value:,} '
-            f'{"message" if value == 1 else "messages"}">'
-            f'<span class="sr-only">{value:,}</span></td>'
-            for week, value in zip(weeks, row, strict=True)
+    top = max(count for _, count in themes)
+    ranked = sorted(themes, key=lambda theme: -theme[1])
+    # Biggest first in the middle, then one to each side, and so on.
+    before, after = ranked[1::2], ranked[0::2]
+    words = []
+    for label, count in [*reversed(before), *after]:
+        size = max(1, min(6, math.ceil(6 * math.sqrt(count / top))))
+        share = f", {count / total:.0%}" if total else ""
+        words.append(
+            f'<li class="w{size}" title="{_esc(label)}: {count:,} '
+            f'{"message" if count == 1 else "messages"}{share}">{_esc(label)}'
+            f'<span class="sr-only">: {count:,} {"message" if count == 1 else "messages"}'
+            f"</span></li>"
         )
-        total = sum(row)
-        body.append(
-            f'<tr><th scope="row" title="{_esc(label)}: {total:,} '
-            f'{"message" if total == 1 else "messages"}">{_esc(label)}</th>{cells}</tr>'
-        )
-    shades = "".join(f'<span class="h{level}"></span>' for level in range(1, 6))
     return f"""
 <figure class="chart">
   {_caption(title, sub)}
-  <p class="legend"><span class="heat-key" aria-hidden="true">Fewer{shades}More</span></p>
-  <div class="table-wrap"><table class="heat heat-themes">
-    <caption class="sr-only">{_esc(title)}, messages by theme and week</caption>
-    <thead><tr><th scope="col"><span class="sr-only">Theme</span></th>{head}</tr></thead>
-    <tbody>{"".join(body)}</tbody>
-  </table></div>
+  <p class="legend">The bigger the name, the more messages.</p>
+  <ul class="cloud" aria-label="{_esc(title)}">{"".join(words)}</ul>
 </figure>"""

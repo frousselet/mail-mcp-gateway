@@ -1,24 +1,28 @@
-"""The themes of a person's mail, found by meaning, week by week.
+"""The themes of a person's mail, found by meaning, over all of it.
 
-The mail received over the last :data:`WEEKS` weeks is grouped by what it is
-about: the vector of each message (:mod:`mail_mcp.semantic`), with the mean
-of all of them taken away, beside the TF-IDF of the words of its subject,
-weighed alike. Spherical k-means makes up to :data:`MAX_GROUPS` fine groups
-(each message goes to the closest of ``k`` directions, which then move to the
-middle of their messages; the tightest of :data:`TRIES` starts is kept), and
-the closest groups are merged until :data:`SHOWN` themes remain. Each theme
-is named by the words of its subjects that set it apart from the others
-(their frequency in the theme, weighed by how rare they are in the rest:
-class-based TF-IDF); themes named by the same words are one. Nothing is
-chosen in advance, so the names are only as good as the subjects.
+All the mail received is grouped by what it is about: the vector of each
+message (:mod:`mail_mcp.semantic`), with the mean of all of them taken away,
+beside the TF-IDF of the words of its subject, weighed alike. Spherical
+k-means makes up to :data:`MAX_GROUPS` fine groups (each message goes to the
+closest of ``k`` directions, which then move to the middle of their
+messages; the tightest of :data:`TRIES` starts is kept), and the closest
+groups are merged until :data:`SHOWN` themes remain. The groups are made on
+:data:`SAMPLE` messages at most, drawn at random; every message then goes to
+the theme of the closest group. Each theme is named by the words of its
+subjects that set it apart from the others (their frequency in the theme,
+weighed by how rare they are in the rest: class-based TF-IDF); themes named
+by the same words are one. Nothing is chosen in advance, so the names are
+only as good as the subjects.
 
-The work runs in a thread, once an hour at most for a given set of mailboxes;
-the dashboard shows the last result.
+The index is read a page at a time on the event loop, and the grouping runs
+in a thread, once an hour at most for a given set of mailboxes; the
+dashboard shows the last result as a cloud.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import math
 import re
@@ -26,20 +30,24 @@ import time
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 logger = logging.getLogger("mail-mcp.themes")
 
-WEEKS = 12
+# Dates before this are broken (a missing Date read as 1970, mostly).
+EARLIEST = datetime(1990, 1, 1).timestamp()
 MIN_MESSAGES = 40  # fewer, and there is nothing to group
-SHOWN = 10  # themes at most, one row each
-MAX_GROUPS = 20  # first grouping, finer: each group is about one thing
+SHOWN = 40  # themes at most in the cloud
+MAX_GROUPS = 60  # first grouping, finer: each group is about one thing
 MIN_GROUPS = 3
+SAMPLE = 6000  # messages the groups are made on; the rest join the closest
+CHUNK = 4096  # messages turned into numbers at a time
+READ_PAGE = 5000  # rows read from the index at a time
 ITERATIONS = 30
 TRIES = 5  # starts of the grouping; the tightest is kept
 VOCABULARY = 1000  # subject words weighed, the most common ones
-LABEL_WORDS = 3
+LABEL_WORDS = 2  # short names: the cloud has many
 MAX_AGE = 3600  # seconds a result is shown before it is worked out again
 
 _WORD_RE = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
@@ -62,28 +70,18 @@ STOP_WORDS = frozenset(_STOP_TEXT.split())
 
 @dataclass
 class Themes:
-    """Themes by week: ``counts[theme][week]`` messages."""
+    """Themes and their messages, biggest first; "Other" last, when some
+    messages say nothing in their subjects."""
 
     labels: list[str] = field(default_factory=list)
-    weeks: list[float] = field(default_factory=list)  # each week's first moment
-    counts: list[list[int]] = field(default_factory=list)
+    counts: list[int] = field(default_factory=list)
     messages: int = 0  # messages grouped
+    first: float | None = None  # date of the oldest
     reason: str = ""  # why there are none
     made_at: float = 0.0
 
 
-def week_starts(now: float, weeks: int = WEEKS) -> list[float]:
-    """The first moment (Monday 00:00, local time) of each of the last weeks,
-    the current one last."""
-    # Naive local times: each Monday is turned into a moment with the offset
-    # of its own date, so a change to or from summer time moves nothing.
-    today = datetime.fromtimestamp(now)
-    monday = (today - timedelta(days=today.weekday())).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    return [(monday - timedelta(weeks=weeks - 1 - i)).timestamp() for i in range(weeks)]
-
-
+@functools.lru_cache(maxsize=65536)
 def _fold(word: str) -> str:
     plain = unicodedata.normalize("NFKD", word.lower())
     return "".join(c for c in plain if not unicodedata.combining(c))
@@ -103,10 +101,10 @@ def _words(subject: str) -> list[tuple[str, str]]:
     return out
 
 
-def _cluster(x: Any, k: int, seed: int = 0) -> tuple[Any, float]:
+def _cluster(x: Any, k: int, seed: int = 0) -> tuple[Any, float, Any]:
     """Spherical k-means on unit rows, k-means++ start: ``(group of each
-    row, tightness)``, the tightness being the summed similarity of each row
-    to the middle of its group."""
+    row, tightness, middles)``, the tightness being the summed similarity of
+    each row to the middle of its group."""
     import numpy as np
 
     rng = np.random.default_rng(seed)
@@ -135,132 +133,219 @@ def _cluster(x: Any, k: int, seed: int = 0) -> tuple[Any, float]:
                 worst = int(np.argmin(np.max(x @ centres.T, axis=1)))
                 centres[i] = x[worst]
     tightness = float(np.sum(np.max(x @ centres.T, axis=1)))
-    return assigned, tightness
+    return assigned, tightness, centres
 
 
-def _grouped(x: Any, k: int) -> Any:
-    """The theme of each row: ``k`` fine groups (the tightest of
-    :data:`TRIES` starts), then the two closest groups merged, again and again,
-    until :data:`SHOWN` remain (closeness: the average similarity of their
-    rows, two by two)."""
+def _grouped(x: Any, k: int) -> tuple[Any, Any]:
+    """``(middles of the fine groups, theme of each)``: ``k`` fine groups
+    (the tightest of :data:`TRIES` starts), then the two closest groups
+    merged, again and again, until two thirds of them remain,
+    :data:`SHOWN` at most (closeness: the average similarity of their rows,
+    two by two)."""
     import numpy as np
 
-    assigned, _ = max((_cluster(x, k, seed) for seed in range(TRIES)), key=lambda r: r[1])
-    members = {int(g): np.flatnonzero(assigned == g) for g in np.unique(assigned)}
-    sums = {g: x[rows].sum(axis=0) for g, rows in members.items()}
-    while len(members) > SHOWN:
+    assigned, _, centres = max(
+        (_cluster(x, k, seed) for seed in range(TRIES)), key=lambda r: r[1]
+    )
+    groups = [int(g) for g in np.unique(assigned)]
+    members = {g: [g] for g in groups}
+    sizes = {g: int(np.sum(assigned == g)) for g in groups}
+    sums = {g: x[assigned == g].sum(axis=0) for g in groups}
+    wanted = max(MIN_GROUPS, min(SHOWN, round(len(groups) * 2 / 3)))
+    while len(members) > wanted:
         keys = sorted(members)
         _, first, second = max(
-            (float(sums[a] @ sums[b]) / (len(members[a]) * len(members[b])), a, b)
+            (float(sums[a] @ sums[b]) / (sizes[a] * sizes[b]), a, b)
             for i, a in enumerate(keys)
             for b in keys[i + 1 :]
         )
-        members[first] = np.concatenate([members[first], members.pop(second)])
+        members[first] += members.pop(second)
+        sizes[first] += sizes.pop(second)
         sums[first] = sums[first] + sums.pop(second)
-    out = np.empty(len(x), dtype=np.int64)
-    for theme, rows in enumerate(members.values()):
-        out[rows] = theme
-    return out
+    theme_of = {}
+    for theme, merged in enumerate(members.values()):
+        for group in merged:
+            theme_of[group] = theme
+    return centres[groups], np.array([theme_of[g] for g in groups], dtype=np.int64)
 
 
-def _word_matrix(subjects: list[str]) -> Any:
-    """TF-IDF of the subject words, one unit row per message (zeros when a
-    subject has no word seen elsewhere)."""
-    import numpy as np
+class _Words:
+    """The subject words of every message, read once: which are weighed
+    (the :data:`VOCABULARY` most common, seen more than once), how rare each
+    one is, and how it is most often written."""
 
-    keys = [[key for key, _ in _words(subject)] for subject in subjects]
-    seen = Counter(key for row in keys for key in row)
-    common = [key for key, count in seen.most_common(VOCABULARY) if count > 1]
-    column = {key: i for i, key in enumerate(common)}
-    out = np.zeros((len(subjects), len(common)), dtype=np.float32)
-    for r, row in enumerate(keys):
-        for key in row:
-            if key in column:
-                out[r, column[key]] = math.log(len(subjects) / seen[key])
-    norms = np.linalg.norm(out, axis=1)
-    out /= np.maximum(norms, 1e-6)[:, None]
-    return out
+    def __init__(self, subjects: list[str]):
+        self.keys: list[tuple[str, ...]] = []
+        pairs: Counter = Counter()
+        for subject in subjects:
+            words = _words(subject)
+            self.keys.append(tuple(key for key, _ in words))
+            pairs.update(words)
+        seen: Counter = Counter()
+        best: dict[str, tuple[int, str]] = {}
+        for (key, written), times in pairs.items():
+            seen[key] += times
+            if times > best.get(key, (0, ""))[0]:  # the first seen, if as common
+                best[key] = (times, written)
+        self.written = {key: written for key, (_, written) in best.items()}
+        common = [key for key, count in seen.most_common(VOCABULARY) if count > 1]
+        self.column = {key: i for i, key in enumerate(common)}
+        total = max(1, len(subjects))
+        self.weight = [math.log(total / seen[key]) for key in common]
 
+    def matrix(self, rows: Any) -> Any:
+        """TF-IDF of the subject words of these messages, one unit row each
+        (zeros when a subject has no word seen elsewhere)."""
+        import numpy as np
 
-def _labels(subjects: list[str], assigned: Any, k: int) -> list[str]:
-    """Each theme's most telling subject words (class-based TF-IDF)."""
-    per_theme = [Counter() for _ in range(k)]
-    spelling: dict[str, Counter] = {}
-    for subject, theme in zip(subjects, assigned, strict=True):
-        for key, written in _words(subject):
-            per_theme[int(theme)][key] += 1
-            spelling.setdefault(key, Counter())[written] += 1
-    overall: Counter = Counter()
-    for counts in per_theme:
-        overall.update(counts)
-    average = sum(overall.values()) / max(1, k)
-    labels = []
-    for counts in per_theme:
-        size = sum(counts.values()) or 1
-        scored = sorted(
-            counts,
-            key=lambda word: (
-                -(counts[word] / size) * math.log(1 + average / overall[word]),
-                word,
-            ),
-        )
-        # A word seen once says nothing of a theme.
-        chosen = [word for word in scored if counts[word] > 1][:LABEL_WORDS]
-        labels.append(" · ".join(spelling[word].most_common(1)[0][0].lower() for word in chosen))
-    return labels
+        out = np.zeros((len(rows), len(self.column)), dtype=np.float32)
+        for r, row in enumerate(rows):
+            for key in self.keys[row]:
+                column = self.column.get(key)
+                if column is not None:
+                    out[r, column] = self.weight[column]
+        out /= np.maximum(np.linalg.norm(out, axis=1), 1e-6)[:, None]
+        return out
+
+    def labels(self, assigned: Any, k: int) -> list[str]:
+        """Each theme's most telling subject words (class-based TF-IDF)."""
+        per_theme = [Counter() for _ in range(k)]
+        for keys, theme in zip(self.keys, assigned, strict=True):
+            per_theme[int(theme)].update(keys)
+        overall: Counter = Counter()
+        for counts in per_theme:
+            overall.update(counts)
+        average = sum(overall.values()) / max(1, k)
+        labels = []
+        for counts in per_theme:
+            size = sum(counts.values()) or 1
+            scored = sorted(
+                counts,
+                key=lambda word: (
+                    -(counts[word] / size) * math.log(1 + average / overall[word]),
+                    word,
+                ),
+            )
+            # A word seen once says nothing of a theme.
+            chosen = [word for word in scored if counts[word] > 1][:LABEL_WORDS]
+            labels.append(
+                " · ".join(self.written[word].lower() for word in chosen)
+            )
+        return labels
 
 
 def find_themes(
-    dates: list[float], subjects: list[str], matrix: Any, *, now: float, weeks: int = WEEKS
+    dates: list[float | None], subjects: list[str], matrix: Any, *, now: float
 ) -> Themes:
-    """Group the messages by meaning and count each theme week by week."""
+    """Group the messages by meaning and count the messages of each theme."""
     import numpy as np
 
-    starts = week_starts(now, weeks)
-    x = np.asarray(matrix, dtype=np.float32)
-    norms = np.linalg.norm(x, axis=1) if len(x) else np.zeros(0)
-    keep = [
-        i for i, date in enumerate(dates) if date >= starts[0] and norms[i] > 0
-    ]
+    vectors = np.asarray(matrix)
+    count = len(subjects) if vectors.ndim == 2 and len(vectors) == len(subjects) else 0
+    norms = np.concatenate(
+        [np.zeros(0, dtype=np.float32)]
+        + [
+            np.linalg.norm(vectors[i : i + CHUNK].astype(np.float32), axis=1)
+            for i in range(0, count, CHUNK)
+        ]
+    )
+    keep = np.flatnonzero(norms > 0)
     if len(keep) < MIN_MESSAGES:
-        return Themes(weeks=starts, messages=len(keep), reason="few", made_at=now)
-    x = x[keep] / norms[keep][:, None]
+        return Themes(messages=len(keep), reason="few", made_at=now)
+    words = _Words([subjects[i] for i in keep])
+
+    def meaning(rows: Any) -> Any:
+        return vectors[keep[rows]].astype(np.float32) / norms[keep[rows]][:, None]
+
     # The vectors of a model all lean the same way (any two messages look
     # alike); taking their mean away leaves what sets each one apart.
-    x = x - x.mean(axis=0)
-    x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
-    kept_dates = [dates[i] for i in keep]
-    kept_subjects = [subjects[i] for i in keep]
-    # Meaning and subject words, weighed alike: the small model alone puts
-    # short notices of unrelated things together.
-    x = np.hstack([x, _word_matrix(kept_subjects)])
-    x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
-    assigned = _grouped(x, max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(keep))))))
-    k = int(assigned.max()) + 1
-    labels = _labels(kept_subjects, assigned, k)
-    counts = [[0] * weeks for _ in range(k)]
-    for date, theme in zip(kept_dates, assigned, strict=True):
-        week = sum(1 for start in starts if start <= date) - 1
-        counts[int(theme)][week] += 1
+    middle = sum(
+        meaning(np.arange(i, min(i + CHUNK, len(keep)))).sum(axis=0)
+        for i in range(0, len(keep), CHUNK)
+    ) / len(keep)
+
+    def features(rows: Any) -> Any:
+        x = meaning(rows) - middle
+        x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
+        # Meaning and subject words, weighed alike: the small model alone
+        # puts short notices of unrelated things together.
+        x = np.hstack([x, words.matrix(rows)])
+        x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
+        return x
+
+    sample = (
+        np.sort(np.random.default_rng(0).choice(len(keep), SAMPLE, replace=False))
+        if len(keep) > SAMPLE
+        else np.arange(len(keep))
+    )
+    centres, theme_of = _grouped(
+        features(sample), max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(sample)))))
+    )
+    assigned = np.concatenate([
+        theme_of[np.argmax(features(np.arange(i, min(i + CHUNK, len(keep)))) @ centres.T, axis=1)]
+        for i in range(0, len(keep), CHUNK)
+    ])
+    k = int(theme_of.max()) + 1
+    labels = words.labels(assigned, k)
+    sizes = np.bincount(assigned, minlength=k).tolist()
     # Two themes named by the same words are one for whoever reads them: the
     # biggest gives the name.
-    merged: dict[tuple[str, ...], tuple[str, list[int]]] = {}
-    for i in sorted(range(k), key=lambda i: -sum(counts[i])):
+    merged: dict[tuple[str, ...], tuple[str, int]] = {}
+    for i in sorted(range(k), key=lambda i: -sizes[i]):
         name = labels[i] or "Other"
         key = tuple(sorted(name.split(" · ")))
-        known, row = merged.get(key, (name, [0] * weeks))
-        merged[key] = (known, [a + b for a, b in zip(row, counts[i], strict=True)])
+        known, size = merged.get(key, (name, 0))
+        merged[key] = (known, size + sizes[i])
     rows = sorted(
-        (item for item in merged.values() if sum(item[1])),
-        key=lambda item: (item[0] == "Other", -sum(item[1]), item[0]),
+        (item for item in merged.values() if item[1]),
+        key=lambda item: (item[0] == "Other", -item[1], item[0]),
     )
+    known_dates = [
+        date for date in (dates[i] for i in keep) if date is not None and date >= EARLIEST
+    ]
     return Themes(
         labels=[label for label, _ in rows],
-        weeks=starts,
-        counts=[row for _, row in rows],
+        counts=[size for _, size in rows],
         messages=len(keep),
+        first=min(known_dates) if known_dates else None,
         made_at=now,
     )
+
+
+async def read_received(
+    index: Any, account_ids: list[str]
+) -> tuple[list[float | None], list[str], Any]:
+    """``(dates, subjects, int8 matrix)`` of all the mail received that has a
+    vector, read from the index a page at a time so that the event loop
+    serves the others in between. A vector of another width than the first
+    is left out."""
+    import numpy as np
+
+    dates: list[float | None] = []
+    subjects: list[str] = []
+    blocks = []
+    width = 0
+    after = 0
+    while True:
+        page = index.received_page(account_ids, after=after, limit=READ_PAGE)
+        vectors = []
+        for _, date, subject, vector in page:
+            width = width or len(vector)
+            if len(vector) != width:
+                continue
+            dates.append(None if date is None else float(date))
+            subjects.append(subject or "")
+            vectors.append(vector)
+        if vectors:
+            blocks.append(
+                np.frombuffer(b"".join(vectors), dtype=np.int8).reshape(len(vectors), width)
+            )
+        if len(page) < READ_PAGE:
+            break
+        after = page[-1][0]
+        await asyncio.sleep(0)
+    matrix = np.concatenate(blocks) if blocks else np.zeros((0, 0), dtype=np.int8)
+    return dates, subjects, matrix
 
 
 class ThemeCache:
@@ -279,8 +364,8 @@ class ThemeCache:
         return task is not None and not task.done()
 
     def refresh(self, index: Any, account_ids: list[str], now: float | None = None) -> None:
-        """Work the themes out again in the background when they are missing,
-        older than :attr:`max_age`, or from an earlier week."""
+        """Work the themes out again in the background when they are missing
+        or older than :attr:`max_age`."""
         key = tuple(sorted(account_ids))
         if not key or self.pending(account_ids):
             return
@@ -290,21 +375,13 @@ class ThemeCache:
             return
         now = time.time() if now is None else now
         known = self._results.get(key)
-        if (
-            known is not None
-            and now - known.made_at < self.max_age
-            and (not known.weeks or known.weeks[-1] == week_starts(now, 1)[0])
-        ):
+        if known is not None and now - known.made_at < self.max_age:
             return
-        # The index is read here, on the event loop; only the grouping runs
-        # in a thread.
-        dates, subjects, matrix = index.received_vectors(list(key), week_starts(now)[0])
-        self._tasks[key] = loop.create_task(
-            self._work(key, dates, subjects, matrix, now)
-        )
+        self._tasks[key] = loop.create_task(self._work(index, key, now))
 
-    async def _work(self, key, dates, subjects, matrix, now) -> None:
+    async def _work(self, index: Any, key: tuple[str, ...], now: float) -> None:
         try:
+            dates, subjects, matrix = await read_received(index, list(key))
             self._results[key] = await asyncio.to_thread(
                 find_themes, dates, subjects, matrix, now=now
             )

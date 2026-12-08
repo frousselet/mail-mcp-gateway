@@ -942,6 +942,27 @@ class MailIndex:
             domains[address.rpartition("@")[2]] += count
         return senders, domains
 
+    def received_page(
+        self, account_ids: list[str], *, after: int = 0, limit: int = 5000
+    ) -> list[tuple[int, float | None, str, bytes]]:
+        """One page of ``(doc id, date, subject, vector)`` of the mail received
+        that has a vector, by doc id, from just after ``after`` (the id of the
+        last row of the previous page). Sent, Drafts, Junk and Trash are left
+        out. A page at a time leaves the event loop free between pages,
+        however much mail there is; by id, each page is a short walk."""
+        if not account_ids:
+            return []
+        marks = ",".join("?" * len(account_ids))
+        return self.db.execute(
+            "SELECT d.id, d.date, d.subject, v.vec FROM docs d "
+            "JOIN vectors v ON v.doc_id = d.id "
+            "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+            f"WHERE d.id > ? AND +d.account_id IN ({marks}) "
+            "AND coalesce(f.role, '') NOT IN ('sent', 'drafts', 'junk', 'trash') "
+            "ORDER BY d.id LIMIT ?",
+            [after, *account_ids, limit],
+        ).fetchall()
+
     def received_vectors(
         self, account_ids: list[str], since: float
     ) -> tuple[list[float], list[str], Any]:
