@@ -607,6 +607,7 @@ def mailbox_stats(
         **mailbox_view(account, connection, counter, index),
         "owner": owner_email,
         "imap_host": account.imap_host,
+        "sieve": account.sieve,
         "history": points,
         "change_7d": _change(points, 7),
         "change_30d": _change(points, 30),

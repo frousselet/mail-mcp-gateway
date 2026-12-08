@@ -1377,6 +1377,56 @@ async def mailbox_stats(request: Request) -> Response:
     )
 
 
+@mcp.custom_route("/mailboxes/filters", methods=["GET"])
+async def mailbox_filters(request: Request) -> Response:
+    """The filter scripts (Sieve) on the mail server of one of your mailboxes."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, box = _owned_mailbox(
+        uid,
+        request.query_params.get("connection_id", ""),
+        request.query_params.get("account_id", ""),
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if box is None:
+        return await _dashboard(request, error="That mailbox is no longer there.")
+    view: dict[str, Any] = {
+        "connection_id": connection.connection_id,
+        "account_id": box.account_id,
+        "connector": connection.label,
+        "address": box.address,
+        "enabled": box.sieve,
+        "server": f"{box.sieve_host or box.imap_host}:{box.sieve_port}",
+        "scripts": [],
+        "implementation": "",
+        "extensions": "",
+        "error": "",
+    }
+    if box.sieve:
+        try:
+            view.update(await asyncio.to_thread(_read_filters, box))
+        except SieveError as e:
+            logger.info("Reading the filters of %s failed: %s %s", box.address, e.message, e.detail)
+            view["error"] = e.message
+    return HTMLResponse(ui.mailbox_filters_page(_email_of(uid), view))
+
+
+def _read_filters(box: MailAccount) -> dict[str, Any]:
+    """Every script on the ManageSieve server, in one session."""
+    with SieveClient(box) as client:
+        scripts = [
+            {"name": script.name, "active": script.active, "text": client.get_script(script.name)}
+            for script in client.list_scripts()
+        ]
+        return {
+            "scripts": sorted(scripts, key=lambda s: (not s["active"], s["name"].lower())),
+            "implementation": client.capabilities.get("IMPLEMENTATION", ""),
+            "extensions": client.capabilities.get("SIEVE", ""),
+        }
+
+
 @mcp.custom_route("/mailboxes/edit", methods=["GET"])
 async def mailbox_edit(request: Request) -> Response:
     uid = _uid(request)

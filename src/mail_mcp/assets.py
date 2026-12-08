@@ -104,6 +104,11 @@ a { color: var(--stamp); text-decoration-thickness: 1px; text-underline-offset: 
 a:hover { color: var(--stamp-hover); text-decoration-thickness: 2px; }
 strong, b { font-weight: 700; }
 code, .mono { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+pre.script {
+  margin: 0; padding: var(--s4); background: var(--sheet-2); border: 1px solid var(--rule);
+  border-radius: var(--r-field); overflow-x: auto; white-space: pre-wrap;
+  line-height: var(--lh); tab-size: 4;
+}
 code {
   background: var(--sheet-2); border: 1px solid var(--rule);
   padding: .05rem .3rem; border-radius: var(--r-stamp);
@@ -656,6 +661,10 @@ table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
 .slip dt label { margin: 0; font-weight: 700; }
 .slip dd { margin: 0; display: contents; }
 .slip code { background: none; border: 0; padding: 0; font-size: var(--t-base); color: var(--ink); }
+pre.script code {
+  display: block; background: none; border: 0; padding: 0;
+  font-size: var(--t-sm); color: var(--ink); overflow-wrap: anywhere;
+}
 
 /* ---------------------------------------------------------------- admin */
 .facts {
