@@ -473,7 +473,7 @@ async def test_home_is_the_dashboard_and_connectors_have_their_own_page(
 
     await _new_connector(client, label="Dashboard test")
     home = await client.get("/")
-    assert "Calls, last 24 hours" in home.text
+    assert "Calls in 24 hours" in home.text
     assert "Dashboard test" in home.text and "Not finished" in home.text
 
     page = await client.get("/connectors")

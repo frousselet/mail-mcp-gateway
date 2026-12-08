@@ -13,8 +13,8 @@ The marks follow a fixed spec: a bar never fills its slot, the data end is
 rounded and the baseline square, 2px of surface separates touching segments
 instead of a stroke, gridlines are recessive, values are labelled selectively
 rather than on every mark, and text wears text tokens rather than the series
-colour. Every chart names its series in words, carries a description for
-screen readers, and is followed by the same numbers as a table.
+colour. Every chart names its series in words and carries a description for
+screen readers; the exact value of every mark is in its tooltip.
 """
 
 from __future__ import annotations
@@ -35,6 +35,12 @@ def _pct(value: float, total: float) -> int:
     return max(0, min(100, round(value / total * 100)))
 
 
+def _caption(title: str, sub: str) -> str:
+    """The title of a chart, and what it covers (a period, a time zone) beside it."""
+    extra = f'<span class="sub">{_esc(sub)}</span>' if sub else ""
+    return f"<figcaption><span>{_esc(title)}</span>{extra}</figcaption>"
+
+
 def _nice_ceiling(value: int) -> int:
     """A clean axis top: 1, 2, 5, 10, 20, 50, 100..."""
     if value <= 5:
@@ -45,6 +51,19 @@ def _nice_ceiling(value: int) -> int:
     for factor in (1, 2, 5, 10):
         if step * factor >= value:
             return step * factor
+    return value
+
+
+def _round_top(value: int) -> int:
+    """A round axis top for any size: 80,000 rather than 79,069."""
+    if value <= 10:
+        return max(1, value)
+    step = 1
+    while step * 10 < value:
+        step *= 10
+    for factor in (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10):
+        if step * factor >= value:
+            return int(step * factor)
     return value
 
 
@@ -67,6 +86,7 @@ def daily_activity_chart(
     unit: str = "day",
     names: tuple[str, str] = ("Succeeded", "Failed or refused"),
     empty: str = "",
+    sub: str = "",
 ) -> str:
     """Calls per day (or hour, week, month), successes and failures stacked.
 
@@ -75,10 +95,9 @@ def daily_activity_chart(
     received and spam use the same chart), the second being the alert one.
     """
     if not days or not any(day.total for day in days):
-        return f'<p class="muted">{_esc(empty)}</p>' if empty else (
-            '<p class="muted">No activity in this period yet. Once an agent starts '
-            "using a connector, its volume shows up here.</p>"
-        )
+        message = empty or "No call in this period."
+        return (f'<figure class="chart">{_caption(title, sub)}'
+                f'<p class="panel-empty">{_esc(message)}</p></figure>')
     ok_name, alert_name = names
 
     top = _nice_ceiling(max(day.total for day in days))
@@ -126,16 +145,12 @@ def daily_activity_chart(
         f'<span class="tick">{_esc(day.label) if index % label_every == 0 else ""}</span>'
         for index, day in enumerate(days)
     )
-    rows = "".join(
-        f'<tr><th scope="row">{_esc(day.full)}</th><td>{day.ok:,}</td><td>{day.failed:,}</td></tr>'
-        for day in days
-    )
     total_ok = sum(day.ok for day in days)
     total_failed = sum(day.failed for day in days)
 
     return f"""
 <figure class="chart">
-  <figcaption>{_esc(title)}</figcaption>
+  {_caption(title, sub)}
   <p class="legend">
     <span><span class="key key-ok"></span>{_esc(ok_name)}</span>
     <span><span class="key key-alert"></span>{_esc(alert_name)}</span>
@@ -147,16 +162,6 @@ def daily_activity_chart(
     <div class="cols">{"".join(columns)}</div>
     <div class="axis" aria-hidden="true">{axis}</div>
   </div>
-  <details class="chart-data">
-    <summary>See the numbers</summary>
-    <div class="table-wrap"><table>
-      <caption class="sr-only">{_esc(title)}</caption>
-      <thead><tr><th scope="col">{_esc(unit.capitalize())}</th>
-        <th scope="col">{_esc(ok_name)}</th>
-        <th scope="col">{_esc(alert_name)}</th></tr></thead>
-      <tbody>{rows}</tbody>
-    </table></div>
-  </details>
 </figure>"""
 
 
@@ -164,46 +169,32 @@ def tool_usage_chart(
     counts: Sequence[tuple[str, int]],
     *,
     title: str,
-    column: str = "Tool",
-    value_name: str = "Calls",
-    unit: str = "call(s)",
-    wide_labels: bool = False,
+    unit: str = "calls",
+    sub: str = "",
+    notes: Sequence[str] | None = None,
 ) -> str:
-    """Ranked horizontal bars (tools, mailboxes...). One series, so no legend.
-
-    ``wide_labels`` gives the labels more room, for addresses and domains.
+    """A ranking (tools, senders, domains...): the name and its count on one
+    line, a bar under them. One series, so no legend. ``notes`` adds a short
+    word after each count, a size for instance.
     """
     if not counts:
         return ""
     top = max(count for _, count in counts)
-    wide = (" wide-values" if top >= 1000 else "") + (" wide-labels" if wide_labels else "")
     rows = "".join(
-        f'<div class="bar-row">'
-        f'<span class="bar-label">{_esc(tool)}</span>'
-        f'<span class="bar-track" title="{_esc(tool)}: {count:,} {_esc(unit)}">'
+        f'<li class="rank" title="{_esc(name)}: {count:,} {_esc(unit)}">'
+        f'<span class="rank-label">{_esc(name)}</span>'
+        f'<span class="rank-value">{count:,}'
+        + (f'<span class="rank-note">{_esc(notes[index])}</span>' if notes else "")
+        + "</span>"
+        f'<span class="rank-track" aria-hidden="true">'
         f'<span class="bar w{max(1, _pct(count, top))}"></span></span>'
-        f'<span class="bar-value">{count:,}</span>'
-        f"</div>"
-        for tool, count in counts
-    )
-    table_rows = "".join(
-        f'<tr><th scope="row">{_esc(tool)}</th><td>{count:,}</td></tr>'
-        for tool, count in counts
+        f"</li>"
+        for index, (name, count) in enumerate(counts)
     )
     return f"""
 <figure class="chart">
-  <figcaption>{_esc(title)}</figcaption>
-  <div class="bars{wide}" role="img" aria-label="{_esc(title)}: {_esc(counts[0][0])} leads
-    with {counts[0][1]:,} {_esc(unit)}, out of {len(counts)} shown.">{rows}</div>
-  <details class="chart-data">
-    <summary>See the numbers</summary>
-    <div class="table-wrap"><table>
-      <caption class="sr-only">{_esc(title)}</caption>
-      <thead><tr><th scope="col">{_esc(column)}</th>
-        <th scope="col">{_esc(value_name)}</th></tr></thead>
-      <tbody>{table_rows}</tbody>
-    </table></div>
-  </details>
+  {_caption(title, sub)}
+  <ol class="ranks" aria-label="{_esc(title)}">{rows}</ol>
 </figure>"""
 
 
@@ -249,6 +240,7 @@ def column_chart(
     unit: str,
     column: str,
     label_every: int | None = None,
+    sub: str = "",
 ) -> str:
     """One series in columns (mail received per month). No legend: the title names it.
 
@@ -282,13 +274,9 @@ def column_chart(
         f'<span class="tick">{_esc(point.label) if index % label_every == 0 else ""}</span>'
         for index, point in enumerate(points)
     )
-    rows = "".join(
-        f'<tr><th scope="row">{_esc(point.full)}</th><td>{point.value:,}</td></tr>'
-        for point in points
-    )
     return f"""
 <figure class="chart">
-  <figcaption>{_esc(title)}</figcaption>
+  {_caption(title, sub)}
   <div class="plot" role="img" aria-label="{_esc(title)}: {sum(p.value for p in points):,}
     {_esc(unit)} over {len(points)} {_esc(column.lower())}s, the most in
     {_esc(points[peak].full)} with {points[peak].value:,}.">
@@ -296,20 +284,12 @@ def column_chart(
     <div class="cols">{"".join(columns)}</div>
     <div class="axis" aria-hidden="true">{axis}</div>
   </div>
-  <details class="chart-data">
-    <summary>See the numbers</summary>
-    <div class="table-wrap"><table>
-      <caption class="sr-only">{_esc(title)}</caption>
-      <thead><tr><th scope="col">{_esc(column)}</th>
-        <th scope="col">{_esc(value_name)}</th></tr></thead>
-      <tbody>{rows}</tbody>
-    </table></div>
-  </details>
 </figure>"""
 
 
 def line_chart(
-    points: Sequence[Point], *, title: str, value_name: str, unit: str, note: str = ""
+    points: Sequence[Point], *, title: str, value_name: str, unit: str, note: str = "",
+    sub: str = "",
 ) -> str:
     """A count over time, as a line. The scale fits the values and does not start
     at zero: a mailbox of 48,000 messages gaining 300 would otherwise be flat.
@@ -319,8 +299,12 @@ def line_chart(
         return ""
     values = [point.value for point in points]
     low, high = min(values), max(values)
-    pad = max(1, round((high - low) * 0.1))
-    low, high = max(0, low - pad), high + pad
+    if low <= high * 0.2:
+        # A curve that starts near nothing reads best from zero, to a round top.
+        low, high = 0, _round_top(high)
+    else:
+        pad = max(1, round((high - low) * 0.1))
+        low, high = max(0, low - pad), high + pad
     width, height = 600.0, 160.0
     step = width / (len(points) - 1)
 
@@ -338,15 +322,11 @@ def line_chart(
         for index, point in enumerate(points)
     )
     middle = (low + high) // 2
-    rows = "".join(
-        f'<tr><th scope="row">{_esc(point.full)}</th><td>{point.value:,}</td></tr>'
-        for point in reversed(points)
-    )
     first, last = points[0], points[-1]
     change = last.value - first.value
     return f"""
 <figure class="chart">
-  <figcaption>{_esc(title)}</figcaption>
+  {_caption(title, sub)}
   <div class="plot line-plot" role="img" aria-label="{_esc(title)}: from {first.value:,} on
     {_esc(first.full)} to {last.value:,} on {_esc(last.full)}, {change:+,} {_esc(unit)}.">
     <div class="scale" aria-hidden="true">
@@ -361,21 +341,15 @@ def line_chart(
       <span>{_esc(first.label)}</span><span>{_esc(last.label)}</span></div>
   </div>
   {f'<p class="chart-note">{_esc(note)}</p>' if note else ""}
-  <details class="chart-data">
-    <summary>See the numbers</summary>
-    <div class="table-wrap"><table>
-      <caption class="sr-only">{_esc(title)}</caption>
-      <thead><tr><th scope="col">Day</th><th scope="col">{_esc(value_name)}</th></tr></thead>
-      <tbody>{rows}</tbody>
-    </table></div>
-  </details>
 </figure>"""
 
 
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
-def week_heatmap(grid: Sequence[Sequence[int]], *, title: str, unit: str, zone: str) -> str:
+def week_heatmap(
+    grid: Sequence[Sequence[int]], *, title: str, unit: str, zone: str, sub: str = ""
+) -> str:
     """Weekday by hour, darker where there is more. Counts are in every cell for
     screen readers and in the tooltips; the shade only orders them.
     """
@@ -402,9 +376,8 @@ def week_heatmap(grid: Sequence[Sequence[int]], *, title: str, unit: str, zone: 
     )
     return f"""
 <figure class="chart">
-  <figcaption>{_esc(title)}</figcaption>
-  <p class="legend">Hours in {_esc(zone)}. Busiest: {WEEKDAYS[busiest_day]} {busiest_hour:02d}:00,
-    {grid[busiest_day][busiest_hour]:,} {_esc(unit)}.
+  {_caption(title, sub or f"Hours in {zone}")}
+  <p class="legend"><span>Busiest: {WEEKDAYS[busiest_day]} {busiest_hour:02d}:00</span>
     <span class="heat-key" aria-hidden="true">Fewer{shades}More</span></p>
   <div class="table-wrap"><table class="heat">
     <caption class="sr-only">{_esc(title)}, {_esc(unit)} by weekday and hour</caption>
