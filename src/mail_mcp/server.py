@@ -94,8 +94,10 @@ OAUTH_PROVIDER = None  # type: ignore[assignment]
 # The full-text index and the task keeping it current (multi-user mode only).
 INDEX = None  # type: ignore[assignment]
 INDEXER = None  # type: ignore[assignment]
-# The task that runs each mailbox's own rules on its new mail.
+# The task that watches each inbox: its own rules, and the index told of new mail.
 WATCHER = None  # type: ignore[assignment]
+# When mail usually arrives in each mailbox, which sets how often the gateway looks.
+HABITS = None  # type: ignore[assignment]
 
 INSTRUCTIONS = (
     "Read and send email (IMAP/SMTP) and read and write calendars (CalDAV, "
@@ -339,7 +341,7 @@ def _record_refresh_reuse(client_id: str) -> None:
     ACTIVITY.append(entry)
 
 
-def _build_index(store):
+def _build_index(store, habits=None):
     """The full-text index, sealed with a key derived from the store's key."""
     from mail_mcp.fulltext import (
         DEFAULT_INTERVAL,
@@ -368,7 +370,7 @@ def _build_index(store):
             for account in connection.accounts
         ]
 
-    return index, Indexer(index, accounts, interval=interval, workers=workers)
+    return index, Indexer(index, accounts, interval=interval, workers=workers, habits=habits)
 
 
 def _index_workers(default: int, highest: int) -> int:
@@ -401,14 +403,18 @@ def _build_mcp() -> MCPServer:
         # Before the store: a gateway that cannot start must not write its key.
         public_url = configured_public_url()
 
-        global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER
+        global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER, HABITS
+        from mail_mcp.habits import Habits
         from mail_mcp.watch import Watcher
 
         STORE = ConnectionStore()
         REGISTRY = MailboxRegistry(STORE)
         OAUTH_PROVIDER = MailOAuthProvider(STORE, on_reuse=_record_refresh_reuse)
-        INDEX, INDEXER = _build_index(STORE)
-        WATCHER = Watcher(STORE)
+        HABITS = Habits()
+        INDEX, INDEXER = _build_index(STORE, HABITS)
+        WATCHER = Watcher(
+            STORE, habits=HABITS, on_mail=INDEXER.poke if INDEXER is not None else None
+        )
 
         kwargs["auth_server_provider"] = OAUTH_PROVIDER
         kwargs["auth"] = AuthSettings(
@@ -2815,7 +2821,8 @@ async def get_rules(account: str | None = None) -> str:
             lines.append("The gateway has not looked at the inbox yet.")
         else:
             how = "waits for new mail (IMAP IDLE)" if state.mode == "idle" else (
-                f"checks the inbox every {int(WATCHER.poll_seconds // 60) or 1} min"
+                f"checks the inbox every {max(1, round((state.pace or WATCHER.poll_seconds) / 60))}"
+                " min at this time of day"
             )
             lines.append(f"The gateway {how}.")
             if state.problem:

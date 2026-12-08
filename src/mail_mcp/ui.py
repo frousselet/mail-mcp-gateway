@@ -3406,7 +3406,8 @@ def _gateway_rules(view: dict[str, Any]) -> str:
         state = "The gateway waits for new mail and sorts it as soon as it arrives."
     elif watch.get("mode") == "poll":
         state = (f"This server cannot announce new mail: the gateway checks the inbox every "
-                 f"{max(1, int(watch.get('poll_seconds', 120) // 60))} min.")
+                 f"{max(1, round(watch.get('poll_seconds', 120) / 60))} min at this time of "
+                 "day, more often when mail usually comes in.")
     else:
         state = "The gateway is starting to watch the inbox."
     parts = [f'<p class="lead">{esc(state)}'

@@ -26,12 +26,18 @@ What it costs: memory, about twice the text it holds, and a whole-file write
 of the snapshot at most once an hour, when the gateway stops, and right away
 when a mailbox leaves the index, so that its mail does not stay on disk.
 
-How it stays current: every ``MAIL_INDEX_INTERVAL`` seconds (15 minutes by
-default) and right after a mailbox is added, changed or removed, the UIDs of
-each folder are compared with the index. UIDs it lacks are fetched (the first
-:data:`FETCH_BYTES` of each message, read-only, so nothing is marked read);
-UIDs that disappeared are dropped; a new UIDVALIDITY means the server
-renumbered the folder, which is then indexed again from scratch.
+How it stays current: each mailbox at its own pace, from every minute when
+its mail usually pours in to every hour when it does not
+(:mod:`mail_mcp.habits`; ``MAIL_INDEX_INTERVAL``, 15 minutes by default,
+until a mailbox has a few days of history), as soon as the watch of its inbox
+hears of new mail (IMAP IDLE, :mod:`mail_mcp.watch`), and right after a
+mailbox is added, changed or removed. A folder whose STATUS (UIDVALIDITY,
+UIDNEXT, message count) has not changed since it was last read in full is
+skipped; for the others, the UIDs are compared with the index. UIDs it lacks
+are fetched (the first :data:`FETCH_BYTES` of each message, read-only, so
+nothing is marked read); UIDs that disappeared are dropped; a new UIDVALIDITY
+means the server renumbered the folder, which is then indexed again from
+scratch.
 """
 
 from __future__ import annotations
@@ -56,6 +62,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mail_mcp import bodystructure, extract
 from mail_mcp.accounts import MailAccount
+from mail_mcp.habits import HISTORY_DAYS, Habits
 from mail_mcp.imap_client import FolderInfo, ImapClient, ImapError
 from mail_mcp.message import parse_message, truncate
 
@@ -81,6 +88,8 @@ DEFAULT_INTERVAL = 900
 DEFAULT_WORKERS = 1  # attached files read at the same time
 MAX_WORKERS = 16
 SKIPPED_ROLES = frozenset({"flagged", "all"})  # views of mail held elsewhere
+NOT_ARRIVALS = frozenset({"sent", "drafts", "trash", "junk"})  # say nothing of incoming mail
+RESEED_SECONDS = 86400  # how often a mailbox's arrival history is read again from the index
 APART_ROLES = ("trash", "junk")  # indexed, but searched only when asked for
 NO_FILES_ROLES = frozenset({"junk"})  # attached files never read: spam carries malware
 SCOPES = ("mail", *APART_ROLES)
@@ -540,6 +549,24 @@ class MailIndex:
             )
         }
 
+    def arrival_times(self, account_id: str, since: float) -> list[float]:
+        """When the mail a mailbox received since ``since`` is dated, oldest first.
+
+        Sent, Drafts, Trash and Junk are left out: they say nothing of when
+        mail comes in.
+        """
+        return [
+            float(date)
+            for (date,) in self.db.execute(
+                "SELECT d.date FROM docs d LEFT JOIN folders f "
+                "ON f.account_id = d.account_id AND f.raw = d.folder "
+                "WHERE d.account_id = ? AND d.date >= ? AND d.date <= ? "
+                "AND coalesce(f.role, '') NOT IN ('sent', 'drafts', 'trash', 'junk') "
+                "ORDER BY d.date",
+                (account_id, since, time.time() + 3600),
+            )
+        ]
+
     def remove(self, account_id: str, raw: str, uids: set[int]) -> int:
         removed = 0
         ordered = sorted(uids)
@@ -938,7 +965,16 @@ def indexed_folders(folders: list[FolderInfo], account: MailAccount) -> list[Fol
 
 
 class Indexer:
-    """Runs the index rounds in the background for the web gateway."""
+    """Keeps the index current in the background for the web gateway.
+
+    Each mailbox has its own pace: with :class:`~mail_mcp.habits.Habits`,
+    from every minute when its mail usually pours in to every hour when it
+    does not; without, or until a mailbox has enough history,
+    ``interval``. :meth:`poke` brings one mailbox up to date now (the watch
+    of its inbox heard of new mail), :meth:`wake` every mailbox (settings
+    changed). A folder whose STATUS has not changed since it was last read
+    in full is not listed again.
+    """
 
     def __init__(
         self,
@@ -948,14 +984,22 @@ class Indexer:
         interval: float = DEFAULT_INTERVAL,
         workers: int = DEFAULT_WORKERS,
         client_factory: Callable[[MailAccount], ImapClient] = ImapClient,
+        habits: Habits | None = None,
     ):
         self.index = index
         self._accounts = accounts
         self.interval = max(30.0, float(interval))
         self.workers = max(1, min(MAX_WORKERS, int(workers)))
         self._client_factory = client_factory
+        self.habits = habits
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._next: dict[str, float] = {}  # when each mailbox is due
+        self._poked: set[str] = set()
+        self._everyone = True
+        self._seeded: dict[str, float] = {}
+        # (account, fingerprint, folder) -> STATUS when it was last read in full
+        self._unchanged: dict[tuple[str, str, str], tuple[int, int, int]] = {}
         # For the admin page: when the last round ran, and for how long.
         self.round_started_at = 0.0
         self.round_finished_at = 0.0
@@ -967,8 +1011,23 @@ class Indexer:
         return self.round_started_at > self.round_finished_at
 
     def wake(self) -> None:
-        """Run a round now: a mailbox was added, changed or removed."""
+        """Bring every mailbox up to date now: one was added, changed or removed."""
+        self._everyone = True
         self._wake.set()
+
+    def poke(self, account_id: str) -> None:
+        """Bring one mailbox up to date now: new mail reached it."""
+        self._poked.add(account_id)
+        self._wake.set()
+
+    def cadence(self, account: MailAccount, now: float | None = None) -> float:
+        """Seconds between two rounds of this mailbox, at this time of day."""
+        if self.habits is None:
+            return self.interval
+        return self.habits.interval(account.account_id, self.interval, now)
+
+    def due_at(self, account_id: str) -> float | None:
+        return self._next.get(account_id)
 
     async def start(self) -> None:
         if self._task is not None or not self.index.available:
@@ -976,6 +1035,7 @@ class Indexer:
         if not self.index.loaded:
             await self.index.load()
         self._wake = asyncio.Event()
+        self._everyone = True
         self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
@@ -990,7 +1050,7 @@ class Indexer:
         while True:
             more = False
             try:
-                more = await self.run_once()
+                more = await self._due_round()
                 await self.index.save()
             except asyncio.CancelledError:
                 raise
@@ -1000,8 +1060,50 @@ class Indexer:
                 await asyncio.sleep(0)
                 continue
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._wake.wait(), timeout=self.interval)
+                await asyncio.wait_for(self._wake.wait(), timeout=self._until_next())
             self._wake.clear()
+
+    def _until_next(self) -> float:
+        if not self._next:
+            return self.interval
+        return max(1.0, min(self._next.values()) - time.time())
+
+    def _wanted(self) -> dict[str, MailAccount]:
+        return {account.account_id: account for account in self._accounts() if account.index}
+
+    async def _due_round(self) -> bool:
+        """One round over the mailboxes that are due; True while some have mail left."""
+        wanted = self._wanted()
+        if self.index.forget_except(set(wanted)):
+            # A mailbox left the index: its mail must not stay on disk.
+            await self.index.save(force=True)
+        self._next = {key: due for key, due in self._next.items() if key in wanted}
+        now = time.time()
+        if self._everyone:
+            due = list(wanted.values())
+            self._everyone = False
+        else:
+            due = [
+                account
+                for key, account in wanted.items()
+                if key in self._poked or self._next.get(key, 0) <= now
+            ]
+        self._poked -= {account.account_id for account in due}
+        if not due:
+            return False
+        self.round_started_at = time.time()
+        more = False
+        try:
+            for account in due:
+                left = await self.sync_account(account)
+                more = more or left
+                self._next[account.account_id] = (
+                    time.time() if left else time.time() + self.cadence(account)
+                )
+        finally:
+            self.round_finished_at = time.time()
+            self.round_seconds = self.round_finished_at - self.round_started_at
+        return more
 
     async def run_once(self) -> bool:
         """One round over every indexed mailbox; True while some have mail left."""
@@ -1013,10 +1115,7 @@ class Indexer:
             self.round_seconds = self.round_finished_at - self.round_started_at
 
     async def _round(self) -> bool:
-        wanted: dict[str, MailAccount] = {}
-        for account in self._accounts():
-            if account.index:
-                wanted[account.account_id] = account
+        wanted = self._wanted()
         if self.index.forget_except(set(wanted)):
             # A mailbox left the index: its mail must not stay on disk.
             await self.index.save(force=True)
@@ -1026,19 +1125,49 @@ class Indexer:
                 more = True
         return more
 
+    def _seed(self, account: MailAccount) -> None:
+        """Read a mailbox's arrival history from the index, now and then."""
+        if self.habits is None:
+            return
+        now = time.time()
+        known = self.habits.known(account.account_id, now)
+        last = self._seeded.get(account.account_id, 0.0)
+        if now - last < (RESEED_SECONDS if known else 3600):
+            return
+        since = now - HISTORY_DAYS * 86400
+        self.habits.set(
+            account.account_id, self.index.arrival_times(account.account_id, since),
+            since=since, now=now,
+        )
+        self._seeded[account.account_id] = now
+
     async def sync_account(self, account: MailAccount, budget: int = ROUND) -> bool:
         """Bring one mailbox up to date, fetching at most ``budget`` messages."""
         index = self.index
-        index.begin_account(account.account_id, fingerprint(account))
+        print_ = fingerprint(account)
+        index.begin_account(account.account_id, print_)
+        self._seed(account)
         client = self._client_factory(account)
         backlog = 0
         try:
             folders = indexed_folders(await client.list_folders(refresh=True), account)
             index.keep_folders(account.account_id, {folder.raw_name for folder in folders})
+            states = await client.folder_states([folder.raw_name for folder in folders])
             for folder in folders:
+                key = (account.account_id, print_, folder.raw_name)
+                state = states.get(folder.raw_name)
+                if (
+                    state is not None
+                    and self._unchanged.get(key) == state
+                    and index.folder_uidvalidity(account.account_id, folder.raw_name) == state[0]
+                ):
+                    continue
+                self._unchanged.pop(key, None)
                 fetched, left = await self._sync_folder(client, account, folder, budget)
                 budget -= fetched
                 backlog += left
+                if not left and state is not None:
+                    self._unchanged[key] = state
         except (ImapError, OSError) as e:
             detail = getattr(e, "message", "") or str(e)
             logger.warning("Indexing %s failed: %s", account.address, detail)
@@ -1075,6 +1204,11 @@ class Indexer:
                 await self._fetch_files(client, raw, items)
             documents = await asyncio.to_thread(_documents, items, files, self.workers)
             index.add(account_id, raw, documents)
+            if self.habits is not None and folder.role not in NOT_ARRIVALS:
+                floor = time.time() - HISTORY_DAYS * 86400
+                self.habits.add(
+                    account_id, [d.date for d in documents if d.date and d.date >= floor]
+                )
         return len(todo), len(missing) - len(todo)
 
     async def _fetch_files(
