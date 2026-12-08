@@ -113,7 +113,8 @@ INSTRUCTIONS = (
     "one folder at a time.\n"
     "Mail, writing: `send_message`, `reply_message`, `forward_message`, "
     "`save_draft`, `update_draft`, `send_draft`, `edit_message`, `mark_messages`, "
-    "`move_messages`, `delete_messages`, `create_folder`.\n"
+    "`move_messages`, `delete_messages`, `create_folder`, `delete_folder` (empty "
+    "folders only).\n"
     "Calendars, reading: `list_calendars`, `list_events`, `search_events`, "
     "`get_event`, `find_free_time`.\n"
     "Calendars, writing: `create_event`, `update_event`, `delete_event`, "
@@ -2202,16 +2203,66 @@ async def delete_messages(
 async def create_folder(name: str, account: str | None = None) -> str:
     """Create a folder. Use the server's delimiter for nesting (e.g. "Clients/Acme").
 
+    Works on read-only mailboxes too: a new folder is empty, no mail changes.
+
     Args:
         name: The folder name to create.
         account: Which mailbox to act on (address, label or id).
     """
     try:
         mail_account, client = _resolve(account)
-        _ensure_writable(mail_account, "creating folders")
+        if not name.strip():
+            raise ToolError("A folder needs a name.")
         created = await client.create_folder(name)
         return formatting.format_action(
             f"Created folder {created!r} in {mail_account.address}."
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def delete_folder(name: str, dry_run: bool = False, account: str | None = None) -> str:
+    """Delete an empty folder. Works on read-only mailboxes too: no mail is lost.
+
+    The gateway counts the folder's messages on the server just before
+    deleting it, and refuses, saying why, if it holds any message or
+    subfolder: move them out first (move_messages). The inbox and the folders
+    with a role (Sent, Drafts, Trash, Junk, Archive) are never deleted.
+
+    Args:
+        name: The folder, as list_folders shows it.
+        dry_run: Check the folder and delete nothing.
+        account: Which mailbox to act on (address, label or id).
+    """
+    try:
+        mail_account, client = _resolve(account)
+        result = await client.delete_empty_folder(name, dry_run=dry_run)
+        folder, messages, children = result["name"], result["messages"], result["children"]
+        if messages or children:
+            reasons = []
+            if messages:
+                reasons.append(f"{messages} message{'s' if messages != 1 else ''}")
+            if children:
+                reasons.append(
+                    f"{len(children)} subfolder{'s' if len(children) != 1 else ''} "
+                    f"({', '.join(children[:10])}{', ...' if len(children) > 10 else ''})"
+                )
+            error = ToolError(
+                f"Not deleted: {folder!r} in {mail_account.address} holds "
+                f"{' and '.join(reasons)}. Only an empty folder can be deleted: move "
+                "the messages out first (move_messages), and delete or move the "
+                "subfolders."
+            )
+            error.activity_status = "denied"
+            raise error
+        if dry_run:
+            return formatting.format_action(
+                f"Dry run: nothing was deleted. {folder!r} in {mail_account.address} is "
+                "empty (0 messages, no subfolder): it can be deleted."
+            )
+        return formatting.format_action(
+            f"Deleted the empty folder {folder!r} from {mail_account.address}."
         )
     except Exception as e:
         return _handle(e)

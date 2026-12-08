@@ -1303,7 +1303,8 @@ ACCESS_CHOICES = (
     ("drafts", "Drafts only",
      "The agent writes drafts and you send them yourself. It can still file and delete mail."),
     ("read", "Read only",
-     "The agent reads and searches this mailbox. It never sends, moves or deletes."),
+     "The agent reads and searches this mailbox. It never sends, moves or deletes mail. "
+     "It can create folders and delete empty ones."),
 )
 
 

@@ -316,6 +316,20 @@ class _Handler(socketserver.StreamRequestHandler):
             name = self._unquote(args)
             self.state.folders.setdefault(name, Mailbox(name))
             self._send(f"{tag} OK CREATE completed")
+        elif command == "DELETE":
+            name = self._unquote(args)
+            mailbox = self.state.folders.get(name)
+            if mailbox is None:
+                self._send(f"{tag} NO [NONEXISTENT] no such mailbox")
+            elif mailbox is self.selected:
+                self._send(f"{tag} NO can't delete the selected mailbox")
+            else:
+                # Like a real server: whatever it holds goes with it.
+                self.state.folders.pop(name, None)
+                self._send(f"{tag} OK DELETE completed")
+        elif command == "CLOSE":
+            self.selected = None
+            self._send(f"{tag} OK CLOSE completed")
         elif command == "EXPUNGE":
             # The folder-wide form: every \\Deleted message goes, whoever flagged it.
             mailbox = self.selected

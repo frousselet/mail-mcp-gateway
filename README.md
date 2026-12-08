@@ -5,7 +5,7 @@ any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
 sort and send mail, leave mailing lists, read and write calendars, find
 people and sort arriving mail with the server's own filters or with rules the
-gateway runs itself, through **42 tools**.
+gateway runs itself, through **43 tools**.
 
 It is built to be run once and shared:
 
@@ -56,12 +56,20 @@ them.
 | `move_messages`    | Move messages to another folder                                 |
 | `delete_messages`  | Move to Trash, or expunge permanently when asked                |
 | `create_folder`    | Create a folder                                                 |
+| `delete_folder`    | Delete a folder, only if the server shows it empty; `dry_run`   |
 
 Outgoing mail is copied to the Sent folder, and replies keep `In-Reply-To` and
 `References` so threads hold together. Each mailbox gets one of three access
 levels: **Send and delete** (everything), **Drafts only** (everything but
 sending: you send the drafts yourself) or **Read only** (never send, move or
-delete).
+delete mail).
+
+Folders can be created, and deleted when empty, at every access level, *Read
+only* included: an empty folder holds no mail to lose. Just before deleting,
+`delete_folder` counts the folder's messages on the server and lists its
+subfolders; if it holds any, nothing is deleted and the agent is told how
+many, to move them out first. The inbox and the folders with a role (Sent,
+Drafts, Trash, Junk, Archive) are never deleted.
 
 ### Sending guardrails
 
@@ -631,7 +639,7 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp/<id>     42 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     43 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  │                                          │───▶ CardDAV
@@ -747,7 +755,8 @@ picks the one to act on.
   become code execution. Destructive actions are confirmed on a server-rendered
   page rather than by a `confirm()` dialog.
 - A mailbox can be attached read-only, which is enforced before anything is
-  composed, sent or written. Sending also needs the connector's permission,
+  composed, sent or written; only empty folders may still be created or
+  deleted. Sending also needs the connector's permission,
   a mailbox that is not drafts only, allowed recipients and room under the
   limits (see *Sending guardrails*).
 - The full-text index (off by default, per mailbox) is the only place the
