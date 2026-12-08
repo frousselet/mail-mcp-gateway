@@ -25,7 +25,10 @@ jobs:
           grep -o -w 'avx2\|avx512f\|avx512_vnni' /proc/cpuinfo | sort | uniq -c
           lscpu | grep 'Model name'
       - name: List candidates
-        run: /tmp/v/bin/python .github/probe/probe.py list
+        run: |
+          /tmp/v/bin/python .github/probe/probe.py list intfloat/multilingual-e5-base \
+            sentence-transformers/paraphrase-multilingual-mpnet-base-v2 \
+            Snowflake/snowflake-arctic-embed-m-v2.0 onnx-community/embeddinggemma-300m-ONNX
       - name: Download and run
         run: |
           set -u
@@ -35,41 +38,34 @@ jobs:
             for f in "$@"; do
               curl -fsSL -o "$dir/$(basename "$f")" "https://huggingface.co/$repo/resolve/$sha/$f" || echo "missing $repo $f"
             done
-            ls -la "$dir"
           }
-          sha_of() { curl -fsSL "https://huggingface.co/api/models/$1/revision/main" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])'; }
-          onnx_files() { curl -fsSL "https://huggingface.co/api/models/$1/tree/$2/onnx" | python3 -c '
-          import json, sys
-          for item in json.load(sys.stdin):
-              name = item["path"].rsplit("/", 1)[-1]
-              keep = name == "model.onnx" or "quant" in name or "int8" in name
-              drop = any(word in name for word in ("fp16", "bnb4", "q4", "_uint8", "arm64", "_O"))
-              if name.endswith(".onnx") and keep and not drop and item.get("size", 0) < 700_000_000:
-                  print(item["path"])'; }
-          probe() { # repo pool prefix
-            repo=$1; sha=$(sha_of "$repo") || return 0
+          probe() { # repo sha pool prefix files...
+            repo=$1; sha=$2; pool=$3; prefix=$4; shift 4
             dir=/tmp/m/$(echo "$repo" | tr / _)
-            files=$(onnx_files "$repo" "$sha" || true)
-            [ -z "$files" ] && { echo "## $repo: no onnx folder"; return 0; }
-            fetch "$repo" "$sha" "$dir" tokenizer.json $files
+            fetch "$repo" "$sha" "$dir" "$@"
             echo "## $repo $sha"
-            /tmp/v/bin/python .github/probe/probe.py run "$dir" "$2" "$3"
+            /tmp/v/bin/python .github/probe/probe.py run "$dir" "$pool" "$prefix"
           }
-          probe intfloat/multilingual-e5-small mean e5
-          probe Xenova/multilingual-e5-small mean e5
-          probe sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 mean none
-          probe ibm-granite/granite-embedding-107m-multilingual cls none
-      - name: Same results without AVX2 (emulated Piledriver, Opteron_G5)
+          probe Xenova/multilingual-e5-small 761b726dd34fb83930e26aab4e9ac3899aa1fa78 mean e5 \
+            tokenizer.json onnx/model.onnx onnx/model_quantized.onnx
+          probe sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 e8f8c211226b894fcb81acc59f3b34ba3efd5f42 mean none \
+            tokenizer.json onnx/model.onnx onnx/model_qint8_avx512.onnx onnx/model_quint8_avx2.onnx
+          base=$(curl -fsSL https://huggingface.co/api/models/intfloat/multilingual-e5-base/revision/main | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
+          probe intfloat/multilingual-e5-base "$base" mean e5 tokenizer.json onnx/model.onnx || true
+          mpnet=$(curl -fsSL https://huggingface.co/api/models/sentence-transformers/paraphrase-multilingual-mpnet-base-v2/revision/main | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
+          probe sentence-transformers/paraphrase-multilingual-mpnet-base-v2 "$mpnet" mean none tokenizer.json onnx/model_qint8_avx512.onnx || true
+      - name: Without AVX2 (emulated Piledriver, Opteron_G5)
         run: |
-          for dir in /tmp/m/*; do
-            for path in "$dir"/*.onnx; do
-              name=$(basename "$path")
-              case "$dir" in *e5*) pool=mean; prefix=e5;; *granite*) pool=cls; prefix=none;; *) pool=mean; prefix=none;; esac
-              /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/native.npy >/dev/null
-              if timeout 900 "$QEMU" -cpu Opteron_G5 /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/emulated.npy 2>/dev/null >/dev/null; then
-                /tmp/v/bin/python -c "import numpy as np; a=np.load('/tmp/native.npy'); b=np.load('/tmp/emulated.npy'); print('$dir/$name', 'min cos native/emulated', float((a*b).sum(1).min()))"
-              else
-                echo "$dir/$name: FAILED under emulation (exit $?)"
-              fi
-            done
+          "$QEMU" -cpu help | grep -i -E 'opteron|EPYC-v1|Haswell ' || true
+          for pick in Xenova_multilingual-e5-small/model_quantized.onnx:mean:e5 \
+                      sentence-transformers_paraphrase-multilingual-MiniLM-L12-v2/model_qint8_avx512.onnx:mean:none \
+                      sentence-transformers_paraphrase-multilingual-MiniLM-L12-v2/model_quint8_avx2.onnx:mean:none; do
+            IFS=: read -r path pool prefix <<< "$pick"
+            dir=/tmp/m/$(dirname "$path"); name=$(basename "$path")
+            echo "## emulated $path"
+            if timeout 1500 "$QEMU" -cpu Opteron_G5 /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/emulated.npy > /tmp/emulated.log 2>&1; then
+              /tmp/v/bin/python .github/probe/probe.py compare "$dir/model.onnx.npy" /tmp/emulated.npy
+            else
+              echo "   FAILED (exit $?)"; tail -5 /tmp/emulated.log
+            fi
           done
