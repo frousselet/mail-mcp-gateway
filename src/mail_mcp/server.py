@@ -35,6 +35,7 @@ from mail_mcp.accounts import AccountConfigError, AccountSet, MailAccount
 from mail_mcp.activity import ActivityEntry, ActivityLog
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError, CalendarSet
+from mail_mcp.carddav_client import CardDavClient, CardDavError
 from mail_mcp.composer import (
     ComposeError,
     build_forward,
@@ -44,6 +45,13 @@ from mail_mcp.composer import (
     revise_draft,
 )
 from mail_mcp.composer import edit_message as rewrite_message
+from mail_mcp.contacts import (
+    Contact,
+    ContactsAccount,
+    ContactsConfigError,
+    ContactsSet,
+    search_terms,
+)
 from mail_mcp.events import (
     EventError,
     build_event,
@@ -95,7 +103,10 @@ INSTRUCTIONS = (
     "Calendars, reading: `list_calendars`, `list_events`, `search_events`, "
     "`get_event`, `find_free_time`.\n"
     "Calendars, writing: `create_event`, `update_event`, `delete_event`, "
-    "`respond_to_event`.\n\n"
+    "`respond_to_event`.\n"
+    "Contacts, reading: `search_contacts`, `get_contact` (every address book of "
+    "the connection at once). Look a person up there before searching the mail "
+    "for their address.\n\n"
     "Messages are identified by their IMAP UID **within a folder**, so pass the "
     "same `folder` you listed them from. UIDs are stable, but they are not "
     "shared between folders: after a move, list again to get the new UID. "
@@ -494,6 +505,34 @@ def _resolve_calendar(selector: str | None) -> tuple[CalendarAccount, CalDavClie
     return account, client
 
 
+def _current_contacts_set() -> ContactsSet:
+    """The address books of the connection behind this call.
+
+    The single-mailbox mode reads its settings from the environment, which
+    has none for address books: it has an empty set.
+    """
+    if _MULTITENANT:
+        token = get_access_token()
+        if token is None:
+            raise ToolError("Unauthenticated: missing or invalid access token.")
+        contacts_set = (
+            REGISTRY.contacts_set_for_client_id(token.client_id) if REGISTRY else None
+        )
+        if contacts_set is None:
+            raise ToolError("Unknown connection for the presented credentials.")
+        return contacts_set
+    return ContactsSet()
+
+
+def _carddav(book: ContactsAccount) -> CardDavClient:
+    """The live CardDAV client of an address book account, with its cache."""
+    activity.note_account(book.address)
+    if _MULTITENANT and REGISTRY is not None:
+        token = get_access_token()
+        return REGISTRY.carddav_for(token.client_id if token else "", book)
+    return CardDavClient(book)
+
+
 async def _find_event(client: CalDavClient, uid: str, calendar: str | None):
     """Locate an event by UID: the named calendar first, then the others."""
     record, target = await client.find_by_uid(uid, calendar=calendar)
@@ -517,13 +556,14 @@ async def _find_event(client: CalDavClient, uid: str, calendar: str | None):
 
 def _handle(error: Exception) -> str:
     """Turn an internal error into the text the agent sees, and log it."""
-    if isinstance(error, (ImapError, SmtpError, CalDavError)):
+    if isinstance(error, (ImapError, SmtpError, CalDavError, CardDavError)):
         message = f"Error: {error.message} {error.detail}".strip()
     elif isinstance(
         error,
         (
             AccountConfigError,
             CalendarConfigError,
+            ContactsConfigError,
             ComposeError,
             EventError,
             SearchError,
@@ -681,15 +721,17 @@ ANSWER = ToolAnnotations(
 
 @mcp.tool(annotations=READ)
 async def list_accounts() -> str:
-    """List the mailboxes and calendar accounts this connection can use.
+    """List the mailboxes, calendar accounts and address books this connection can use.
 
     Every other tool takes an optional `account` argument naming one of these,
     by address, label or id. Omit it and the default is used. Mail tools look
-    at the mailboxes, calendar tools at the calendar accounts.
+    at the mailboxes, calendar tools at the calendar accounts, contact tools at
+    the address books (all of them by default).
     """
     try:
         account_set = _current_account_set()
         calendar_set = _current_calendar_set()
+        contacts_set = _current_contacts_set()
         return "\n\n".join(
             [
                 formatting.format_accounts(
@@ -698,6 +740,7 @@ async def list_accounts() -> str:
                 formatting.format_calendar_accounts(
                     list(calendar_set.accounts), calendar_set.default_account_id
                 ),
+                formatting.format_contacts_accounts(list(contacts_set.accounts)),
             ]
         )
     except Exception as e:
@@ -2636,6 +2679,85 @@ def _free_slots(
             slots.append((cursor, day_end))
         day += timedelta(days=1)
     return slots
+
+
+# ---------------------------------------------------------------------------
+# Tools: contacts
+# ---------------------------------------------------------------------------
+
+
+async def _contacts_of(account: str | None) -> list[tuple[ContactsAccount, list[Contact]]]:
+    """The people of every address book account, or of the one named."""
+    found = []
+    for book in _current_contacts_set().resolve(account):
+        found.append((book, await _carddav(book).contacts()))
+    return found
+
+
+@mcp.tool(annotations=READ)
+async def search_contacts(
+    query: str,
+    limit: int = 20,
+    account: str | None = None,
+) -> str:
+    """Find people in the address books: by name, email, phone, company or city.
+
+    Every address book of this connection is searched at once, case and
+    accents ignored ("elise" finds "Élise"). All the words must match; a phone
+    number matches whatever its format ("06 12 34 56 78" finds
+    "+33 6 12 34 56 78"). Use it to find someone's address before writing to
+    them, rather than searching the mail.
+
+    Args:
+        query: Words to find, all of them: a name, part of an email address,
+            a company, a city, or a phone number. "A phrase" in double quotes
+            stays whole.
+        limit: How many people to return (default 20, at most 100).
+        account: One address book account (address, label or id). Default:
+            all of them.
+    """
+    try:
+        terms = search_terms(query or "")
+        if not terms:
+            raise ToolError("Give a name, an address, a company or a number to look for.")
+        hits: list[tuple[ContactsAccount, Contact]] = []
+        total = 0
+        for book, people in await _contacts_of(account):
+            for person in people:
+                if not person.group and person.matches(terms):
+                    total += 1
+                    hits.append((book, person))
+        hits.sort(key=lambda hit: (hit[1].name.casefold(), hit[1].uid))
+        return formatting.format_contact_hits(
+            hits[: min(_limit(limit), 100)], total=total, query=query
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def get_contact(uid: str, account: str | None = None) -> str:
+    """Everything an address book holds about one person, by the UID search_contacts showed.
+
+    Args:
+        uid: The contact's UID, as shown by search_contacts.
+        account: The address book account it came from (address, label or id).
+            Default: all of them.
+    """
+    try:
+        wanted = (uid or "").strip()
+        if not wanted:
+            raise ToolError("Give the UID that search_contacts showed.")
+        for book, people in await _contacts_of(account):
+            for person in people:
+                if person.uid == wanted:
+                    return formatting.format_contact(person, account=book)
+        raise ToolError(
+            f"No contact has the UID {wanted!r}. Find it again with search_contacts."
+        )
+    except Exception as e:
+        return _handle(e)
+
 
 # ---------------------------------------------------------------------------
 # Entry point

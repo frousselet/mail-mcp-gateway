@@ -252,7 +252,7 @@ def test_connectors_page_says_what_the_agent_may_do_in_words():
 def test_connectors_page_shows_last_use_and_flags_an_unfinished_connector():
     assert "3 minutes ago" in ui.connectors_page("owner@example.test", [_connection()])
     empty = ui.connectors_page("owner@example.test", [_connection(accounts=[])])
-    assert "no mailbox and no calendar" in empty
+    assert "no mailbox, no calendar and no address book" in empty
 
 
 def test_the_home_page_is_a_dashboard():
@@ -269,7 +269,7 @@ def test_the_home_page_is_a_dashboard():
 
 def test_the_dashboard_names_what_each_connector_needs():
     html = _home([_connection(label="Empty", accounts=[])])
-    assert "Not finished" in html and "Attach a mailbox or a calendar" in html
+    assert "Not finished" in html and "Attach a mailbox, a calendar or an address book" in html
     assert "/connections/con_1" in html
 
 

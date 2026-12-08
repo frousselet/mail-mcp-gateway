@@ -87,7 +87,9 @@ from mail_mcp import (
 from mail_mcp.accounts import AUTH_PASSWORD, AccountConfigError, MailAccount
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError
+from mail_mcp.carddav_client import CardDavClient, CardDavError
 from mail_mcp.config import public_url
+from mail_mcp.contacts import ContactsAccount, ContactsConfigError
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
 from mail_mcp.smtp_client import SmtpError
@@ -331,6 +333,14 @@ def _connection_view(
             }
             for calendar in connection.calendars
         ],
+        "contacts": [
+            {
+                "account_id": book.account_id,
+                "address": book.address,
+                "url": book.entry_point(),
+            }
+            for book in connection.address_books
+        ],
     }
 
 
@@ -339,6 +349,9 @@ NOTICES = {
     "calendar_added": "Calendar added. The agent can use it right away.",
     "mailbox_removed": "Mailbox removed from that connector.",
     "calendar_removed": "Calendar removed from that connector.",
+    "contacts_added": "Address book added. The agent can search it right away.",
+    "contacts_updated": "Address book settings saved.",
+    "contacts_removed": "Address book removed from that connector.",
     "connector_deleted": "Connector deleted. Any agent using it has lost access.",
     "connector_renamed": "Connector renamed. The agent keeps its access.",
     "default_changed": "Default account changed.",
@@ -1549,7 +1562,11 @@ def _calendar_from_form(form: Any) -> CalendarAccount:
     )
 
 
-def _borrow_password(calendar: CalendarAccount, connection: Connection) -> None:
+def _borrow_password(
+    calendar: CalendarAccount | ContactsAccount,
+    connection: Connection,
+    error: type[ValueError] = CalendarConfigError,
+) -> None:
     """Use the password of the mailbox the form names, if it may lend it.
 
     Only a mailbox of this same connection that signs in with a password can:
@@ -1562,9 +1579,9 @@ def _borrow_password(calendar: CalendarAccount, connection: Connection) -> None:
         (box for box in connection.accounts if box.account_id == calendar.password_from), None
     )
     if mailbox is None or mailbox.auth != AUTH_PASSWORD:
-        raise CalendarConfigError(
+        raise error(
             "That mailbox is not in this connector any more, or it signs in without a "
-            "password. Type the calendar's password instead."
+            "password. Type the password instead."
         )
     calendar.secret = mailbox.secret
 
@@ -1852,6 +1869,232 @@ async def calendar_delete(request: Request) -> Response:
     return _redirect("/connectors", "calendar_removed")
 
 
+# ---------------------------------------------------------------------------
+# Address books (CardDAV)
+# ---------------------------------------------------------------------------
+
+
+def _contacts_from_form(form: Any) -> ContactsAccount:
+    """Build a ContactsAccount from the address book form (without validating)."""
+
+    def field(name: str) -> str:
+        return str(form.get(name, "") or "").strip()
+
+    return ContactsAccount(
+        address=field("address"),
+        url=field("url"),
+        username=field("username"),
+        secret=str(form.get("secret", "") or ""),
+        password_from=field("password_from"),
+    )
+
+
+async def _probe_contacts(account: ContactsAccount) -> dict[str, Any]:
+    """Try the CardDAV server with these settings; never raises."""
+    try:
+        client = CardDavClient(account)
+    except CardDavError as e:
+        return {"ok": False, "message": e.message}
+    try:
+        report = await client.check()
+    except CardDavError as e:
+        # As for calendars: the remote body goes to the log, never the browser.
+        logger.info("CardDAV probe for %s failed: %s %s", account.address, e.message, e.detail)
+        return {"ok": False, "message": e.message}
+    finally:
+        await client.close()
+    names = ", ".join(report["books"]) or "none"
+    return {"ok": True, "message": f"Connected. Address books found: {names}."}
+
+
+def _owned_contacts(uid: str, connection_id: str, contacts_id: str):
+    """``(connection, address book account)`` when both exist and belong to this user."""
+    store = _store()
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return None, None
+    book = next((b for b in connection.address_books if b.account_id == contacts_id), None)
+    return connection, book
+
+
+def _contacts_values(book: ContactsAccount) -> dict[str, Any]:
+    """A stored address book account as the form shows it (never its password)."""
+    return {
+        "address": book.address,
+        "url": book.url,
+        "username": "" if book.username == book.address else book.username,
+        "password_from": book.password_from,
+    }
+
+
+def _keep_contacts_settings(book: ContactsAccount, current: ContactsAccount) -> None:
+    """What the form does not show stays as stored; an empty password too."""
+    if not book.secret and not book.password_from:
+        book.secret = current.secret
+    book.verify_ssl = current.verify_ssl
+    book.timeout = current.timeout
+    if current.label != current.address:
+        book.label = current.label
+
+
+async def _checked_contacts(
+    book: ContactsAccount, connection: Connection
+) -> str:
+    """Why these settings cannot be saved, or "" once the server answered."""
+    try:
+        _borrow_password(book, connection, ContactsConfigError)
+        book.validate()
+    except ContactsConfigError as e:
+        return str(e)
+    probe = await _probe_contacts(book)
+    return "" if probe["ok"] else probe["message"]
+
+
+@mcp.custom_route("/connections/{connection_id}/contacts", methods=["GET"])
+async def contacts_form(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    connection = store.get_connection(request.path_params["connection_id"]) if store else None
+    if connection is None or connection.owner_id != uid:
+        return await _dashboard(request, error="That connector no longer exists.")
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    return HTMLResponse(ui.contacts_form_page(view))
+
+
+@mcp.custom_route("/connections/{connection_id}/contacts", methods=["POST"])
+async def contacts_add(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    connection_id = request.path_params["connection_id"]
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return await _dashboard(request, error="That connector no longer exists.")
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
+    book = _contacts_from_form(form)
+    problem = await _checked_contacts(book, connection)
+    if problem:
+        return HTMLResponse(
+            ui.contacts_form_page(
+                view, error=f"{problem} The address book was not saved.", values=typed
+            ),
+            status_code=400,
+        )
+    if await store.add_contacts(connection_id, book, owner_id=uid) is None:
+        return await _dashboard(request, error="Could not attach that address book.")
+    logger.info("User %s attached address book %s to %s", uid, book.address, connection_id)
+    return _redirect("/connectors", "contacts_added")
+
+
+@mcp.custom_route("/contacts/edit", methods=["GET"])
+async def contacts_edit(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, book = _owned_contacts(
+        uid,
+        request.query_params.get("connection_id", ""),
+        request.query_params.get("contacts_id", ""),
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if book is None:
+        return await _dashboard(request, error="That address book is no longer there.")
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    return HTMLResponse(
+        ui.contacts_form_page(view, values=_contacts_values(book), editing=book.account_id)
+    )
+
+
+@mcp.custom_route("/contacts/update", methods=["POST"])
+async def contacts_update(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection, current = _owned_contacts(
+        uid, str(form.get("connection_id", "")), str(form.get("contacts_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if current is None:
+        return await _dashboard(request, error="That address book is no longer there.")
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
+    book = _contacts_from_form(form)
+    book.account_id = current.account_id
+    _keep_contacts_settings(book, current)
+    problem = await _checked_contacts(book, connection)
+    if problem:
+        return HTMLResponse(
+            ui.contacts_form_page(
+                view, error=f"{problem} Nothing was changed.", values=typed,
+                editing=current.account_id,
+            ),
+            status_code=400,
+        )
+    saved = await _store().update_contacts(connection.connection_id, book, owner_id=uid)
+    if saved is None:
+        return await _dashboard(request, error="That address book is no longer there.")
+    logger.info("User %s updated address book %s", uid, book.address)
+    return _redirect("/connectors", "contacts_updated")
+
+
+@mcp.custom_route("/contacts/remove", methods=["GET"])
+async def contacts_remove_confirm(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection_id = request.query_params.get("connection_id", "")
+    contacts_id = request.query_params.get("contacts_id", "")
+    connection, book = _owned_contacts(uid, connection_id, contacts_id)
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if book is None:
+        return await _dashboard(request, error="That address book is already gone.")
+    return HTMLResponse(
+        ui.confirm_page(
+            title="Remove this address book",
+            question=f"Remove {book.address} from {connection.label!r}?",
+            detail=(
+                "The agent can no longer find these contacts. Nothing changes on the "
+                "server, and you can attach the account again later."
+            ),
+            action="/contacts/delete",
+            fields={"connection_id": connection_id, "contacts_id": contacts_id},
+            confirm_label="Remove address book",
+            email=request.session.get("email", ""),
+        )
+    )
+
+
+@mcp.custom_route("/contacts/delete", methods=["POST"])
+async def contacts_delete(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    if str(form.get("confirm", "")) != "yes":
+        return await _dashboard(request, error="That removal was not confirmed.")
+    connection_id = str(form.get("connection_id", ""))
+    contacts_id = str(form.get("contacts_id", ""))
+    if store and connection_id and contacts_id:
+        await store.remove_contacts(connection_id, contacts_id, owner_id=uid)
+    return _redirect("/connectors", "contacts_removed")
+
+
 PROBES_PER_MINUTE = 10
 _probe_log: dict[str, list[float]] = {}
 
@@ -1904,6 +2147,31 @@ async def test_calendar(request: Request) -> JSONResponse:
     except CalendarConfigError as e:
         return JSONResponse({"ok": False, "message": str(e)})
     return JSONResponse(await _probe_calendar(calendar))
+
+
+@mcp.custom_route("/test-contacts", methods=["POST"])
+async def test_contacts(request: Request) -> JSONResponse:
+    uid = _uid(request)
+    if not uid:
+        return JSONResponse({"error": "sign in first"}, status_code=401)
+    if not _probe_allowed(uid):
+        return _slow_down()
+    payload = await request.json()
+    try:
+        book = _contacts_from_form(payload)
+        connection, current = _owned_contacts(
+            uid, str(payload.get("connection_id", "")), str(payload.get("contacts_id", ""))
+        )
+        if current is not None:
+            _keep_contacts_settings(book, current)
+        if book.password_from:
+            if connection is None:
+                raise ContactsConfigError("That connector no longer exists.")
+            _borrow_password(book, connection, ContactsConfigError)
+        book.validate()
+    except ContactsConfigError as e:
+        return JSONResponse({"ok": False, "message": str(e)})
+    return JSONResponse(await _probe_contacts(book))
 
 
 # ---------------------------------------------------------------------------

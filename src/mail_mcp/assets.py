@@ -959,6 +959,24 @@ async function testCalendar(button) {
   }
 }
 
+const CONTACTS_FIELDS = ['address', 'secret', 'url', 'username', 'connection_id', 'contacts_id'];
+
+async function testContacts(button) {
+  const restore = busy(button, 'Testing');
+  setStatus('probe', 'Connecting to the CardDAV server...', 'busy');
+  try {
+    const payload = fields(CONTACTS_FIELDS);
+    const link = $('password_from');
+    payload.password_from = link && link.checked ? link.value : '';
+    const result = await postJSON('/test-contacts', payload);
+    setStatus('probe', result.message, result.ok ? 'ok' : 'error');
+  } catch (error) {
+    setStatus('probe', error.message, 'error');
+  } finally {
+    restore();
+  }
+}
+
 // --- copy ------------------------------------------------------------------
 async function copyValue(button) {
   const source = $(button.dataset.copy);
@@ -1044,6 +1062,7 @@ const ACTIONS = {
   detect: detectSettings,
   'test-mailbox': testMailbox,
   'test-calendar': testCalendar,
+  'test-contacts': testContacts,
   copy: copyValue,
   'reveal-secret': revealSecret,
 };

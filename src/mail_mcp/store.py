@@ -39,6 +39,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from mail_mcp.accounts import AUTH_PASSWORD, AccountSet, MailAccount
 from mail_mcp.calendars import CalendarAccount, CalendarSet
+from mail_mcp.contacts import ContactsAccount, ContactsSet
 
 logger = logging.getLogger("mail-mcp.store")
 
@@ -144,6 +145,7 @@ class Connection:
     accounts: list[MailAccount] = field(default_factory=list)
     calendars: list[CalendarAccount] = field(default_factory=list)
     default_calendar_id: str = ""
+    address_books: list[ContactsAccount] = field(default_factory=list)
     created_at: int = 0
     revision: int = 0
     # Whether the agent may send mail through this connector at all. New
@@ -159,6 +161,9 @@ class Connection:
         return CalendarSet(
             accounts=list(self.calendars), default_account_id=self.default_calendar_id
         )
+
+    def contacts_set(self) -> ContactsSet:
+        return ContactsSet(accounts=list(self.address_books))
 
 
 @dataclass
@@ -382,6 +387,8 @@ class ConnectionStore:
                 yield account, "oauth_client_secret_enc"
             for calendar in connection.get("calendars", {}).values():
                 yield calendar, "secret_enc"
+            for book in connection.get("contacts", {}).values():
+                yield book, "secret_enc"
 
     def _has_sealed_secrets(self) -> bool:
         return any(record.get(name) for record, name in self._sealed_fields())
@@ -498,6 +505,7 @@ class ConnectionStore:
                 "default_account_id": "",
                 "accounts": {},
                 "calendars": {},
+                "contacts": {},
                 "default_calendar_id": "",
                 "created_at": int(time.time()),
                 "revision": 0,
@@ -523,15 +531,23 @@ class ConnectionStore:
             for account in accounts
             if account.auth == AUTH_PASSWORD
         }
-        calendars: list[CalendarAccount] = []
-        for calendar_record in record.get("calendars", {}).values():
-            linked = calendar_record.get("password_from", "")
+
+        def secret_of(lent: dict[str, Any]) -> str:
+            linked = lent.get("password_from", "")
             if linked in passwords:
-                secret = passwords[linked]
-            else:
-                secret = self._dec(calendar_record.get("secret_enc", ""))
-            calendars.append(CalendarAccount.from_record(calendar_record, secret=secret))
+                return passwords[linked]
+            return self._dec(lent.get("secret_enc", ""))
+
+        calendars = [
+            CalendarAccount.from_record(calendar_record, secret=secret_of(calendar_record))
+            for calendar_record in record.get("calendars", {}).values()
+        ]
         calendars.sort(key=lambda c: c.created_at)
+        books = [
+            ContactsAccount.from_record(book_record, secret=secret_of(book_record))
+            for book_record in record.get("contacts", {}).values()
+        ]
+        books.sort(key=lambda b: b.created_at)
         return Connection(
             connection_id=record["connection_id"],
             client_id=record["client_id"],
@@ -542,6 +558,7 @@ class ConnectionStore:
             accounts=accounts,
             calendars=calendars,
             default_calendar_id=record.get("default_calendar_id", ""),
+            address_books=books,
             created_at=record.get("created_at", 0),
             revision=record.get("revision", 0),
             can_send=bool(record.get("can_send", True)),
@@ -838,11 +855,77 @@ class ConnectionStore:
     def _unlink_calendars(
         record: dict[str, Any], account_id: str, account: dict[str, Any]
     ) -> None:
-        """Give the calendars using a mailbox's password their own copy of it."""
-        for calendar in record.get("calendars", {}).values():
-            if calendar.get("password_from") == account_id:
-                calendar["password_from"] = ""
-                calendar["secret_enc"] = account.get("secret_enc", "")
+        """Give the calendars and address books using a mailbox's password
+        their own copy of it."""
+        for kind in ("calendars", "contacts"):
+            for lent in record.get(kind, {}).values():
+                if lent.get("password_from") == account_id:
+                    lent["password_from"] = ""
+                    lent["secret_enc"] = account.get("secret_enc", "")
+
+    # --- address books inside a connection ---
+
+    async def add_contacts(
+        self, connection_id: str, book: ContactsAccount, owner_id: str | None = None
+    ) -> ContactsAccount | None:
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return None
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return None
+            if not self._can_lend(record, book.password_from):
+                return None
+            book.account_id = book.account_id or "abk_" + secrets.token_hex(6)
+            book.created_at = book.created_at or int(time.time())
+            stored = book.to_record()
+            stored["secret_enc"] = "" if book.password_from else self._enc(book.secret)
+            record.setdefault("contacts", {})[book.account_id] = stored
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return book
+
+    async def update_contacts(
+        self, connection_id: str, book: ContactsAccount, owner_id: str | None = None
+    ) -> ContactsAccount | None:
+        """Replace the settings of an address book account; an empty password
+        keeps the stored one, as for calendars."""
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return None
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return None
+            current = record.get("contacts", {}).get(book.account_id)
+            if current is None or not self._can_lend(record, book.password_from):
+                return None
+            book.created_at = current.get("created_at") or book.created_at
+            stored = book.to_record()
+            if book.password_from:
+                stored["secret_enc"] = ""
+            elif book.secret:
+                stored["secret_enc"] = self._enc(book.secret)
+            else:
+                stored["secret_enc"] = current.get("secret_enc", "")
+            record["contacts"][book.account_id] = stored
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return book
+
+    async def remove_contacts(
+        self, connection_id: str, book_id: str, owner_id: str | None = None
+    ) -> bool:
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return False
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return False
+            if record.get("contacts", {}).pop(book_id, None) is None:
+                return False
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return True
 
     async def remove_calendar(
         self, connection_id: str, calendar_id: str, owner_id: str | None = None
@@ -1322,6 +1405,7 @@ class _RegistryEntry:
     revision: int
     accounts: AccountSet
     calendars: CalendarSet
+    contacts: ContactsSet
     clients: dict[str, Any] = field(default_factory=dict)
 
 
@@ -1398,6 +1482,7 @@ class MailboxRegistry:
             revision=connection.revision,
             accounts=connection.account_set(),
             calendars=connection.calendar_set(),
+            contacts=connection.contacts_set(),
         )
         self._entries[client_id] = entry
         return entry
@@ -1409,6 +1494,10 @@ class MailboxRegistry:
     def calendar_set_for_client_id(self, client_id: str) -> CalendarSet | None:
         entry = self._entry(client_id)
         return entry.calendars if entry is not None else None
+
+    def contacts_set_for_client_id(self, client_id: str) -> ContactsSet | None:
+        entry = self._entry(client_id)
+        return entry.contacts if entry is not None else None
 
     def imap_for(self, client_id: str, account: MailAccount):
         from mail_mcp.imap_client import ImapClient
@@ -1432,6 +1521,18 @@ class MailboxRegistry:
         if client is None:
             client = CalDavClient(calendar)
             entry.clients[calendar.account_id] = client
+        return client
+
+    def carddav_for(self, client_id: str, book: ContactsAccount):
+        from mail_mcp.carddav_client import CardDavClient
+
+        entry = self._entries.get(client_id)
+        if entry is None:
+            return CardDavClient(book)
+        client = entry.clients.get(book.account_id)
+        if client is None:
+            client = CardDavClient(book)
+            entry.clients[book.account_id] = client
         return client
 
     async def aclose(self) -> None:
