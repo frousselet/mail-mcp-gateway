@@ -356,7 +356,7 @@ input, select, textarea {
 .inactive-note { font-size: var(--t-sm); font-weight: 700; color: var(--ink-2); margin: var(--s2) 0 0; }
 .check:has(input:disabled) { opacity: .55; cursor: not-allowed; }
 .check:has(input:disabled) input { cursor: not-allowed; }
-.check[data-inactive] { opacity: .55; }
+.check[data-inactive], .field[data-inactive] { opacity: .55; }
 .server-group { border: 0; margin: 0; padding: 0; min-width: 0; }
 .server-group + .server-group { margin-top: var(--s4); }
 .check input[type="radio"] { border-radius: 50%; }
@@ -931,7 +931,10 @@ async function testCalendar(button) {
   const restore = busy(button, 'Testing');
   setStatus('probe', 'Connecting to the CalDAV server...', 'busy');
   try {
-    const result = await postJSON('/test-calendar', fields(CALENDAR_FIELDS));
+    const payload = fields(CALENDAR_FIELDS);
+    const link = $('password_from');
+    payload.password_from = link && link.checked ? link.value : '';
+    const result = await postJSON('/test-calendar', payload);
     setStatus('probe', result.message, result.ok ? 'ok' : 'error');
     const picker = $('default_calendar_pick');
     if (result.ok && picker && (result.calendars || []).length) {
@@ -1072,6 +1075,17 @@ function onScopeChange() {
   if (index && files) files.toggleAttribute('data-inactive', !index.checked);
 }
 
+// The calendar form: with a mailbox's password, the password field is not used.
+function onPasswordLinkChange() {
+  const link = $('password_from');
+  const secret = $('secret');
+  if (!link || !secret) return;
+  secret.disabled = link.checked;
+  secret.required = !link.checked && secret.dataset.required === '1';
+  const label = $('secret_label');
+  if (label) label.toggleAttribute('data-inactive', link.checked);
+}
+
 // --- long pages: mark the section on screen in the page index -----------------
 // The current section is the last one whose top has passed the upper third of
 // the window; at the very bottom of the page, the last one.
@@ -1114,6 +1128,7 @@ function watchSections() {
 document.addEventListener('change', function (event) {
   if (event.target.id === 'auth') onAuthChange();
   if (event.target.name === 'access' || event.target.id === 'index') onScopeChange();
+  if (event.target.id === 'password_from') onPasswordLinkChange();
   if (event.target.id === 'default_calendar_pick') {
     const target = $('default_calendar');
     if (target) target.value = event.target.value;
@@ -1155,6 +1170,7 @@ document.addEventListener('DOMContentLoaded', function () {
   pollCounts();
   onAuthChange();
   onScopeChange();
+  onPasswordLinkChange();
   watchSections();
   // These panels render visible so the form still works without scripting;
   // hide them only once we know scripting is available to bring them back.
