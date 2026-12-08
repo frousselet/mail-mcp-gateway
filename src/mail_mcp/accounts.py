@@ -111,6 +111,12 @@ class MailAccount:
     index: bool = False
     # Read the attached text, PDF and office files into that index too.
     index_attachments: bool = False
+    # Let the agent read and change the server-side filters (Sieve), over
+    # ManageSieve. Empty host: the IMAP host.
+    sieve: bool = False
+    sieve_host: str = ""
+    sieve_port: int = 4190
+    sieve_security: str = SECURITY_STARTTLS
     timeout: float = 30.0
 
     # Optional overrides; empty means "detect via SPECIAL-USE, then by name".
@@ -138,6 +144,8 @@ class MailAccount:
         self.allowed_recipients = _recipient_rules(self.allowed_recipients)
         self.send_limit_day = _count(self.send_limit_day)
         self.send_limit_minute = _count(self.send_limit_minute)
+        self.sieve_host = (self.sieve_host or "").strip()
+        self.sieve_security = (self.sieve_security or SECURITY_STARTTLS).strip().lower()
 
     # --- validation ---
 
@@ -173,9 +181,23 @@ class MailAccount:
                 )
             if not self.oauth_client_id:
                 raise AccountConfigError("XOAUTH2 requires an OAuth client ID.")
-        for port, name in ((self.imap_port, "IMAP"), (self.smtp_port, "SMTP")):
+        for port, name in (
+            (self.imap_port, "IMAP"),
+            (self.smtp_port, "SMTP"),
+            (self.sieve_port, "ManageSieve"),
+        ):
             if not 1 <= int(port) <= 65535:
                 raise AccountConfigError(f"{name} port must be between 1 and 65535.")
+        if self.sieve_security not in (SECURITY_SSL, SECURITY_STARTTLS):
+            raise AccountConfigError(
+                "ManageSieve security must be ssl or starttls: the password must not "
+                "travel in clear."
+            )
+        if self.sieve and self.auth != AUTH_PASSWORD:
+            raise AccountConfigError(
+                "Server-side filters need a mailbox that signs in with a password. "
+                "Google and Microsoft do not offer ManageSieve."
+            )
 
     # --- identity ---
 
@@ -268,6 +290,7 @@ class MailAccount:
             "read_only": self.read_only,
             "index": self.index,
             "index_attachments": self.index_attachments,
+            "filters": self.sieve,
             "settings_source": self.settings_source,
         }
 

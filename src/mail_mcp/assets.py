@@ -864,7 +864,8 @@ async function revealSecret(button) {
 const MAILBOX_FIELDS = ['address', 'secret', 'imap_host', 'imap_port', 'imap_security',
   'imap_username', 'smtp_host', 'smtp_port', 'smtp_security', 'smtp_username',
   'auth', 'oauth_provider', 'oauth_client_id', 'oauth_client_secret', 'oauth_tenant',
-  'verify_ssl', 'connection_id', 'account_id'];
+  'verify_ssl', 'sieve', 'sieve_host', 'sieve_port', 'sieve_security',
+  'connection_id', 'account_id'];
 
 async function detectSettings(button) {
   const address = ($('address') || {}).value;

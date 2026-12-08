@@ -100,7 +100,8 @@ def format_accounts(accounts: list[MailAccount], default_account_id: str = "") -
                      + (" | read-only" if account.read_only else "")
                      + (" | indexed (search_fulltext"
                         + (", attachments too" if account.index_attachments else "")
-                        + ")" if account.index else ""))
+                        + ")" if account.index else "")
+                     + (" | filters (list_filters)" if account.sieve else ""))
         lines.append("")
     lines.append(
         "Pass `account` to any tool to pick one (address, label or id); "
