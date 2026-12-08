@@ -160,6 +160,16 @@ async def test_the_received_mail_and_its_vectors_are_read_for_the_themes(
     nothing = index.received_vectors([], 0)
     assert nothing[0] == [] and nothing[2].shape[0] == 0
 
+    # A page at a time, by doc id, for the themes of all the mail.
+    first = index.received_page([box.account_id], limit=2)
+    rest = index.received_page([box.account_id], after=first[-1][0])
+    rows = first + rest
+    assert len(first) == 2 and len(rows) == len(subjects)
+    assert [row[0] for row in rows] == sorted(row[0] for row in rows)
+    assert sorted(row[2] for row in rows) == sorted(subjects)
+    assert all(len(row[3]) == matrix.shape[1] for row in rows)
+    assert index.received_page([]) == []
+
 
 async def test_a_message_is_found_by_meaning_without_its_words(
     indexer, index, box, meaning, embedder, imap_server

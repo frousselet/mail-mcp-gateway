@@ -543,17 +543,24 @@ table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
 .heat-key span { display: inline-block; width: 12px; height: 12px; border-radius: 2px; }
 .heat-key span:first-child { margin-left: var(--s1); }
 .heat-key span:last-child { margin-right: var(--s1); }
-/* Themes by week: the names of the themes need room, the weeks a label each month. */
-.heat-themes tbody th, .heat-themes thead th:first-child { width: 38%; }
-@media (min-width: 48rem) {
-  .heat-themes tbody th, .heat-themes thead th:first-child { width: 15rem; }
+/* Themes as a cloud: one hue for the biggest, the inks for the rest. */
+.cloud {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: .15em .5em; list-style: none; margin: 0; padding: var(--s3) 0;
+  font-size: 1rem; line-height: 1.1; text-align: center;
 }
-.heat-themes tbody th {
-  text-align: left; padding-right: var(--s2); line-height: 1.25; overflow-wrap: anywhere;
-}
-.heat-themes thead th { position: relative; height: 1.25rem; font-size: var(--t-xs); color: var(--ink-2); }
-/* A week's label ends at its column and runs left over the unlabelled ones. */
-.heat-themes .week { position: absolute; right: 0; bottom: 2px; white-space: nowrap; }
+@media (max-width: 40rem) { .cloud { font-size: .8rem; } }
+/* Each name keeps its width; only a name wider than the panel wraps. */
+/* Each name keeps its width, and room around it in its own size. */
+.cloud li { flex: 0 0 auto; max-width: 100%; margin: 0; padding: 0 .3em; overflow-wrap: break-word; cursor: default; }
+.cloud .sep { color: var(--ink-2); font-weight: 400; opacity: .6; }
+.cloud li:hover { text-decoration: underline; text-underline-offset: .15em; }
+.cloud .size1 { font-size: .85em; color: var(--ink-2); }
+.cloud .size2 { font-size: 1em; color: var(--ink-2); }
+.cloud .size3 { font-size: 1.3em; color: var(--ink); }
+.cloud .size4 { font-size: 1.65em; color: var(--ink); font-weight: 600; }
+.cloud .size5 { font-size: 2.1em; color: var(--chart-1); font-weight: 700; }
+.cloud .size6 { font-size: 2.7em; color: var(--chart-1); font-weight: 700; letter-spacing: -.01em; }
 @media (forced-colors: active) {
   .seg-ok, .bar, .c-ok { background: CanvasText; fill: CanvasText; }
   .c-line { stroke: CanvasText; }

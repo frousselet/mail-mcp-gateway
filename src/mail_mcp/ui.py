@@ -1045,14 +1045,20 @@ def _mail_kpis(figures: dict[str, Any]) -> str:
 
 
 def _themes_chart(figures: dict[str, Any]) -> str:
-    """The themes of the mail received over the last weeks, found by meaning."""
+    """The themes of all the mail received, found by meaning, as a cloud."""
     import datetime as _dt
 
     from mail_mcp import themes
 
     title = "Themes of your mail"
-    sub = f"Received in the last {themes.WEEKS} weeks"
+    sub = "All the mail received"
     found = figures.get("themes")
+    named = (
+        [(label, count) for label, count in zip(found.labels, found.counts, strict=True)
+         if label != "Other"]
+        if found is not None
+        else []
+    )
     if not figures.get("themes_wanted"):
         message = (
             "Turn on \u201cSearch by meaning too\u201d in a mailbox's settings "
@@ -1062,21 +1068,24 @@ def _themes_chart(figures: dict[str, Any]) -> str:
         message = "Grouping your mail by theme."
     elif found.reason == "failed":
         message = "The themes could not be found. The server log says why."
-    elif not found.labels and figures.get("themes_reading"):
+    elif not named and figures.get("themes_reading"):
         message = "The search by meaning is still reading your mail."
     elif not found.labels:
         message = (
-            f"Too few messages: {_number(found.messages)} in {themes.WEEKS} weeks, "
+            f"Too few messages: {_number(found.messages)}, "
             f"{themes.MIN_MESSAGES} needed."
         )
+    elif not named:
+        message = "No theme stands out in the subjects of your mail."
     else:
-        weeks = [
-            f"{day.day} {day:%b}"
-            for day in (_dt.date.fromtimestamp(start) for start in found.weeks)
-        ]
-        return charts.theme_heatmap(
-            found.labels, weeks, found.counts, title=title,
-            sub=f"{_number(found.messages)} messages received in the last {len(weeks)} weeks",
+        sub = f"{_number(found.messages)} messages received"
+        if found.first is not None:
+            sub += f" since {_dt.date.fromtimestamp(found.first):%B %Y}"
+        if figures.get("themes_reading"):
+            sub += ". Older mail is still being read"
+        return charts.theme_cloud(
+            [label for label, _ in named], [count for _, count in named],
+            title=title, sub=sub, total=found.messages,
         )
     return _empty_chart(title, message, sub)
 
