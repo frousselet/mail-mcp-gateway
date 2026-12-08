@@ -1171,6 +1171,9 @@ function onScopeChange() {
     const label = $(id);
     if (index && label) label.toggleAttribute('data-inactive', !index.checked);
   }
+  const files = $('index_attachments');
+  const ocr = $('index_ocr_label');
+  if (index && files && ocr) ocr.toggleAttribute('data-inactive', !(index.checked && files.checked));
 }
 
 // The calendar form: with a mailbox's password, the password field is not used.
@@ -1225,7 +1228,8 @@ function watchSections() {
 
 document.addEventListener('change', function (event) {
   if (event.target.id === 'auth') onAuthChange();
-  if (event.target.name === 'access' || event.target.id === 'index') onScopeChange();
+  if (event.target.name === 'access' || event.target.id === 'index'
+      || event.target.id === 'index_attachments') onScopeChange();
   if (event.target.id === 'password_from') onPasswordLinkChange();
   if (event.target.id === 'default_calendar_pick' || event.target.id === 'default_task_list_pick') {
     const target = $(event.target.id.replace(/_pick$/, ''));

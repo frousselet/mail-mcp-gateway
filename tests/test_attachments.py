@@ -432,7 +432,7 @@ def _slow_reader(monkeypatch, delay: float = 0.05):
     state = {"running": 0, "most": 0, "calls": 0}
     lock = threading.Lock()
 
-    def fake(kind, data, max_chars):
+    def fake(kind, data, max_chars, *, ocr=False):
         with lock:
             state["running"] += 1
             state["calls"] += 1
@@ -505,9 +505,9 @@ async def test_the_indexer_reads_files_with_its_workers(index, box, imap_server,
     seen: list[int] = []
     real = extract.read_many
 
-    def spy(messages, max_chars, workers=1):
+    def spy(messages, max_chars, workers=1, *, ocr=False):
         seen.append(workers)
-        return real(messages, max_chars, workers)
+        return real(messages, max_chars, workers, ocr=ocr)
 
     monkeypatch.setattr(extract, "read_many", spy)
     uid = imap_server.state.folders["INBOX"].add(_mail(FILES), set())

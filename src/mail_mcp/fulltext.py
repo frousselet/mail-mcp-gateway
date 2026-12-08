@@ -174,7 +174,9 @@ def fingerprint(account: MailAccount) -> str:
     """What makes an index of this mailbox valid: the same server, login and scope.
 
     Turning attachments on or off changes it too, so the mailbox is read again
-    with (or without) them.
+    with (or without) them; and so does OCR, marked by a ``:ocr`` suffix, so
+    that :meth:`MailIndex.begin_account` can tell it apart and keep the vectors
+    of the search by meaning, which do not read the files.
     """
     identity = "|".join(
         [
@@ -185,7 +187,11 @@ def fingerprint(account: MailAccount) -> str:
             "files" if account.index_attachments else "",
         ]
     )
-    return hashlib.sha256(identity.lower().encode()).hexdigest()
+    digest = hashlib.sha256(identity.lower().encode()).hexdigest()
+    return digest + (OCR_MARK if account.index_attachments and account.index_ocr else "")
+
+
+OCR_MARK = ":ocr"
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +262,7 @@ class Hit:
     role: str = ""  # of the folder: "junk" and "trash" matter to the reader
 
 
-def _attachment_files(item: dict[str, Any]) -> list[extract.File]:
+def _attachment_files(item: dict[str, Any], ocr: bool = False) -> list[extract.File]:
     """The files of a fetched message: from its parts, or from the whole."""
     raw = item.get("raw") or b""
     try:
@@ -267,10 +273,15 @@ def _attachment_files(item: dict[str, Any]) -> list[extract.File]:
                 for kind, part, payload in item["parts"]
             ]
         if int(item.get("size") or 0) <= len(raw):
-            return extract.message_files(raw)[:MAX_FILES]
+            return extract.message_files(raw, ocr=ocr)[:MAX_FILES]
     except Exception as e:
         logger.debug("Indexing message %s without its files: %s", item.get("uid"), e)
     return []
+
+
+def _decoded_size(part: bodystructure.Part) -> int:
+    """About how many bytes a part holds once its transfer encoding is undone."""
+    return part.size * 3 // 4 if part.encoding.lower() == "base64" else part.size
 
 
 def _attachment_text(item: dict[str, Any]) -> str:
@@ -320,12 +331,12 @@ def make_document(
 
 
 def _documents(
-    items: list[dict[str, Any]], attachments: bool = False, workers: int = 1
+    items: list[dict[str, Any]], attachments: bool = False, workers: int = 1, ocr: bool = False
 ) -> list[Document]:
     if not attachments:
         return [make_document(item) for item in items]
     texts = extract.read_many(
-        [_attachment_files(item) for item in items], ATTACHMENT_CHARS, workers
+        [_attachment_files(item, ocr) for item in items], ATTACHMENT_CHARS, workers, ocr=ocr
     )
     return [make_document(item, files=text) for item, text in zip(items, texts, strict=True)]
 
@@ -353,6 +364,9 @@ class MailIndex:
         self.loaded = False
         self._vectors_version = 0
         self._matrix: tuple[int, Any, Any] | None = None
+        # Vectors of a mailbox read again for OCR, by (folder, UID), until the
+        # message is back in the index.
+        self._kept_vectors: dict[str, dict[tuple[str, int], bytes]] = {}
         self.db = self._fresh()
 
     @staticmethod
@@ -480,7 +494,20 @@ class MailIndex:
         if row is not None and row[0] == print_:
             return
         if row is not None:
-            logger.info("Mailbox %s now points elsewhere: indexing it again.", account_id)
+            if row[0].removesuffix(OCR_MARK) == print_.removesuffix(OCR_MARK):
+                # OCR turned on or off: the files are read again, but the
+                # vectors come from the subject and text only, so they stay.
+                logger.info("OCR of mailbox %s changed: reading its files again.", account_id)
+                self._kept_vectors[account_id] = {
+                    (folder, int(uid)): vec
+                    for folder, uid, vec in self.db.execute(
+                        "SELECT d.folder, d.uid, v.vec FROM docs d "
+                        "JOIN vectors v ON v.doc_id = d.id WHERE d.account_id = ?",
+                        (account_id,),
+                    )
+                }
+            else:
+                logger.info("Mailbox %s now points elsewhere: indexing it again.", account_id)
             self.drop_account(account_id)
         self.db.execute(
             "INSERT INTO accounts (account_id, fingerprint) VALUES (?, ?)",
@@ -490,6 +517,8 @@ class MailIndex:
         self.dirty = True
 
     def finish_account(self, account_id: str, *, error: str = "", backlog: int = 0) -> None:
+        if not error and not backlog:
+            self._kept_vectors.pop(account_id, None)  # what is left was deleted meanwhile
         if error:
             self.db.execute(
                 "UPDATE accounts SET error = ? WHERE account_id = ?", (error, account_id)
@@ -515,6 +544,8 @@ class MailIndex:
         gone = self.account_ids() - keep
         for account_id in gone:
             self.drop_account(account_id)
+        for account_id in set(self._kept_vectors) - keep:
+            del self._kept_vectors[account_id]
         return len(gone)
 
     def folder_uidvalidity(self, account_id: str, raw: str) -> int | None:
@@ -599,7 +630,8 @@ class MailIndex:
         return removed
 
     def add(self, account_id: str, raw: str, documents: list[Document]) -> int:
-        added = 0
+        added = restored = 0
+        kept = self._kept_vectors.get(account_id)
         for document in documents:
             cursor = self.db.execute(
                 "INSERT OR IGNORE INTO docs (account_id, folder, uid, date, subject, "
@@ -617,6 +649,13 @@ class MailIndex:
             )
             if not cursor.rowcount:
                 continue
+            vector = kept.pop((raw, document.uid), None) if kept else None
+            if vector is not None:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO vectors (doc_id, vec) VALUES (?, ?)",
+                    (cursor.lastrowid, vector),
+                )
+                restored += 1
             self.db.execute(
                 "INSERT INTO fts (rowid, subject, sender, recipients, body, attachments, "
                 "files) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -632,6 +671,8 @@ class MailIndex:
             )
             added += 1
         self.db.commit()
+        if restored:
+            self._vectors_changed()
         if added:
             self.dirty = True
         return added
@@ -1463,12 +1504,13 @@ class Indexer:
         missing = sorted(present - indexed, reverse=True)  # newest first
         todo = missing[: max(0, budget)]
         files = account.index_attachments and folder.role not in NO_FILES_ROLES
+        ocr = files and account.index_ocr
         for start in range(0, len(todo), BATCH):
             batch = todo[start : start + BATCH]
             items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
             if files:
-                await self._fetch_files(client, raw, items)
-            documents = await asyncio.to_thread(_documents, items, files, self.workers)
+                await self._fetch_files(client, raw, items, ocr)
+            documents = await asyncio.to_thread(_documents, items, files, self.workers, ocr)
             if index.add(account_id, raw, documents) and self.on_added is not None:
                 self.on_added()
             if self.habits is not None and folder.role not in NOT_ARRIVALS:
@@ -1479,14 +1521,15 @@ class Indexer:
         return len(todo), len(missing) - len(todo)
 
     async def _fetch_files(
-        self, client: ImapClient, raw: str, items: list[dict[str, Any]]
+        self, client: ImapClient, raw: str, items: list[dict[str, Any]], ocr: bool = False
     ) -> None:
         """Fetch the files worth reading of the messages that were cut short.
 
         A message that fit in :data:`FETCH_BYTES` is already whole. For the
         others, BODYSTRUCTURE says which parts are files to read: text files
         are read from their start, PDF and office files whole up to
-        :data:`DOCUMENT_BYTES`, and nothing else is downloaded.
+        :data:`DOCUMENT_BYTES`, with ``ocr`` pictures too (from
+        :data:`mail_mcp.extract.OCR_MIN_BYTES`), and nothing else is downloaded.
         """
         cut = [item for item in items if int(item.get("size") or 0) > len(item.get("raw") or b"")]
         if not cut:
@@ -1495,8 +1538,12 @@ class Indexer:
         for item in cut:
             chosen: list[tuple[str, bodystructure.Part]] = []
             for part in bodystructure.leaf_parts(structures.get(item["uid"])):
-                kind = extract.kind_of(part.content_type, part.filename, part.disposition)
+                kind = extract.kind_of(
+                    part.content_type, part.filename, part.disposition, ocr=ocr
+                )
                 if kind is None or (kind != "text" and part.size > DOCUMENT_BYTES):
+                    continue
+                if kind == "image" and _decoded_size(part) < extract.OCR_MIN_BYTES:
                     continue
                 chosen.append((kind, part))
                 if len(chosen) >= MAX_FILES:

@@ -37,6 +37,14 @@ RUN python /tmp/fetch_model.py /opt/mail-mcp/model
 
 FROM python:3.12-slim AS runtime
 
+# Tesseract, for the OCR of pictures and scanned PDF pages (mail_mcp.ocr): the
+# library and its French and English models from Debian, not the tesseract
+# program, whose own dependencies would more than double what this adds.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libtesseract5 tesseract-ocr-fra tesseract-ocr-eng \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv

@@ -1521,10 +1521,16 @@ def mailbox_form_page(
     </label>
     <label class="check" for="index_attachments" id="index_attachments_label"{"" if _checked(values, "index") else " data-inactive"}>
       <input type="checkbox" id="index_attachments" name="index_attachments" value="1"{_checked(values, "index_attachments")}>
-      <span><strong>Index attachments too.</strong> Text, PDF with a text layer, Word,
-      Excel, PowerPoint and OpenDocument files up to 10 MB. Scans, images, encrypted
-      files, programs and documents with macros are skipped. Changing this reads the
-      mailbox again.</span>
+      <span><strong>Index attachments too.</strong> Text, PDF, Word, Excel, PowerPoint
+      and OpenDocument files up to 10 MB. Encrypted files, programs and documents with
+      macros are skipped. Changing this reads the mailbox again.</span>
+    </label>
+    <label class="check" for="index_ocr" id="index_ocr_label"{"" if _checked(values, "index") and _checked(values, "index_attachments") else " data-inactive"}>
+      <input type="checkbox" id="index_ocr" name="index_ocr" value="1"{_checked(values, "index_ocr")}>
+      <span><strong>Read scans and pictures too (OCR).</strong> PNG, JPEG and TIFF
+      pictures from 20 KB, and the first 5 pages without text of a PDF, read in French
+      and English on this server. Slow on an older processor. Changing this reads the
+      mailbox again, without computing the search by meaning again.</span>
     </label>
     <label class="check" for="index_semantic" id="index_semantic_label"{"" if _checked(values, "index") else " data-inactive"}>
       <input type="checkbox" id="index_semantic" name="index_semantic" value="1"{_checked(values, "index_semantic")}>
