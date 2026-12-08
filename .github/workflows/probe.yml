@@ -1,0 +1,71 @@
+# Temporary (removed before merge): picks the embedding model for semantic search.
+name: Probe embedding models
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Engine and emulator
+        run: |
+          python3 -m venv /tmp/v
+          /tmp/v/bin/pip -q install onnxruntime==1.32.0 tokenizers==0.23.3 numpy==2.5.5
+          sudo apt-get -qq update && sudo apt-get -qq install -y qemu-user-static >/dev/null
+          grep -o -w 'avx2\|avx512f\|avx512_vnni' /proc/cpuinfo | sort | uniq -c
+          lscpu | grep 'Model name'
+      - name: List candidates
+        run: /tmp/v/bin/python .github/probe/probe.py list
+      - name: Download and run
+        run: |
+          set -u
+          fetch() { # repo sha dir files...
+            repo=$1; sha=$2; dir=$3; shift 3
+            mkdir -p "$dir"
+            for f in "$@"; do
+              curl -fsSL -o "$dir/$(basename "$f")" "https://huggingface.co/$repo/resolve/$sha/$f" || echo "missing $repo $f"
+            done
+            ls -la "$dir"
+          }
+          sha_of() { curl -fsSL "https://huggingface.co/api/models/$1/revision/main" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])'; }
+          onnx_files() { curl -fsSL "https://huggingface.co/api/models/$1/tree/$2/onnx" | python3 -c '
+          import json, sys
+          for item in json.load(sys.stdin):
+              name = item["path"].rsplit("/", 1)[-1]
+              keep = name == "model.onnx" or "quant" in name or "int8" in name
+              drop = any(word in name for word in ("fp16", "bnb4", "q4", "_uint8", "arm64", "_O"))
+              if name.endswith(".onnx") and keep and not drop and item.get("size", 0) < 700_000_000:
+                  print(item["path"])'; }
+          probe() { # repo pool prefix
+            repo=$1; sha=$(sha_of "$repo") || return 0
+            dir=/tmp/m/$(echo "$repo" | tr / _)
+            files=$(onnx_files "$repo" "$sha" || true)
+            [ -z "$files" ] && { echo "## $repo: no onnx folder"; return 0; }
+            fetch "$repo" "$sha" "$dir" tokenizer.json $files
+            echo "## $repo $sha"
+            /tmp/v/bin/python .github/probe/probe.py run "$dir" "$2" "$3"
+          }
+          probe intfloat/multilingual-e5-small mean e5
+          probe Xenova/multilingual-e5-small mean e5
+          probe sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 mean none
+          probe ibm-granite/granite-embedding-107m-multilingual cls none
+      - name: Same results without AVX2 (emulated Piledriver, Opteron_G5)
+        run: |
+          for dir in /tmp/m/*; do
+            for path in "$dir"/*.onnx; do
+              name=$(basename "$path")
+              case "$dir" in *e5*) pool=mean; prefix=e5;; *granite*) pool=cls; prefix=none;; *) pool=mean; prefix=none;; esac
+              /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/native.npy >/dev/null
+              if timeout 900 qemu-x86_64-static -cpu Opteron_G5 /tmp/v/bin/python .github/probe/probe.py same "$dir" "$name" $pool $prefix /tmp/emulated.npy 2>/dev/null >/dev/null; then
+                /tmp/v/bin/python -c "import numpy as np; a=np.load('/tmp/native.npy'); b=np.load('/tmp/emulated.npy'); print('$dir/$name', 'min cos native/emulated', float((a*b).sum(1).min()))"
+              else
+                echo "$dir/$name: FAILED under emulation (exit $?)"
+              fi
+            done
+          done
