@@ -88,18 +88,23 @@ def daily_activity_chart(
     names: tuple[str, str] = ("Succeeded", "Failed or refused"),
     empty: str = "",
     sub: str = "",
+    stacked: bool = True,
 ) -> str:
     """Calls per day (or hour, week, month), successes and failures stacked.
 
     Two series, so the legend is always there and both are named; colour only
     reinforces what the words already say. ``names`` renames them (mail
     received and spam use the same chart), the second being the alert one.
+
+    ``stacked=False`` draws one series, the total: the failures are only in
+    each column's tooltip, for a chart where they are not the point.
     """
     if not days or not any(day.total for day in days):
         message = empty or "No call in this period."
         return (f'<figure class="chart">{_caption(title, sub)}'
                 f'<p class="panel-empty">{_esc(message)}</p></figure>')
     ok_name, alert_name = names
+    unit_name = "calls"
 
     top = _nice_ceiling(max(day.total for day in days))
     peak = max(range(len(days)), key=lambda index: days[index].total)
@@ -122,11 +127,14 @@ def daily_activity_chart(
         # the tooltip and the table, so it costs a little area, not the truth.
         # Whatever it takes comes out of the success segment, so the two always
         # add up to the column.
-        alert_share = max(6, _pct(day.failed, day.total)) if day.failed else 0
-        if day.failed:
+        alert_share = max(6, _pct(day.failed, day.total)) if day.failed and stacked else 0
+        if not stacked:
+            if day.total:
+                segments.append('<span class="seg seg-ok v100 capped"></span>')
+        elif day.failed:
             gap = " gapped" if day.ok else ""
             segments.append(f'<span class="seg seg-alert v{alert_share}{gap}"></span>')
-        if day.ok:
+        if day.ok and stacked:
             share = 100 - alert_share
             segments.append(
                 f'<span class="seg seg-ok v{share}{"" if day.failed else " capped"}"></span>'
@@ -136,9 +144,14 @@ def daily_activity_chart(
             if index == peak and day.total
             else ""
         )
+        if stacked:
+            tip = (f"{_esc(day.full)}: {day.ok:,} {_esc(ok_name.lower())}, "
+                   f"{day.failed:,} {_esc(alert_name.lower())}")
+        else:
+            tip = f"{_esc(day.full)}: {day.total:,} {_esc(unit_name)}" + (
+                f", {day.failed:,} {_esc(alert_name.lower())}" if day.failed else "")
         columns.append(
-            f'<div class="slot" title="{_esc(day.full)}: {day.ok:,} {_esc(ok_name.lower())}, '
-            f'{day.failed:,} {_esc(alert_name.lower())}">'
+            f'<div class="slot" title="{tip}">'
             f'<span class="col v{column_height}">{value}{"".join(segments)}</span></div>'
         )
 
@@ -148,6 +161,18 @@ def daily_activity_chart(
     )
     total_ok = sum(day.ok for day in days)
     total_failed = sum(day.failed for day in days)
+    if not stacked:
+        total = total_ok + total_failed
+        return f"""
+<figure class="chart">
+  {_caption(title, sub)}
+  <div class="plot" role="img" aria-label="{_esc(title)}: {total:,} {_esc(unit_name)} over
+    {len(days)} {_esc(unit)}s, peaking at {days[peak].total:,} on {_esc(days[peak].full)}.">
+    <div class="scale" aria-hidden="true">{scale}</div>
+    <div class="cols">{"".join(columns)}</div>
+    <div class="axis" aria-hidden="true">{axis}</div>
+  </div>
+</figure>"""
 
     return f"""
 <figure class="chart">
@@ -173,17 +198,21 @@ def tool_usage_chart(
     unit: str = "calls",
     sub: str = "",
     notes: Sequence[str] | None = None,
+    marks: Sequence[str] | None = None,
 ) -> str:
     """A ranking (tools, senders, domains...): the name and its count on one
     line, a bar under them. One series, so no legend. ``notes`` adds a short
-    word after each count, a size for instance.
+    word after each count, a size for instance; ``marks`` puts markup before
+    each name (a face, an icon), already escaped.
     """
     if not counts:
         return ""
     top = max(count for _, count in counts)
     rows = "".join(
-        f'<li class="rank" title="{_esc(name)}: {count:,} {_esc(unit)}">'
-        f'<span class="rank-label">{_esc(name)}</span>'
+        f'<li class="rank{" with-mark" if marks else ""}"'
+        f' title="{_esc(name)}: {count:,} {_esc(unit)}">'
+        + (f'<span class="rank-mark">{marks[index]}</span>' if marks else "")
+        + f'<span class="rank-label">{_esc(name)}</span>'
         f'<span class="rank-value">{count:,}'
         + (f'<span class="rank-note">{_esc(notes[index])}</span>' if notes else "")
         + "</span>"
@@ -424,6 +453,5 @@ def theme_cloud(
     return f"""
 <figure class="chart">
   {_caption(title, sub)}
-  <p class="legend">The bigger the name, the more messages.</p>
   <ul class="cloud" aria-label="{_esc(title)}">{"".join(words)}</ul>
 </figure>"""

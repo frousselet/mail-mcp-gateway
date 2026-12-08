@@ -464,18 +464,18 @@ fourth, where "flight delayed" put it first.
 The home page answers two questions: is everything working, and what have the
 agents been doing? It has three views, as tabs at the top.
 
-- **Overview** opens on a one-line verdict, stamped with a postmark that carries
-  the date and time it was drawn (violet when all is well, red when a connector
-  is not finished; failed calls are not counted there), then four figures (calls in the last 24 hours, the share that
-  succeeded over the fortnight, the median response time, the connectors), the
-  calls per day with failures stacked on top, what needs attention (an
-  unfinished connector, the latest failed or refused calls with their reason,
-  open sign-up) or else the most used tools, and the latest calls. A table
-  gives each connector its status in words (Working, Some calls failed,
-  Waiting for the agent, Not finished, Quiet this week), its fortnight as a
-  sparkline, its weekly volume and failures, and when it was last used. Below,
-  **Your mail** and **Your calendars** in four figures each, and the themes of
-  your mail (see below).
+- **Overview** opens on a one-line verdict: *Everything is working.*, a
+  connector that is not finished, or a server that does not answer (see
+  Server checks below), which then gets a tile of its own with its address, the
+  reason and since when. A failed tool call never changes the verdict: a wrong
+  argument is not an outage, and failures stay in the activity log. Then four
+  tiles (calls in the last 24 hours against the day before, the servers that
+  answer, the median response time, the connectors), the calls per day, the
+  most used tools (or an unfinished connector, or open sign-up), each
+  connector with its fortnight as a sparkline (Working, Waiting for the agent,
+  Not finished, Quiet this week), and the latest calls. Below, **Your mail**
+  and **Your calendars** in four figures each, and the themes of your mail (see
+  below).
 - **Mail** adds up every mailbox of the signed-in user, in the same sections
   as a mailbox's own page (see Statistics): Volume, Senders, Spam and
   Attachments, with one curve for all the messages they hold.
@@ -484,11 +484,26 @@ agents been doing? It has three views, as tabs at the top.
 The page reloads itself once a first reading is in. Charts carry no table of
 numbers: each bar, cell and point gives its exact value in a tooltip.
 
+The pages are reached from a floating bar of icons: on the left, centred, on a
+computer, and at the bottom on a phone. The name of each page shows on hover.
+The avatar at its end opens the account menu (Passkeys, Sign out).
+
 Long pages (the Mail view, a mailbox's statistics, the administration page)
 keep an index of their sections at the top of the window while scrolling, with
 the section on screen marked. Pages further down (a mailbox form, a statistics
 page, a user) show the way back up above their title: Connectors, then the
 connector, for instance.
+
+### Server checks
+
+Every 10 minutes the gateway signs in to the servers of every attached
+mailbox (IMAP, and SMTP when the agent may send), calendar account (CalDAV)
+and address book (CardDAV), reads nothing and signs out. A server that does not
+answer, or refuses the login, is tried again 30 seconds later before it
+counts. A server added or edited is checked the next time its owner opens the
+home page. The results stay in memory; the log gets one line when a server
+stops answering and one when it answers again. `MAIL_HEALTH_INTERVAL` sets the
+pause in seconds (600 by default); `0` turns the checks off.
 
 ### Themes of your mail
 
@@ -651,9 +666,17 @@ Font License), so the strict Content-Security-Policy needs no outside origin.
 Every tool call an agent makes is recorded and shown at `/logs`: when it ran,
 which connector and mailbox it went through, which tool, the arguments worth
 auditing, whether it succeeded, was refused or failed, and how long it took.
-The view covers the period you pick (the last 24 hours, 7, 30 or 90 days, the
-last year, everything recorded, or dates of your choice), filters by connector,
-mailbox, tool and outcome, and each user only ever sees their own connectors.
+Each user only ever sees their own connectors.
+
+The **Live** tab lists the calls as they arrive, without reloading the page:
+the newest at the top, grouped by day in the reader's own time zone, with a
+search box (tool, mailbox, connector, arguments and error text, accents
+ignored) and filters by connector, mailbox, tool and outcome. Clicking a call
+opens its detail: arguments, duration, and the whole error when there is one.
+The *Live* button pauses the list and starts it again; *Older calls* loads
+the next 100. The page asks `/logs/feed` for what is new, which waits up to 25
+seconds for a call before answering. Without JavaScript, the same filters work
+as a plain form.
 
 | Recorded                                              | Never recorded                      |
 | ----------------------------------------------------- | ----------------------------------- |
@@ -661,22 +684,21 @@ mailbox, tool and outcome, and each user only ever sees their own connectors.
 | Tool name, connector, mailbox, outcome, error text    | Attachment contents                 |
 | Timestamps                                            | Passwords, tokens, client secrets   |
 
-The page leads with four figures for the period (calls, failures, median
-duration with its 95th percentile, oldest call kept), then plots the calls with
-failures stacked on top, in columns of an hour, a day, a week or a month
-depending on the length of the period, and the tools the agents actually reach
-for. Below come a weekday by hour grid of when agents call, and the time each
-tool takes: median, 95th percentile and slowest call, measured on the gateway
-so it includes the mail server's share. The list of calls is grouped by day,
-in the reader's own time zone. A refresh token presented twice (see
-Security) is recorded here too.
+The **Statistics** tab covers the period you pick (the last 24 hours, 7, 30
+or 90 days, the last year, everything recorded, or dates of your choice). It
+leads with the calls, the median duration and the mailboxes used, then plots
+the calls in columns of an hour, a day, a week or a month depending on the
+length of the period, and the tools the agents actually reach for. Below come a
+weekday by hour grid of when agents call, and the time each tool takes: median,
+95th percentile and slowest call, measured on the gateway so it includes the
+mail server's share. A refresh token presented twice (see Security) is
+recorded in the log too.
 
-The charts are server-rendered HTML, not a charting library: no script runs, the
-strict CSP holds, and the labels keep their size on a phone instead of shrinking
-with the picture. Magnitudes ride on generated utility classes because
-`style-src 'self'` forbids inline styles. Every chart names its series in words,
-carries a description for screen readers, and is followed by the same numbers as
-a table.
+The charts are server-rendered HTML, not a charting library: the strict CSP
+holds, and the labels keep their size on a phone instead of shrinking with the
+picture. Magnitudes ride on generated utility classes because `style-src
+'self'` forbids inline styles. Every chart names its series in words, carries a
+description for screen readers, and gives each exact value in a tooltip.
 
 The log is a JSONL file next to the store. An administrator sets how long it
 keeps calls in the admin view: none, 24 hours, 7, 30 or 90 days, 1 year or
@@ -719,9 +741,11 @@ since the stored passwords cannot be read without it.
 Open `http://localhost:8000/`, create your account with a passkey (the first
 account is the owner's; sign-up closes after it), then:
 
-1. **Create a connector** and give it a name. You get its own MCP URL
-   (`/mcp/con_…`), an OAuth client ID and a client secret. The secret is
-   shown once; to see it again, confirm with your passkey.
+1. **Create a connector**: a guide in three steps (name, mailbox, connect).
+   Give it a name, then add its first mailbox (step 2, which can be skipped),
+   and step 3 shows its own MCP URL (`/mcp/con_…`), its OAuth client ID and
+   its client secret, each with a copy button. The secret is shown once; to
+   see it again, confirm with your passkey.
 2. **Add a mailbox**: type the address, hit *Detect settings*, enter the
    password, hit *Test connection*. The mailbox is only saved once IMAP **and**
    SMTP actually answered.
@@ -834,6 +858,7 @@ picks the one to act on.
 | `server.py`         | The MCP tools and how a request resolves to a mailbox      |
 | `activity.py`       | The activity log behind `/logs`, and what it redacts       |
 | `admin.py`          | The admin pages' figures, and the background mail counts   |
+| `health.py`         | The server checks behind the home page's outage tile       |
 | `mailstats.py`      | A mailbox's last 30 days: arrivals, spam, files, tops      |
 | `calstats.py`       | A calendar account's year: events, hours, people           |
 | `web.py`            | Onboarding UI, connector management, the ASGI app          |

@@ -20,10 +20,12 @@ from __future__ import annotations
 import contextvars
 import html
 import re
+import zlib
 from typing import Any
 
 from mail_mcp import charts
-from mail_mcp.assets import CSS_VERSION, JS_VERSION
+from mail_mcp.assets import CSS_VERSION, FAVICON_VERSIONS, JS_VERSION
+from mail_mcp.icons import ICONS
 
 PRODUCT = "Mail MCP Gateway"
 
@@ -73,20 +75,24 @@ def page(
 
     ``title`` names the page: seven tabs called "Mail MCP Gateway" are no help
     to anyone halfway through setup. ``email`` is the signed-in user: with it
-    the masthead carries the navigation, without it the page is drawn as the
-    outside of the envelope (sign-in, sign-up, a refused request).
+    the side bar carries the navigation, without it the page is one card in
+    the middle (sign-in, sign-up, a refused request).
     """
     outside = not email
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{esc(title)} - {PRODUCT}</title>
+<link rel="icon" href="/favicon.ico?v={FAVICON_VERSIONS["favicon.ico"]}" sizes="32x32">
+<link rel="icon" href="/favicon.svg?v={FAVICON_VERSIONS["favicon.svg"]}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v={FAVICON_VERSIONS["apple-touch-icon.png"]}">
 <link rel="stylesheet" href="/assets/app.css?v={CSS_VERSION}">
 <script src="/assets/app.js?v={JS_VERSION}" defer></script>
 </head>
 <body class="{'outside' if outside else 'inside'}"{f' data-after="{esc(after)}"' if after else ""}>
 <a class="skip" href="#main">Skip to content</a>
+<div class="app">
 {_with_csrf(_masthead(email, current))}
 <div class="shell{' shell-wide' if wide else ''}">
 {_with_csrf(nav)}
@@ -94,57 +100,207 @@ def page(
 {_with_csrf(body)}
 </main>
 </div>
+</div>
 </body></html>"""
+
+
+def icon(name: str, label: str = "") -> str:
+    """A Lucide icon, drawn in the colour of the text around it.
+
+    Without ``label`` it is decoration, hidden from screen readers; with one,
+    it is the only word for what it shows.
+    """
+    shape = ICONS[name]
+    if label:
+        return (
+            f'<svg class="i" viewBox="0 0 24 24" role="img" aria-label="{esc(label)}">'
+            f"<title>{esc(label)}</title>{shape}</svg>"
+        )
+    return f'<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{shape}</svg>'
+
+
+def _ico(name: str, tone: str = "", size: str = "") -> str:
+    """An icon in a tinted tile: what a tile or a row is about."""
+    classes = " ".join(c for c in ("ico", size, f"tone-{tone}" if tone else "") if c)
+    return f'<span class="{classes}">{icon(name)}</span>'
+
+
+def _initials(text: str) -> str:
+    """Up to two letters for a name or an address."""
+    name = (text or "?").split("@", 1)[0]
+    if "@" not in (text or "") and "." in name and " " not in name:
+        return name[:1].upper()  # a domain: its first letter
+    words = [w for w in re.split(r"[^0-9A-Za-zÀ-ÿ]+", name) if w]
+    if not words:
+        return "?"
+    if len(words) == 1:
+        return words[0][:1].upper()
+    return (words[0][:1] + words[1][:1]).upper()
+
+
+def _avatar(text: str, size: str = "") -> str:
+    """A face for an account or a connector: its initials on its own colour.
+
+    The colour comes from the text, so the same account looks the same on
+    every page.
+    """
+    hue = zlib.crc32((text or "").lower().encode()) % 8
+    classes = " ".join(c for c in ("avatar", size, f"hue{hue}") if c)
+    return f'<span class="{classes}" aria-hidden="true">{esc(_initials(text))}</span>'
+
+
+def _ring(share: float | None, value: str, label: str = "", *, tone: str = "",
+          size: str = "") -> str:
+    """A share of a whole, drawn round, with its value in the middle."""
+    pct = 0.0 if share is None else max(0.0, min(100.0, round(share * 100, 1)))
+    classes = " ".join(c for c in ("ring", size, f"tone-{tone}" if tone else "") if c)
+    fill = (
+        f'<circle class="ring-fill" cx="50" cy="50" r="42" pathLength="100" '
+        f'stroke-dasharray="{pct:g} 100"/>'
+        if pct > 0
+        else ""
+    )
+    caption = f"<span>{esc(label)}</span>" if label and size != "sm" else ""
+    return (
+        f'<div class="{classes}" role="img" aria-label="{esc(label + ": " if label else "")}{esc(value)}">'
+        f'<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">'
+        f'<circle class="ring-track" cx="50" cy="50" r="42"/>{fill}</svg>'
+        f'<div class="ring-text" aria-hidden="true"><strong>{esc(value)}</strong>{caption}</div></div>'
+    )
+
+
+def _meter(parts: list[tuple[str, int, str]], *, label: str, key: bool = True,
+           thin: bool = False) -> str:
+    """Parts of a whole in one bar: ``(name, count, tone)``, then their key.
+
+    Each part's exact count is in its tooltip and in the key; the bar is the
+    picture of it.
+    """
+    total = sum(count for _, count, _ in parts)
+    spans = []
+    for name, count, tone in parts:
+        if count <= 0 or total <= 0:
+            continue
+        width = max(1, round(count * 100 / total))
+        spans.append(
+            f'<span class="w{min(width, 100)} m-{esc(tone or "accent")}" '
+            f'title="{esc(name)}: {count:,}"></span>'
+        )
+    bar = (
+        f'<div class="meter{" thin" if thin else ""}" role="img" aria-label="{esc(label)}: '
+        + esc(", ".join(f"{name} {count:,}" for name, count, _ in parts))
+        + f'">{"".join(spans)}</div>'
+    )
+    if not key:
+        return bar
+    items = "".join(
+        f'<li><span class="sw m-{esc(tone or "accent")}"></span>{esc(name)} '
+        f"<strong>{count:,}</strong></li>"
+        for name, count, tone in parts
+    )
+    return f'{bar}<ul class="meter-key" aria-hidden="true">{items}</ul>'
+
+
+def _chip(text: str, name: str = "", *, title: str = "") -> str:
+    """A short fact with its icon."""
+    hover = f' title="{esc(title)}"' if title else ""
+    return f'<span class="chip"{hover}>{icon(name) if name else ""}{text}</span>'
+
+
+def _tip(text: str) -> str:
+    """An info dot: the explanation, for whoever wants it, out of the way."""
+    return (
+        f'<span class="tip" tabindex="0" data-tip="{esc(text)}" role="note" '
+        f'aria-label="{esc(text)}">{icon("info")}</span>'
+    )
+
+
+def _tile(inner: str, *, title: str = "", name: str = "", span: str = "",
+          more: tuple[str, str] | None = None, ident: str = "", tone: str = "",
+          action: str = "") -> str:
+    """One tile of a grid: an icon and a title, then what it shows.
+
+    ``more`` is a link to the rest, ``action`` markup at the end of the head
+    (a badge, a button).
+    """
+    head = ""
+    if title:
+        link = (
+            f'<a class="more-link" href="{esc(more[1])}">{esc(more[0])}{icon("chevron-right")}</a>'
+            if more
+            else ""
+        )
+        if action:
+            link += f'<div class="tile-actions">{action}</div>'
+        anchor = f' id="{esc(ident)}"' if ident else ""
+        head = (
+            f'<div class="tile-head">{_ico(name, tone, "sm") if name else ""}'
+            f"<h2{anchor}>{esc(title)}</h2>{link}</div>"
+        )
+    classes = " ".join(c for c in ("tile", span) if c)
+    return f'<section class="{classes}">{head}{inner}</section>'
 
 
 def _mark() -> str:
     """The product mark: a postmark ring and its cancellation lines."""
     return (
         '<svg class="mark" viewBox="0 0 48 28" aria-hidden="true" focusable="false">'
-        '<circle cx="14" cy="14" r="12.5" fill="none" stroke="currentColor" stroke-width="2.2"/>'
-        '<circle cx="14" cy="14" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/>'
+        '<circle cx="14" cy="14" r="12.5" stroke-width="2.2"/>'
+        '<circle cx="14" cy="14" r="6.5" stroke-width="1.6"/>'
         '<path d="M23 8.5q4-3 8 0t8 0t8 0M23 14q4-3 8 0t8 0t8 0M23 19.5q4-3 8 0t8 0t8 0" '
-        'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+        'stroke-width="2.2"/>'
         "</svg>"
     )
 
 
+NAV = (
+    ("/", "Dashboard", "home", "layout-dashboard"),
+    ("/connectors", "Connectors", "connectors", "plug"),
+    ("/logs", "Activity", "logs", "activity"),
+)
+
+
 def _masthead(email: str = "", current: str = "") -> str:
-    """The product name, and the navigation once someone is signed in."""
+    """The side bar: the product, the sections, and the menu of whoever is
+    signed in (their passkeys, signing out)."""
     brand = f'<a class="brand" href="/">{_mark()}<span>{PRODUCT}</span></a>'
     if not email:
-        return f'<header class="masthead"><div class="masthead-in">{brand}</div></header>'
+        return f'<header class="side masthead">{brand}</header>'
 
-    def link(href: str, text: str, key: str) -> str:
+    def link(href: str, text: str, key: str, name: str) -> str:
         mark = ' aria-current="page"' if key == current else ""
-        return f'<a href="{esc(href)}"{mark}>{esc(text)}</a>'
+        return f'<a href="{esc(href)}"{mark}>{icon(name)}<span>{esc(text)}</span></a>'
 
-    return f"""<header class="masthead"><div class="masthead-in">
+    links = [link(*item) for item in NAV]
+    if IS_ADMIN.get():
+        links.append(link("/admin", "Admin", "admin", "shield"))
+    return f"""<header class="side masthead">
   {brand}
-  <nav class="main" aria-label="Main">
-    {link("/", "Dashboard", "home")}
-    {link("/connectors", "Connectors", "connectors")}
-    {link("/logs", "Activity", "logs")}
-    {link("/account", "Passkeys", "account")}
-    {link("/admin", "Admin", "admin") if IS_ADMIN.get() else ""}
-  </nav>
-  <div class="who">
-    <span class="who-email">{esc(email)}</span>
-    <form method="post" action="/logout" class="inline">
-      <button type="submit" class="linklike">Sign out</button>
-    </form>
+  <div class="pill">
+  <nav class="main" aria-label="Main">{"".join(links)}</nav>
+  <details class="who user-menu">
+    <summary title="{esc(email)}">{_avatar(email, "sm")}<span class="who-email">{esc(email)}</span>{icon("chevron-down")}</summary>
+    <div class="menu">
+      <p class="menu-who">{esc(email)}</p>
+      <a href="/account"{' aria-current="page"' if current == "account" else ""}>{icon("fingerprint")}Passkeys</a>
+      <form method="post" action="/logout"><button type="submit" class="menu-item">{icon("log-out")}Sign out</button></form>
+    </div>
+  </details>
   </div>
-</div></header>"""
+</header>"""
 
 
-def _header(title: str, aside: str = "", *, trail: list[tuple[str, str]] | None = None) -> str:
+def _header(title: str, aside: str = "", *, trail: list[tuple[str, str]] | None = None,
+            name: str = "", face: str = "") -> str:
     """The page heading, with an optional action beside it.
 
     ``trail`` is the way back up, ``(label, href)`` from the top: it is drawn
-    above the heading, ending with the page itself.
+    above the heading, ending with the page itself. ``name`` is an icon set
+    before the title, ``face`` the initials of an account.
     """
     crumbs = _crumbs(trail, title) if trail else ""
-    return f'{crumbs}<div class="page-head"><h1>{esc(title)}</h1>{aside}</div>'
+    mark = _avatar(face, "lg") if face else _ico(name) if name else ""
+    return f'{crumbs}<div class="page-head"><h1>{mark}{esc(title)}</h1>{aside}</div>'
 
 
 def _crumbs(trail: list[tuple[str, str]], here: str) -> str:
@@ -167,33 +323,16 @@ def _jump(links: list[tuple[str, str]]) -> str:
     return f'<nav class="jump" aria-label="On this page">{items}</nav>'
 
 
-def _postmark(now: float) -> str:
-    """The dashboard's stamp: the day, the month and the time it was drawn.
-
-    Printed in the server's clock, then rewritten in the reader's own by the
-    script (``data-ts-part``), the same way the activity log localises times.
-    """
-    import time as _time
-
-    moment = _time.localtime(now)
-    stamp = esc(f"{now:.0f}")
-    return f"""<svg class="postmark" viewBox="0 0 140 140" aria-hidden="true" focusable="false">
-  <defs>
-    <path id="pm-top" d="M 23 70 A 47 47 0 0 1 117 70"/>
-    <path id="pm-bottom" d="M 13 70 A 57 57 0 0 0 127 70"/>
-  </defs>
-  <circle cx="70" cy="70" r="66" fill="none" stroke="currentColor" stroke-width="3.2"/>
-  <circle cx="70" cy="70" r="40" fill="none" stroke="currentColor" stroke-width="1.6"/>
-  <text class="pm-ring" text-anchor="middle"><textPath href="#pm-top" startOffset="50%">{PRODUCT}</textPath></text>
-  <text class="pm-ring" text-anchor="middle"><textPath href="#pm-bottom" startOffset="50%" data-ts="{stamp}" data-ts-part="time">{_time.strftime("%H:%M", moment)}</textPath></text>
-  <text class="pm-day" x="70" y="76" text-anchor="middle" data-ts="{stamp}" data-ts-part="day">{_time.strftime("%d", moment)}</text>
-  <text class="pm-month" x="70" y="95" text-anchor="middle" data-ts="{stamp}" data-ts-part="month">{_time.strftime("%b %Y", moment)}</text>
-</svg>"""
-
-
 def _notice(message: str, kind: str = "info") -> str:
+    """A message about the page. A success is a toast that leaves by itself; an
+    error or a warning stays where it is, since it asks for something."""
     if not message:
         return ""
+    if kind == "ok":
+        return (
+            f'<div class="toast" role="status">{icon("circle-check")}'
+            f"<span>{esc(message)}</span></div>"
+        )
     role = ' role="alert"' if kind == "error" else ' role="status"'
     return f'<p class="notice notice-{esc(kind)}"{role}>{esc(message)}</p>'
 
@@ -239,6 +378,18 @@ SECURITY_CHOICES = [("ssl", "SSL/TLS"), ("starttls", "STARTTLS"), ("none", "None
 # ---------------------------------------------------------------------------
 
 
+def _focus(name: str, title: str, sub: str = "", inner: str = "", *, tone: str = "accent",
+           raw_sub: bool = False) -> str:
+    """One thing to do, in the middle of the page: an icon, the question or the
+    task, one line under it, then what to press."""
+    line = sub if raw_sub else esc(sub)
+    under = f'<p class="hero-sub">{line}</p>' if sub else ""
+    return (
+        f'<div class="wizard"><span class="orb tone-{tone}">{icon(name)}</span>'
+        f"<h1>{esc(title)}</h1>{under}{inner}</div>"
+    )
+
+
 def register_page(
     *,
     invite_required: bool = False,
@@ -249,62 +400,43 @@ def register_page(
     """Create the first account, add a passkey to the one you have, or give
     an account an administrator created its first passkey (``invite``)."""
     code_field = (
-        '<label class="field" for="code">Invite code<span class="hint">This gateway asks for one '
-        'before it will create an account.</span>'
+        f'<label class="field" for="code">{_named("Invite code", "This gateway asks for one before it creates an account.")}'
         '<input id="code" name="code" autocomplete="off" required></label>'
         if invite_required and not invite
         else ""
     )
+    kinds = "Touch ID, Windows Hello, a security key or your phone. No password."
     if invite:
-        intro = (
-            "<p>An administrator created an account for you on this gateway. Create "
-            "the passkey that signs in to it: Touch ID, Windows Hello, a security key, "
-            "or your phone. There is no password.</p>"
-        )
-        button = "Create my passkey"
+        title, sub, button = "Create your passkey", kinds, "Create my passkey"
         email_field = (
-            '<label class="field" for="email">Email<span class="hint">Set by the '
-            "administrator.</span>"
+            f'<label class="field" for="email">{_named("Email", "Set by the administrator.")}'
             f'<input id="email" name="email" type="email" value="{esc(invited_email)}" '
             'readonly autocomplete="username webauthn"></label>'
             f'<input type="hidden" id="invite" value="{esc(invite)}">'
         )
     elif signed_in:
-        intro = (
-            "<p>Add a second passkey so losing one device does not lock you out of "
-            "your own gateway.</p>"
-        )
-        button = "Add a passkey"
+        title, sub, button = ("Add a passkey", "A second device, so losing one does not lock you out.",
+                              "Add a passkey")
         email_field = (
-            '<label class="field" for="email">Email<span class="hint">The account this passkey '
-            "signs in to.</span>"
+            f'<label class="field" for="email">{_named("Email", "The account this passkey signs in to.")}'
             '<input id="email" name="email" type="email" autocomplete="username webauthn" '
             'required></label>'
         )
     else:
-        intro = (
-            "<p>Your account is secured by a passkey: Touch ID, Windows Hello, a "
-            "security key, or your phone. There is no password to choose or lose.</p>"
-        )
-        button = "Create my passkey"
+        title, sub, button = "Create your account", kinds, "Create my passkey"
         email_field = (
-            '<label class="field" for="email">Email<span class="hint">Only used to tell your '
-            "accounts apart. It is never contacted.</span>"
+            f'<label class="field" for="email">{_named("Email", "Only used to tell accounts apart. It is never contacted.")}'
             '<input id="email" type="email" name="email" required '
             'autocomplete="username webauthn" placeholder="you@example.com"></label>'
         )
-
-    body = f"""
-{_header("Add a passkey" if signed_in else "Create your account")}
-{intro}
-<div class="sheet">
+    form = f"""<div class="tile focus-card">
   {email_field}
   {code_field}
   <p id="err" class="status" role="alert"></p>
-  <div class="form-foot"><button type="button" data-action="register">{esc(button)}</button></div>
+  <button type="button" class="big" data-action="register">{icon("fingerprint")}{esc(button)}</button>
 </div>
-{"" if signed_in else '<p class="muted">Already set up? <a href="/login">Sign in</a>.</p>'}
-"""
+{"" if signed_in else '<a class="btn secondary quiet" href="/login">I already have an account</a>'}"""
+    body = _focus("fingerprint", title, sub, form)
     return page(
         body,
         title="Add a passkey" if signed_in else "Create your account",
@@ -313,40 +445,31 @@ def register_page(
 
 
 def invite_gone_page(reason: str) -> str:
-    body = f"""
-{_header("This link no longer works")}
-<p>{esc(reason)}</p>
-<div class="form-foot"><a class="btn" href="/login">Sign in</a></div>
-"""
+    body = _focus("unplug", "This link no longer works", reason,
+                  f'<a class="btn big" href="/login">{icon("log-in")}Sign in</a>', tone="warn")
     return page(body, title="This link no longer works")
 
 
 def login_page(*, signup_open: bool = True) -> str:
     signup = (
-        '<p class="muted">No account yet? <a href="/register">Create one</a>.</p>'
+        '<a class="btn secondary quiet" href="/register">Create an account</a>'
         if signup_open
         else ""
     )
-    body = f"""
-{_header("Sign in")}
-<p class="muted">Use the passkey you created when you set this gateway up.</p>
-<div class="sheet">
-  <p id="err" class="status" role="alert"></p>
-  <div class="form-foot"><button type="button" data-action="login">Sign in with a passkey</button></div>
-</div>
-{signup}
-"""
-    return page(body, title="Sign in")
+    inner = f"""<p id="err" class="status" role="alert"></p>
+<button type="button" class="big" data-action="login">{icon("fingerprint")}Sign in with a passkey</button>
+{signup}"""
+    return page(_focus("fingerprint", "Sign in", "With the passkey of this gateway.", inner),
+                title="Sign in")
 
 
 def signup_closed_page() -> str:
     """What a stranger sees at /register once the gateway has its owner."""
-    body = f"""
-{_header("Sign-up is closed")}
-<p>This gateway does not take new accounts.</p>
-<p class="muted">Ask its administrator to add you: you will get a link to create your passkey.</p>
-<div class="form-foot"><a class="btn" href="/login">Sign in</a></div>
-"""
+    body = _focus(
+        "lock", "Sign-up is closed",
+        "Ask the administrator to add you: you get a link to create your passkey.",
+        f'<a class="btn big" href="/login">{icon("log-in")}Sign in</a>', tone="warn",
+    )
     return page(body, title="Sign-up is closed")
 
 
@@ -354,73 +477,49 @@ def account_page(
     email: str, credentials: list[dict[str, Any]], *, open_registration: bool = False
 ) -> str:
     """Passkeys: the page that keeps a lost device from being a lost gateway."""
-    if credentials:
-        rows = "".join(
-            f"<tr>"
-            f'<td><span class="label">Added</span>'
-            f'<span data-ts="{esc(credential["created_at"])}">{esc(credential["added"])}</span></td>'
-            f'<td><span class="label">Identifier</span><span class="mono">{esc(credential["short_id"])}</span></td>'
-            f'<td><span class="label">Last used</span>{esc(credential["last_used"] or "Never")}</td>'
-            f"<td>"
-            + (
-                '<span class="muted small-text">Your only passkey</span>'
-                if len(credentials) == 1
-                else (
-                    '<div class="actions"><form method="post" action="/account/passkeys/delete">'
-                    f'<input type="hidden" name="credential_id" value="{esc(credential["credential_id"])}">'
-                    '<button class="small danger" data-busy="Removing">Remove</button>'
-                    "</form></div>"
-                )
-            )
-            + "</td></tr>"
-            for credential in credentials
-        )
-        table = (
-            '<div class="table-wrap"><table class="stack">'
-            '<caption class="sr-only">Passkeys that can sign in to this account</caption>'
-            "<thead><tr><th scope=\"col\">Added</th><th scope=\"col\">Identifier</th>"
-            '<th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th>'
-            f"</tr></thead><tbody>{rows}</tbody></table></div>"
-        )
-    else:
-        table = '<p class="muted">No passkey on this account yet.</p>'
-
+    only = len(credentials) == 1
+    rows = "".join(
+        f"""<li>{_ico("fingerprint", "", "sm")}
+  <div class="row-main"><span class="row-title">Added <span data-ts="{esc(credential["created_at"])}" data-ts-part="date">{esc(credential["added"])}</span></span>
+  <span class="row-sub mono">{esc(credential["short_id"])}</span></div>
+  <div class="row-end"><span class="mini" title="Last used">{icon("clock")}{esc(credential["last_used"] or "Never used")}</span>
+  {_chip("Only one", "triangle-alert") if only else _icon_form("/account/passkeys/delete", {"credential_id": credential["credential_id"]}, "trash-2", "Remove", cls="danger")}</div>
+</li>"""
+        for credential in credentials
+    )
+    keys = f'<ul class="rows">{rows}</ul>' if rows else _empty("fingerprint", "No passkey yet.")
     warning = (
-        _notice(
-            "This is your only passkey. If you lose that device you lose access to "
-            "this gateway, and the only way back is deleting its data. Add a second "
-            "one now, on another device.",
-            "warn",
-        )
-        if len(credentials) == 1
+        _notice("Only one passkey: lose that device and you lose this gateway. Add a second "
+                "one, on another device.", "warn")
+        if only
         else ""
     )
     registration = (
         _notice(
-            "Anyone who can reach this address can create their own account here "
-            "(MAIL_OPEN_REGISTRATION is on). Set MAIL_ONBOARD_CODE to require an "
-            "invite code, or turn MAIL_OPEN_REGISTRATION off.",
+            "Anyone who can reach this address can create an account here "
+            "(MAIL_OPEN_REGISTRATION is on). Set MAIL_ONBOARD_CODE, or turn "
+            "MAIL_OPEN_REGISTRATION off.",
             "warn",
         )
         if open_registration
         else ""
     )
-
+    me = (
+        f'<div class="me">{_avatar(email, "lg")}<div><strong>{esc(email)}</strong>'
+        f'<span class="row-sub">Signing out does not cut off your agents.</span></div>'
+        f'<form method="post" action="/logout"><button class="secondary small" type="submit">'
+        f'{icon("log-out")}Sign out</button></form></div>'
+    )
     body = f"""
-{_header("Passkeys", '<a class="btn" href="/register">Add a passkey</a>')}
-{warning}
-<section class="sheet" aria-labelledby="keys">
-  <div class="sheet-head"><h2 id="keys">Your passkeys</h2></div>
-  {table}
-</section>
-<div class="section-head"><h2>This account</h2></div>
-<div class="sheet">
-  <dl class="kv">
-    <dt>Email</dt><dd>{esc(email)}</dd>
-  </dl>
-  {registration}
-  <p class="muted">Signing out does not cut off your agents: each connector has its
-  own credentials.</p>
+<div class="hero">
+  <span class="orb tone-accent">{icon("fingerprint")}</span>
+  <div><h1>Passkeys</h1><p class="hero-sub">{esc(_plural(len(credentials), "passkey"))}</p></div>
+  <a class="btn" href="/register">{icon("plus")}Add a passkey</a>
+</div>
+{warning}{registration}
+<div class="bento">
+  {_tile(keys, title="Your passkeys", name="key-round", span="span-8", ident="keys")}
+  {_tile(me, title="This account", name="user", span="span-4")}
 </div>
 """
     return page(body, title="Passkeys", email=email, current="account")
@@ -431,156 +530,128 @@ def account_page(
 # ---------------------------------------------------------------------------
 
 
-def _meta(pairs: list[tuple[str, str]]) -> str:
-    """Short facts about one row, each with its name, instead of a dotted string."""
-    items = "".join(
-        f'<div><dt>{esc(name)}</dt><dd class="mono">{esc(value)}</dd></div>'
-        for name, value in pairs
-        if value
+def _icon_link(href: str, name: str, label: str, *, cls: str = "") -> str:
+    """A button that is an icon alone; its word is for hover and screen readers."""
+    return (
+        f'<a class="icon-btn{" " + cls if cls else ""}" href="{href}" title="{esc(label)}">'
+        f'{icon(name)}<span class="sr-only">{esc(label)}</span></a>'
     )
-    return f'<dl class="meta">{items}</dl>' if items else ""
+
+
+def _icon_form(action: str, fields: dict[str, str], name: str, label: str, *,
+               method: str = "get", cls: str = "", busy: str = "") -> str:
+    """An icon button that sends a form (removing, toggling)."""
+    data = f' data-busy="{esc(busy)}"' if busy else ""
+    return (
+        f'<form method="{method}" action="{action}">{_hidden(fields)}'
+        f'<button class="icon-btn{" " + cls if cls else ""}" title="{esc(label)}"{data}>'
+        f'{icon(name)}<span class="sr-only">{esc(label)}</span></button></form>'
+    )
+
+
+def _server_chip(name: str, value: str, title: str) -> str:
+    return f'<span class="mini" title="{esc(title)}">{icon(name)}{esc(value)}</span>' if value else ""
 
 
 def _mailbox_rows(connection: dict[str, Any]) -> str:
     rows = []
+    cid = connection["connection_id"]
     for box in connection["accounts"]:
+        ids = {"connection_id": cid, "account_id": box["account_id"]}
+        query = f'connection_id={esc(cid)}&amp;account_id={esc(box["account_id"])}'
         sends_as = box.get("sends_as") or [box["address"]]
-        identity = (
-            f'<p class="note">Sends as {esc(", ".join(sends_as))}</p>'
-            if len(sends_as) > 1 or sends_as[0] != box["address"]
-            else ""
-        )
+        extra = [a for a in sends_as if a != box["address"]]
         default = (
             _badge("Default", "default")
             if box["is_default"]
             else (
                 '<form method="post" action="/mailboxes/default">'
-                f'{_hidden({"connection_id": connection["connection_id"], "account_id": box["account_id"]})}'
+                f"{_hidden(ids)}"
                 '<button class="small secondary quiet" data-busy="Setting">Set as default</button></form>'
             )
         )
-        stats = (f'/mailboxes/stats?connection_id={esc(connection["connection_id"])}'
-                 f'&amp;account_id={esc(box["account_id"])}')
-        rows.append(
-            "<tr>"
-            f'<td><span class="label">Mailbox</span><strong><a href="{stats}">'
-            f'{esc(box["address"])}</a></strong>'
-            f"{identity}"
-            + _meta([
-                ("IMAP", box["imap"]),
-                ("SMTP", box["smtp"]),
-                ("Filters", box.get("sieve", "")),
-                ("Rules", "In the gateway" if box.get("rules") else ""),
-                ("Sign-in", box["auth"]),
-            ])
-            + (f'<p class="note">{esc(box["index"])}</p>' if box.get("index") else "")
-            + "</td>"
-            f'<td><span class="label">Access</span>'
-            f'{access_badge(box["read_only"], box.get("drafts_only", False))}</td>'
-            f'<td><span class="label">Default</span>{default}</td>'
-            '<td><div class="actions">'
-            f'<a class="btn small secondary" href="/mailboxes/stats?connection_id='
-            f'{esc(connection["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
-            "Statistics</a>"
-            + (
-                f'<a class="btn small secondary" href="/mailboxes/filters?connection_id='
-                f'{esc(connection["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
-                "Filters</a>"
-                if box.get("sieve") or box.get("rules")
-                else ""
-            )
-            + f'<a class="btn small secondary" href="/mailboxes/edit?connection_id='
-            f'{esc(connection["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
-            "Edit</a>"
-            f'<form method="get" action="/mailboxes/remove">'
-            f'{_hidden({"connection_id": connection["connection_id"], "account_id": box["account_id"]})}'
-            '<button class="small danger quiet">Remove</button></form></div></td>'
-            "</tr>"
+        chips = [
+            _server_chip("server", box["imap"].split(" ")[0], f"IMAP {box['imap']}"),
+            _server_chip("send", box["smtp"].split(" ")[0], f"SMTP {box['smtp']}"),
+            _server_chip("key-round", box["auth"], "Sign-in"),
+        ]
+        if extra:
+            chips.append(_server_chip("at-sign", f"+{len(extra)}",
+                                      f"Sends as {', '.join(sends_as)}"))
+        if box.get("sieve"):
+            chips.append(_server_chip("filter", "Filters", f"Filters: {box['sieve']}"))
+        if box.get("rules"):
+            chips.append(_server_chip("list-filter", "Rules", "Rules in the gateway"))
+        if box.get("index"):
+            chips.append(_server_chip("database", "Indexed", box["index"]))
+        tools = (
+            _icon_link(f"/mailboxes/stats?{query}", "chart-column", "Statistics")
+            + (_icon_link(f"/mailboxes/filters?{query}", "filter", "Filters")
+               if box.get("sieve") or box.get("rules") else "")
+            + _icon_link(f"/mailboxes/edit?{query}", "pencil", "Edit")
+            + _icon_form("/mailboxes/remove", ids, "trash-2", "Remove", cls="danger")
         )
-    if not rows:
-        # With nothing attached at all, the card's warning already says so.
-        return '<p class="muted">No mailbox yet.</p>' if connection.get("calendars") else ""
-
-    return (
-        '<div class="table-wrap"><table class="stack">'
-        '<caption class="sr-only">Mailboxes this connector serves</caption>'
-        '<thead><tr><th scope="col">Mailbox</th><th scope="col">Access</th>'
-        '<th scope="col">Default</th><th scope="col"><span class="sr-only">Actions</span></th>'
-        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
-    )
+        rows.append(
+            f"""<li>{_ico("mail", "", "sm")}
+  <div class="row-main"><div class="row-line"><a class="row-title" href="/mailboxes/stats?{query}">{esc(box["address"])}</a>{default}</div>
+  <span class="row-sub minis">{"".join(chips)}</span></div>
+  <div class="row-end">{access_badge(box["read_only"], box.get("drafts_only", False))}<span class="tools">{tools}</span></div>
+</li>"""
+        )
+    return "".join(rows)
 
 
 def _calendar_rows(connection: dict[str, Any]) -> str:
-    calendars = connection.get("calendars", [])
-    if not calendars:
-        return ""
-    rows = "".join(
-        "<tr>"
-        f'<td><span class="label">Calendar account</span><strong><a href="/calendars/stats?'
-        f'connection_id={esc(connection["connection_id"])}&amp;calendar_id='
-        f'{esc(calendar["account_id"])}">{esc(calendar["address"])}</a></strong>'
-        + _meta([("CalDAV", calendar["url"]), ("Timezone", calendar["timezone"])])
-        + (f'<p class="note">{esc(calendar["index"])}</p>' if calendar.get("index") else "")
-        + "</td>"
-        f'<td><span class="label">Access</span>{calendar_badge(calendar["read_only"])}</td>'
-        '<td><div class="actions">'
-        f'<a class="btn small secondary" href="/calendars/stats?connection_id='
-        f'{esc(connection["connection_id"])}&amp;calendar_id={esc(calendar["account_id"])}">'
-        "Statistics</a>"
-        f'<a class="btn small secondary" href="/calendars/edit?connection_id='
-        f'{esc(connection["connection_id"])}&amp;calendar_id={esc(calendar["account_id"])}">'
-        "Edit</a>"
-        f'<form method="get" action="/calendars/remove">'
-        f'{_hidden({"connection_id": connection["connection_id"], "calendar_id": calendar["account_id"]})}'
-        '<button class="small danger quiet">Remove</button></form></div></td>'
-        "</tr>"
-        for calendar in calendars
-    )
-    return (
-        '<div class="table-wrap"><table class="stack">'
-        '<caption class="sr-only">Calendar accounts this connector serves</caption>'
-        '<thead><tr><th scope="col">Calendar account</th><th scope="col">Access</th>'
-        '<th scope="col"><span class="sr-only">Actions</span></th>'
-        f"</tr></thead><tbody>{rows}</tbody></table></div>"
-    )
+    cid = connection["connection_id"]
+    rows = []
+    for calendar in connection.get("calendars", []):
+        ids = {"connection_id": cid, "calendar_id": calendar["account_id"]}
+        query = f'connection_id={esc(cid)}&amp;calendar_id={esc(calendar["account_id"])}'
+        host = re.sub(r"^https?://", "", calendar["url"] or "").split("/")[0]
+        chips = [
+            _server_chip("globe", host, f"CalDAV {calendar['url']}"),
+            _server_chip("clock", calendar["timezone"], "Time zone"),
+        ]
+        if calendar.get("index"):
+            chips.append(_server_chip("database", "Indexed", calendar["index"]))
+        tools = (
+            _icon_link(f"/calendars/stats?{query}", "chart-column", "Statistics")
+            + _icon_link(f"/calendars/edit?{query}", "pencil", "Edit")
+            + _icon_form("/calendars/remove", ids, "trash-2", "Remove", cls="danger")
+        )
+        rows.append(
+            f"""<li>{_ico("calendar", "", "sm")}
+  <div class="row-main"><a class="row-title" href="/calendars/stats?{query}">{esc(calendar["address"])}</a>
+  <span class="row-sub minis">{"".join(chips)}</span></div>
+  <div class="row-end">{calendar_badge(calendar["read_only"])}<span class="tools">{tools}</span></div>
+</li>"""
+        )
+    return "".join(rows)
 
 
 def _contacts_rows(connection: dict[str, Any]) -> str:
-    books = connection.get("contacts", [])
-    if not books:
-        return ""
-    rows = "".join(
-        "<tr>"
-        f'<td><span class="label">Address book account</span><strong>{esc(book["address"])}'
-        "</strong>"
-        + _meta([("CardDAV", book["url"])])
-        + "</td>"
-        f'<td><span class="label">Access</span>{_badge("Read only", "read")}</td>'
-        '<td><div class="actions">'
-        f'<a class="btn small secondary" href="/contacts/edit?connection_id='
-        f'{esc(connection["connection_id"])}&amp;contacts_id={esc(book["account_id"])}">'
-        "Edit</a>"
-        f'<form method="get" action="/contacts/remove">'
-        f'{_hidden({"connection_id": connection["connection_id"], "contacts_id": book["account_id"]})}'
-        '<button class="small danger quiet">Remove</button></form></div></td>'
-        "</tr>"
-        for book in books
-    )
-    return (
-        '<div class="table-wrap"><table class="stack">'
-        '<caption class="sr-only">Address books this connector serves</caption>'
-        '<thead><tr><th scope="col">Address book account</th><th scope="col">Access</th>'
-        '<th scope="col"><span class="sr-only">Actions</span></th>'
-        f"</tr></thead><tbody>{rows}</tbody></table></div>"
-    )
+    cid = connection["connection_id"]
+    rows = []
+    for book in connection.get("contacts", []):
+        ids = {"connection_id": cid, "contacts_id": book["account_id"]}
+        host = re.sub(r"^https?://", "", book["url"] or "").split("/")[0]
+        tools = (
+            _icon_link(f'/contacts/edit?connection_id={esc(cid)}&amp;contacts_id='
+                       f'{esc(book["account_id"])}', "pencil", "Edit")
+            + _icon_form("/contacts/remove", ids, "trash-2", "Remove", cls="danger")
+        )
+        rows.append(
+            f"""<li>{_ico("book-user", "", "sm")}
+  <div class="row-main"><span class="row-title">{esc(book["address"])}</span>
+  <span class="row-sub minis">{_server_chip("globe", host, f"CardDAV {book['url']}")}</span></div>
+  <div class="row-end">{_badge("Read only", "read")}<span class="tools">{tools}</span></div>
+</li>"""
+        )
+    return "".join(rows)
 
 
 def _connector_card(connection: dict[str, Any]) -> str:
     activity = connection.get("activity") or {}
-    if activity.get("last_used"):
-        used = f'<span>Last used {esc(activity["last_used"])}</span>'
-    else:
-        used = _badge("Never used", "idle")
     series = activity.get("series") or []
     spark = charts.sparkline(
         series,
@@ -589,30 +660,19 @@ def _connector_card(connection: dict[str, Any]) -> str:
             f"{activity.get('errors_7d', 0)} of them failed or refused this week"
         ),
     )
-
-    counts = []
-    mailboxes = len(connection["accounts"])
-    calendars = len(connection.get("calendars", []))
-    books = len(connection.get("contacts", []))
-    if mailboxes:
-        counts.append(f"{mailboxes} mailbox" + ("es" if mailboxes > 1 else ""))
-    if calendars:
-        counts.append(f"{calendars} calendar" + ("s" if calendars > 1 else ""))
-    if books:
-        counts.append(f"{books} address book" + ("s" if books > 1 else ""))
-    summary = ", ".join(counts) or "Nothing attached yet"
-
-    unfinished = (
-        _notice(
-            "Nothing is attached yet: an agent connected to it can do nothing. "
-            "Add a mailbox, a calendar or an address book below.",
-            "warn",
-        )
-        if not connection["accounts"] and not connection.get("calendars")
-        and not connection.get("contacts")
-        else ""
-    )
+    if activity.get("last_used"):
+        used = (f'<span class="mini" title="Last used {esc(activity["last_used"])}">'
+                f'{icon("clock")}{esc(activity["last_used"])}</span>')
+    else:
+        used = _badge("Never used", "idle")
+    rows = _mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
     connection_id = esc(connection["connection_id"])
+    body = (
+        f'<ul class="rows attached-rows">{rows}</ul>'
+        if rows
+        else f'<div class="empty-note">{_ico("unplug", "warn", "sm")}<span>Nothing attached '
+        "yet: an agent can do nothing with it.</span></div>"
+    )
     can_send = connection.get("can_send", True)
     sending = (
         _badge("Can send mail", "write") if can_send else _badge("Sending off", "read")
@@ -621,34 +681,31 @@ def _connector_card(connection: dict[str, Any]) -> str:
         f'<form method="post" action="/connections/{connection_id}/sending">'
         f'{_hidden({"allow": "0" if can_send else "1"})}'
         f'<button class="small secondary quiet" data-busy="Saving">'
+        f'{icon("ban" if can_send else "send")}'
         f'{"Stop sending" if can_send else "Allow sending"}</button></form>'
     )
-
+    name = connection["label"] or "Connector"
     return f"""
-<section class="sheet connector" aria-labelledby="c-{connection_id}">
-  <div class="sheet-head">
-    <h2 id="c-{connection_id}">{esc(connection['label'] or 'Connector')}</h2>
-    <div class="vitals">{spark}<span>{esc(summary)}</span>{used}{sending}</div>
+<section class="tile connector" aria-labelledby="c-{connection_id}">
+  <div class="connector-head">
+    {_avatar(name)}
+    <h2 id="c-{connection_id}">{esc(name)}</h2>
+    <div class="vitals">{spark}{used}{sending}</div>
   </div>
-  <div class="connector-body">
-    {unfinished}
-    {_mailbox_rows(connection)}
-    {_calendar_rows(connection)}
-    {_contacts_rows(connection)}
-  </div>
+  {body}
   <div class="connector-foot">
     <div class="actions">
-      <a class="btn small" href="/connections/{connection_id}">Add a mailbox</a>
-      <a class="btn small secondary" href="/connections/{connection_id}/calendar">Add a calendar</a>
-      <a class="btn small secondary" href="/connections/{connection_id}/contacts">Add an address book</a>
+      <a class="btn small" href="/connections/{connection_id}">{icon("plus")}Add a mailbox</a>
+      <a class="btn small secondary" href="/connections/{connection_id}/calendar">{icon("plus")}Add a calendar</a>
+      <a class="btn small secondary" href="/connections/{connection_id}/contacts">{icon("plus")}Add an address book</a>
     </div>
     <div class="actions manage">
-      <a class="btn small secondary quiet" href="/connections/{connection_id}/credentials">Connection details</a>
-      <a class="btn small secondary quiet" href="/connections/{connection_id}/rename">Rename</a>
+      <a class="btn small secondary quiet" href="/connections/{connection_id}/credentials">{icon("key-round")}Connection details</a>
+      <a class="btn small secondary quiet" href="/connections/{connection_id}/rename">{icon("pencil")}Rename</a>
       {sending_toggle}
       <form method="get" action="/connections/remove">
         {_hidden({"connection_id": connection["connection_id"]})}
-        <button class="small danger quiet">Delete connector</button>
+        <button class="small danger quiet">{icon("trash-2")}Delete connector</button>
       </form>
     </div>
   </div>
@@ -658,39 +715,67 @@ def _connector_card(connection: dict[str, Any]) -> str:
 def rename_connector_page(connection: dict[str, Any], error: str = "") -> str:
     """Give a connector a new name; nothing else about it changes."""
     current = connection["label"] or "Connector"
-    body = f"""
-{_header("Rename a connector", trail=_to_connector(connection["connection_id"], current))}
-<p class="lead">Current name: <strong>{esc(current)}</strong></p>
-{_notice(error, "error")}
-<form method="post" action="/connections/{esc(connection['connection_id'])}/rename">
-  <div class="sheet">
-    <label class="field" for="label">New name<span class="hint">The agent keeps its
-      credentials and its access. Entries already in the activity log keep the old name.</span>
-      <input id="label" name="label" required autocomplete="off"
-        value="{esc(connection['label'])}"></label>
-  </div>
-  <div class="form-foot">
-    <div class="actions">
-      <button type="submit" data-busy="Renaming">Rename connector</button>
-      <a class="btn secondary" href="/connectors">Cancel</a>
-    </div>
-  </div>
+    form = f"""{_notice(error, "error")}
+<form method="post" action="/connections/{esc(connection['connection_id'])}/rename" class="name-form">
+  <label class="sr-only" for="label">New name</label>
+  <input id="label" name="label" required autocomplete="off" autofocus value="{esc(connection['label'])}">
+  <button type="submit" data-busy="Renaming">{icon("check")}Rename</button>
 </form>
-"""
+<a class="btn secondary quiet" href="/connectors">Cancel</a>"""
+    body = _focus(
+        "pencil", f"Rename {current}",
+        "The agent keeps its access. Calls already logged keep the old name.", form,
+    )
     return page(
         body, title="Rename a connector", email=connection.get("email", ""), current="connectors"
     )
 
 
-def _new_connector_form() -> str:
-    return """
-  <form method="post" action="/connections/new">
-    <div class="row">
-      <label class="field" for="label">Name<input id="label" name="label" required
-        autocomplete="off" placeholder="Claude on my laptop"></label>
-      <button type="submit" data-busy="Creating">Create connector</button>
-    </div>
+WIZARD = (("Name", "tag"), ("Mailbox", "mail"), ("Connect", "key-round"))
+
+
+def _stepper(current: int) -> str:
+    """Where a new connector stands: three steps on a line that fills up."""
+    items = []
+    for number, (label, name) in enumerate(WIZARD, start=1):
+        state = "done" if number < current else "now" if number == current else "next"
+        mark = icon("check") if number < current else icon(name)
+        aria = ' aria-current="step"' if number == current else ""
+        items.append(
+            f'<li class="step {state}"{aria}><span class="step-dot">{mark}</span>'
+            f'<span class="step-label">{label}</span></li>'
+        )
+    return (
+        f'<nav class="stepper at-{current}" aria-label="New connector, step {current} '
+        f'of {len(WIZARD)}"><span class="stepper-track" aria-hidden="true">'
+        f'<span class="stepper-fill"></span></span><ol>{"".join(items)}</ol></nav>'
+    )
+
+
+def _new_connector_form(error: str = "", value: str = "") -> str:
+    return f"""
+  <form method="post" action="/connections/new" class="name-form">
+    <label class="sr-only" for="label">Name</label>
+    <input id="label" name="label" required autocomplete="off" autofocus
+      placeholder="Claude on my laptop" value="{esc(value)}"{' aria-invalid="true"' if error else ""}>
+    <button type="submit" data-busy="Creating">Continue{icon("arrow-right")}</button>
   </form>"""
+
+
+def new_connector_page(email: str, error: str = "", value: str = "") -> str:
+    """Step 1 of 3: name the connector."""
+    body = f"""
+{_stepper(1)}
+<div class="wizard">
+  <span class="orb tone-accent">{icon("plug")}</span>
+  <h1>Name your connector</h1>
+  <p class="hero-sub">One per agent, so you can cut one off without touching the others.</p>
+  {_notice(error, "error")}
+  {_new_connector_form(error, value)}
+  <a class="btn secondary quiet" href="/connectors">Cancel</a>
+</div>
+"""
+    return page(body, title="New connector", email=email, current="connectors")
 
 
 def connectors_page(
@@ -704,28 +789,21 @@ def connectors_page(
     cards = (
         "".join(_connector_card(connection) for connection in connections)
         if connections
-        else """
-<div class="sheet">
-  <p><strong>No connector yet.</strong></p>
-  <p class="muted">A connector is the access of one agent: its own credentials,
-  and the mailboxes and calendars it may use. Create one below, then add a
-  mailbox to it.</p>
-</div>"""
+        else _tile(_empty("plug", "No connector yet. Create one for each agent."))
     )
-
+    new = (
+        f'<a class="tile add-tile" href="/connectors/new">{_ico("plus")}'
+        "<span>New connector</span></a>"
+    )
     body = f"""
-{_header("Connectors", '<a class="btn secondary" href="#new">New connector</a>' if connections else "")}
-{_notice(error, "error")}{_notice(notice, "ok")}
-{cards}
-
-<section class="part" aria-labelledby="new">
-<div class="part-head"><h2 id="new">New connector</h2></div>
-<div class="sheet">
-  <p class="muted">One connector per agent: you can then cut off one agent without
-  touching the others.</p>
-  {_new_connector_form()}
+<div class="hero">
+  <span class="orb tone-accent">{icon("plug")}</span>
+  <div><h1>Connectors</h1>
+  <p class="hero-sub">{esc(_plural(len(connections), "connector"))}</p></div>
+  <a class="btn" href="/connectors/new">{icon("plus")}New connector</a>
 </div>
-</section>
+{_notice(error, "error")}{_notice(notice, "ok")}
+<div class="cards">{cards}{new}</div>
 """
     return page(body, title="Connectors", email=email, current="connectors")
 
@@ -749,29 +827,93 @@ def connector_health(connection: dict[str, Any]) -> tuple[str, str, str]:
             "idle",
             "Paste its connection details into Claude.",
         )
-    if activity.get("errors_7d"):
-        count = activity["errors_7d"]
-        return (
-            "Some calls failed",
-            "attn",
-            f"{count} call{'s' if count > 1 else ''} failed or refused this week.",
-        )
     if not activity.get("calls_7d"):
         return "Quiet this week", "idle", "No call in the last 7 days."
     return "Working", "good", ""
 
 
-def _kpi(label: str, value: str, note: str = "", *, alert: bool = False) -> str:
-    """One figure: its caption, the figure, and what it compares to.
+def _kpi(label: str, value: str, note: str = "", *, alert: bool = False, name: str = "",
+         extra: str = "") -> str:
+    """One figure: its icon and caption, the figure, and what it compares to.
 
-    ``alert`` turns its rule red, for a figure that says something failed.
+    ``alert`` turns it red, for a figure that says something failed; ``extra``
+    is markup under it, a bar for instance.
     """
     note_html = f'<dd class="figure-note">{esc(note)}</dd>' if note else ""
+    if extra:
+        note_html += f'<dd class="figure-extra">{extra}</dd>'
+    mark = _ico(name, "bad" if alert else "", "sm") if name else ""
     return (
-        f'<div class="figure{" figure-alert" if alert else ""}"><dt>{esc(label)}</dt>'
+        f'<div class="figure{" figure-alert" if alert else ""}"><dt>{mark}{esc(label)}</dt>'
         f'<dd class="figure-value">{esc(value)}</dd>'
         f"{note_html}</div>"
     )
+
+
+def _stat(name: str, label: str, value: str, foot: str = "", *, raw: bool = False,
+          span: str = "span-3", tone: str = "") -> str:
+    """A figure tile: its icon and caption, the figure, then ``foot`` (markup)."""
+    shown = value if raw else esc(value)
+    foot_html = f'<div class="stat-foot">{foot}</div>' if foot else ""
+    return (
+        f'<div class="tile stat {span}"><div class="stat-top">{_ico(name, tone, "sm")}'
+        f'{esc(label)}</div><div class="stat-value">{shown}</div>{foot_html}</div>'
+    )
+
+
+# Badge kinds to the tones of dots, icons and rings.
+_TONES = {"good": "good", "read": "good", "attn": "warn", "write": "warn", "bad": "bad",
+          "idle": "idle", "default": ""}
+
+
+def _tool_icon(tool: str) -> str:
+    """The icon of an MCP tool, by what it does."""
+    t = tool or ""
+    checks = (
+        (("find_free_time",), "calendar-clock"),
+        (("task",), "list-checks"),
+        (("event", "calendar"), "calendar"),
+        (("contact",), "book-user"),
+        (("filter", "rules"), "filter"),
+        (("attachment",), "paperclip"),
+        (("unsubscribe", "subscription"), "ban"),
+        (("send", "reply", "forward"), "send"),
+        (("draft", "edit_message"), "square-pen"),
+        (("delete",), "trash-2"),
+        (("move", "folder"), "folder"),
+        (("mark",), "mail-open"),
+        (("search", "spam", "trash"), "search"),
+        (("account",), "user"),
+    )
+    for words, name in checks:
+        if any(word in t for word in words):
+            return name
+    return "mail"
+
+
+def _short_age(stamp: float, now: float) -> str:
+    """How long ago, in the fewest characters: now, 6 min, 3 h, 2 d."""
+    seconds = max(0, now - stamp)
+    if seconds < 60:
+        return "now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h"
+    return f"{int(seconds // 86400)} d"
+
+
+def _outcome_dot(status: str) -> str:
+    """How a call ended, as a dot with its word for screen readers and hover."""
+    text, tone = {"ok": ("Succeeded", "good"), "denied": ("Refused", "warn")}.get(
+        status, ("Failed", "bad")
+    )
+    return f'<span class="dot tone-{tone}" role="img" aria-label="{text}" title="{text}"></span>'
+
+
+def _empty(name: str, text: str) -> str:
+    """An empty tile: an icon, and what would be there."""
+    return f'<div class="empty">{_ico(name)}<span>{esc(text)}</span></div>'
 
 
 def _plural(count: int, word: str, many: str = "") -> str:
@@ -786,6 +928,63 @@ def _outcome_badge(status: str) -> str:
     return _badge(text, kind)
 
 
+SERVICE_KINDS = {
+    "imap": ("Incoming mail", "inbox"),
+    "smtp": ("Outgoing mail", "send"),
+    "caldav": ("Calendar", "calendar"),
+    "carddav": ("Contacts", "book-user"),
+}
+
+
+def _service_dot(row: dict[str, Any]) -> str:
+    kind = SERVICE_KINDS.get(row["kind"], ("Server", "server"))[0]
+    state = ("answers" if row["ok"] else "does not answer" if row["ok"] is False
+             else "not checked yet")
+    tone = "good" if row["ok"] else "bad" if row["ok"] is False else "idle"
+    words = f'{row["host"]}, {kind.lower()} of {row["address"]}: {state}'
+    return f'<span class="dot tone-{tone}" title="{esc(words)}"></span>'
+
+
+def _servers_tile(servers: list[dict[str, Any]], enabled: bool) -> str:
+    """How many of the user's servers answer, as a ring and a dot each."""
+    if not enabled:
+        return _stat("server", "Servers", "Not checked",
+                     _tip("MAIL_HEALTH_INTERVAL is 0: the gateway does not check them."))
+    if not servers:
+        return _stat("server", "Servers", "None")
+    checked = [row for row in servers if row["ok"] is not None]
+    answering = sum(1 for row in checked if row["ok"])
+    dots = f'<span class="dots">{"".join(_service_dot(row) for row in servers)}</span>'
+    if not checked:
+        return _stat("server", "Servers", "Checking", dots)
+    share = answering / len(checked)
+    return (
+        f'<div class="tile stat span-3"><div class="stat-top">{_ico("server", "", "sm")}'
+        f'Servers</div><div class="split">'
+        f'{_ring(share, f"{answering}/{len(checked)}", "answering", tone="good", size="md")}'
+        f'<div class="split-side"><span class="split-label">answering</span>{dots}</div></div></div>'
+    )
+
+
+def _outage_tile(down: list[dict[str, Any]], now: float) -> str:
+    """The servers that do not answer: which, for whom, why, since when."""
+    rows = "".join(
+        f"""<li>{_ico(SERVICE_KINDS.get(row["kind"], ("", "server"))[1], "bad", "sm")}
+  <div class="row-main"><span class="row-title">{esc(row["host"])}</span>
+  <span class="row-sub">{esc(SERVICE_KINDS.get(row["kind"], ("Server", ""))[0])} of {esc(row["address"])}</span>
+  <span class="row-note">{esc(row["problem"])}</span></div>
+  <div class="row-end"><span class="mini" title="Not answering since {esc(_utc(row["down_since"]))}">{icon("clock")}{esc(_short_age(row["down_since"], now))}</span>
+  {_icon_link(row["edit"], "pencil", "Edit settings")}</div></li>"""
+        for row in down
+    )
+    return (
+        '<div class="bento">'
+        + _tile(f'<ul class="rows">{rows}</ul>', title="Not answering", name="server-off",
+                tone="bad", span="span-12 outage", ident="outage")
+        + "</div>"
+    )
+
+
 def home_page(
     email: str,
     *,
@@ -797,35 +996,36 @@ def home_page(
     figures: dict[str, Any] | None = None,
     zone: str = "the server's time zone",
     view: str = "",
+    services: dict[str, Any] | None = None,
 ) -> str:
     """The answer to "is everything fine, and what have the agents been doing?".
+
+    ``services``: the servers of the user's accounts and whether they answer
+    (:func:`web._health_view`). One that does not is the only failure the
+    page puts first: a failed call is in the activity log.
 
     ``figures`` adds up the user's mailboxes and calendars: four figures each
     under the overview, everything in the Mail and Calendars views (``view``).
     """
-    from mail_mcp.activity import humanise_age
-
     if not connections:
-        steps = """
-<ol class="steps">
-  <li><strong>Create a connector.</strong> One per agent: it has its own
-  credentials, so you can revoke it on its own.</li>
-  <li><strong>Attach a mailbox or a calendar.</strong> Read only, or allowed to
-  send and change things: you decide for each one.</li>
-  <li><strong>Paste its details into Claude</strong> (Settings, Connectors, Add
-  custom connector). Every call it makes then shows up here.</li>
-</ol>"""
+        steps = "".join(
+            f'<li><span class="orb tone-accent">{icon(name)}</span><strong>{esc(title)}</strong>'
+            f"<span>{esc(text)}</span></li>"
+            for name, title, text in (
+                ("tag", "Name a connector", "One per agent."),
+                ("mail", "Attach a mailbox", "Or a calendar, or an address book."),
+                ("key-round", "Paste it into Claude", "Every call then shows up here."),
+            )
+        )
         body = f"""
-{_header("Get started")}
 {_notice(notice, "ok")}
-<p class="lead">This gateway gives an AI agent access to email and calendars,
-within the limits you set, and keeps a record of everything it does.</p>
-<section class="sheet" aria-labelledby="start">
-  <h2 id="start">Three steps</h2>
-  {steps}
-  <h3>Your first connector</h3>
-  {_new_connector_form()}
-</section>"""
+<div class="wizard">
+  <span class="orb tone-accent">{_mark()}</span>
+  <h1>Give an agent your mail</h1>
+  <p class="hero-sub">Within the limits you set, with a record of every call.</p>
+  <ol class="intro-steps">{steps}</ol>
+  <a class="btn big" href="/connectors/new">{icon("plus")}Create a connector</a>
+</div>"""
         return page(body, title="Dashboard", wide=True, email=email, current="home")
 
     o = overview
@@ -834,83 +1034,91 @@ within the limits you set, and keeps a record of everything it does.</p>
 
     tabs = ""
     if figures and (figures["mailboxes"] or figures["calendars"]):
-        def tab(key: str, label: str, href: str) -> str:
+        def tab(key: str, label: str, href: str, name: str) -> str:
             mark = ' aria-current="page"' if key == view else ""
-            return f'<a href="{href}"{mark}>{esc(label)}</a>'
+            return f'<a href="{href}"{mark}>{icon(name)}{esc(label)}</a>'
 
         tabs = (
             '<nav class="tabs" aria-label="Dashboard">'
-            + tab("", "Overview", "/")
-            + (tab("mail", "Mail", "/?view=mail") if figures["mailboxes"] else "")
-            + (tab("calendars", "Calendars", "/?view=calendars") if figures["calendars"] else "")
+            + tab("", "Overview", "/", "layout-dashboard")
+            + (tab("mail", "Mail", "/?view=mail", "mail") if figures["mailboxes"] else "")
+            + (tab("calendars", "Calendars", "/?view=calendars", "calendar")
+               if figures["calendars"] else "")
             + "</nav>"
         )
     poll = (
         '<p class="status status-busy" role="status" data-poll="/stats/pending">'
-        "Reading your mailboxes and calendars on their servers. This page reloads when "
-        "they are in.</p>"
+        "Reading your mailboxes and calendars.</p>"
         if figures and figures["pending"]
         else ""
     )
     if figures and view == "mail" and figures["mailboxes"]:
-        body = f"{tabs}{poll}{_mail_view(figures, now=now, zone=zone)}"
+        body = f"{poll}{_mail_view(figures, now=now, zone=zone, tabs=tabs)}"
         return page(body, title="Your mail", wide=True, email=email, current="home")
     if figures and view == "calendars" and figures["calendars"]:
-        body = f"{tabs}{poll}{_calendar_view(figures, now=now)}"
+        body = f"{poll}{_calendar_view(figures, now=now, tabs=tabs)}"
         return page(body, title="Your calendars", wide=True, email=email, current="home")
 
-    # --- the one-line answer, stamped. Failed calls stay out of it: they are
-    # in the Succeeded figure and under Needs attention.
+    # --- the one-line answer: a server that does not answer, then a connector
+    # left half made. Failed calls stay out of it: they are in the log.
+    servers = (services or {}).get("services") or []
+    down = [row for row in servers if row["ok"] is False]
     unfinished = [item for item in troubled if item[1] == "Not finished"]
-    if unfinished:
-        verdict, tone = (
+    if down:
+        verdict, tone, mark = (
+            "A server is not answering." if len(down) == 1
+            else f"{len(down)} servers are not answering."
+        ), "bad", "server-off"
+    elif unfinished:
+        verdict, tone, mark = (
             f"{_plural(len(unfinished), 'connector')} need{'s' if len(unfinished) == 1 else ''} "
             "your attention."
-        ), "attn"
-        follow = "See Needs attention below."
+        ), "warn", "triangle-alert"
     else:
-        verdict, tone = "Everything is working.", "ok"
-        follow = f"{_plural(o.last_24h, 'call')} in the last 24 hours."
-    headline = f"""<section class="verdict verdict-{tone}" aria-label="Status">
-  {_postmark(now)}
-  <div>
-    <h1>{esc(verdict)}</h1>
-    <div class="waves" aria-hidden="true"></div>
-    <p class="verdict-note">{esc(follow)}</p>
-  </div>
-</section>"""
+        verdict, tone, mark = "Everything is working.", "good", "check"
+    headline = f"""<div class="hero">
+  <span class="orb tone-{tone}">{icon(mark)}</span>
+  <div><h1>{esc(verdict)}</h1>
+  <p class="hero-sub">{esc(_plural(o.last_24h, 'call'))} in 24 hours</p></div>
+  {tabs}
+</div>"""
 
-    # --- key figures
-    rate = o.success_rate
+    # --- key figures, as tiles
     active = sum(1 for c in connections if (c.get("activity") or {}).get("calls_7d"))
-    kpis = "".join(
-        [
-            _kpi("Calls in 24 hours", _number(o.last_24h), f"{_number(o.previous_24h)} the day before"),
-            _kpi(
-                f"Succeeded, last {len(o.days)} days",
-                f"{rate * 100:.0f}%" if rate is not None else "No calls",
-                f"{_number(o.window_failed)} failed or refused" if rate is not None else "",
-                alert=bool(o.window_failed),
-            ),
-            _kpi(
-                "Response time",
-                f"{o.median_ms} ms" if o.median_ms else "No calls",
-                "median" if o.median_ms else "",
-            ),
-            _kpi(
-                "Connectors",
-                _number(len(connections)),
-                f"{_plural(active, 'used', 'used')} this week",
-            ),
-        ]
+    day_totals = [d["ok"] + d["failed"] for d in o.days]
+    change = o.last_24h - o.previous_24h
+    delta = (
+        f'<span class="delta {"up" if change > 0 else "down" if change < 0 else ""}">'
+        f'{icon("trending-up" if change >= 0 else "trending-down")}{change:+,}</span>'
+        f"<span>vs day before</span>"
     )
+    calls_tile = _stat(
+        "activity", "Calls, 24 hours", _number(o.last_24h),
+        delta + charts.sparkline(day_totals, label=f"Calls over the last {len(day_totals)} days"),
+    )
+    rate_tile = _servers_tile(servers, (services or {}).get("enabled", True))
+    speed_tile = _stat(
+        "timer", "Response time",
+        f'{o.median_ms}<small>ms</small>' if o.median_ms else "No calls",
+        "median" if o.median_ms else "", raw=True,
+    )
+    dots = "".join(
+        f'<span class="dot tone-{_TONES.get(kind, "idle")}" title="{esc(c["label"] or "Connector")}: {esc(label)}"></span>'
+        for c, label, kind, _hint in healths
+    )
+    conn_tile = _stat(
+        "plug", "Connectors", _number(len(connections)),
+        f'<span class="dots">{dots}</span><span>{esc(_plural(active, "active", "active"))}</span>',
+    )
+    kpis = f'<div class="bento">{calls_tile}{rate_tile}{speed_tile}{conn_tile}</div>'
 
     # --- charts
     days = [
         charts.DayPoint(label=d["label"], full=d["full"], ok=d["ok"], failed=d["failed"])
         for d in o.days
     ]
-    trend = charts.daily_activity_chart(days, title="Calls per day", sub=f"Last {len(days)} days")
+    trend = charts.daily_activity_chart(days, title="Calls per day", sub=f"Last {len(days)} days",
+                                        stacked=False)
 
     # --- connectors
     rows = []
@@ -919,101 +1127,75 @@ within the limits you set, and keeps a record of everything it does.</p>
         series = activity.get("series") or []
         spark = charts.sparkline(
             series, label=f"{sum(series)} calls over the last {len(series)} days"
-        ) or '<span class="muted small-text">No calls</span>'
-        rows.append(
-            f"""<tr>
-  <th scope="row"><a href="/connectors#c-{esc(connection['connection_id'])}">{esc(connection['label'] or 'Connector')}</a>
-    <span class="muted small-text block">{esc(_attached(connection))}</span></th>
-  <td>{_badge(label, kind)}</td>
-  <td class="spark-cell">{spark}</td>
-  <td class="num">{activity.get('calls_7d', 0)}</td>
-  <td class="num">{activity.get('errors_7d', 0)}</td>
-  <td>{esc(activity.get('last_used') or 'Never')}</td>
-</tr>"""
         )
-    health_table = f"""
-<div class="table-wrap"><table class="health">
-  <caption class="sr-only">Connectors</caption>
-  <thead><tr>
-    <th scope="col">Connector</th><th scope="col">Status</th>
-    <th scope="col">Last {len(o.days)} days</th><th scope="col" class="num">Calls, 7 days</th>
-    <th scope="col" class="num">Failed, 7 days</th><th scope="col">Last used</th>
-  </tr></thead>
-  <tbody>{"".join(rows)}</tbody>
-</table></div>"""
+        name = connection["label"] or "Connector"
+        rows.append(
+            f"""<li>{_avatar(name)}
+  <div class="row-main"><a class="row-title" href="/connectors#c-{esc(connection['connection_id'])}">{esc(name)}</a>
+  <span class="row-sub">{_attached_chips(connection)}</span></div>
+  <div class="row-end">{spark}<span class="count" title="Calls in 7 days">{_number(activity.get('calls_7d', 0))}</span>{_badge(label, kind)}</div>
+</li>"""
+        )
+    health_list = f'<ul class="rows conn-rows">{"".join(rows)}</ul>'
 
     # --- what needs doing
     attention = []
     for connection, label, kind, hint in troubled:
-        target = (
-            f"/connections/{connection['connection_id']}"
-            if label == "Not finished"
-            else f"/logs?connection_id={connection['connection_id']}&status=error"
-        )
+        target = f"/connections/{connection['connection_id']}"
         attention.append(
-            f'<li><span class="feed-main">{_badge(label, kind)} <a href="{esc(target)}">'
-            f"{esc(connection['label'] or 'Connector')}</a></span>"
-            f'<span class="feed-sub"><span>{esc(hint)}</span></span></li>'
-        )
-    shown_failures = o.recent_failures[:3]
-    for entry in shown_failures:
-        detail = (entry.detail or "").strip()
-        if len(detail) > 160:
-            detail = detail[:159] + "…"
-        more = f'<span class="block small-text">{esc(detail)}</span>' if detail else ""
-        attention.append(
-            f'<li><span class="feed-main">{_outcome_badge(entry.status)} '
-            f"<code>{esc(entry.tool)}</code></span>"
-            f'<span class="feed-sub"><span>{esc(entry.account or entry.connection_label or "")}</span>'
-            f'<time title="{esc(_utc(entry.ts))}">{esc(humanise_age(entry.ts, now))}</time></span>'
-            f"{more}</li>"
+            f'<li>{_ico("triangle-alert" if kind == "attn" else "circle-x", _TONES.get(kind, "warn"), "sm")}'
+            f'<div class="row-main"><a class="row-title" href="{esc(target)}">'
+            f"{esc(connection['label'] or 'Connector')}</a>"
+            f'<span class="row-sub">{esc(hint)}</span></div></li>'
         )
     if open_registration:
         attention.append(
-            f'<li><span class="feed-main">{_badge("Open sign-up", "attn")}</span> Anyone who '
-            "can reach this gateway can create an account on it "
-            "(<code>MAIL_OPEN_REGISTRATION</code> is on). Set <code>MAIL_ONBOARD_CODE</code> "
-            "to require an invite code, or turn <code>MAIL_OPEN_REGISTRATION</code> off.</li>"
+            f'<li>{_ico("users", "warn", "sm")}<div class="row-main"><span class="row-title">'
+            "Open sign-up</span><span class=\"row-sub\">Anyone can create an account: set "
+            "<code>MAIL_ONBOARD_CODE</code> or turn <code>MAIL_OPEN_REGISTRATION</code> off."
+            "</span></div></li>"
         )
-    more_failures = (
-        f'<p class="more"><a href="/logs?status=error">See the {o.window_failed} failed calls</a></p>'
-        if o.window_failed > len(shown_failures)
-        else ""
-    )
 
     # --- latest calls
     feed = "".join(
-        f"""<li><span class="feed-main"><code>{esc(entry.tool)}</code> {_outcome_badge(entry.status)}</span>
-  <span class="feed-sub"><span>{esc(entry.account or entry.connection_label or '')}</span>
-  <time title="{esc(_utc(entry.ts))}">{esc(humanise_age(entry.ts, now))}</time></span></li>"""
+        f"""<li>{_ico(_tool_icon(entry.tool), "", "sm")}
+  <div class="row-main"><span class="row-title"><code>{esc(entry.tool)}</code></span>
+  <span class="row-sub">{esc(entry.account or entry.connection_label or '')}</span></div>
+  <div class="row-end"><time title="{esc(_utc(entry.ts))}">{esc(_short_age(entry.ts, now))}</time>{_outcome_dot(entry.status)}</div></li>"""
         for entry in o.recent[:6]
     )
     recent_html = (
-        f'<ul class="feed">{feed}</ul><p class="more"><a href="/logs">See all activity</a></p>'
+        f'<ul class="rows">{feed}</ul>'
         if feed
-        else '<p class="panel-empty">No call yet.</p>'
+        else _empty("activity", "No call yet.")
     )
-    side = (
-        f'<h2 class="panel-title" id="attention">Needs attention</h2>'
-        f'<ul class="feed">{"".join(attention)}</ul>{more_failures}'
-        if attention
-        else charts.tool_usage_chart(o.tools[:6], title="Most used tools",
-                                     sub=f"Last {len(days)} days")
-        or '<h2 class="panel-title">Most used tools</h2><p class="panel-empty">No call yet.</p>'
-    )
+    if attention:
+        side = _tile(
+            f'<ul class="rows">{"".join(attention)}</ul>', title="Needs attention",
+            name="bell", tone="warn", span="span-4", ident="attention",
+        )
+    else:
+        side = _tile(
+            charts.tool_usage_chart(o.tools[:6], title="Most used tools",
+                                    sub=f"Last {len(days)} days")
+            or _empty("chart-column", "No call yet."),
+            span="span-4",
+        )
     summary = _summary_blocks(figures) if figures else ""
+    outage = _outage_tile(down, now) if down else ""
     body = f"""
 {_notice(notice, "ok")}
-{tabs}
 {headline}
-<dl class="figures" aria-label="Key figures">{kpis}</dl>
-<div class="panels">
-  <div class="panel wide">{trend}</div>
-  <div class="panel">{side}</div>
-  <div class="panel"><h2 class="panel-title" id="recent">Latest calls</h2>{recent_html}</div>
+{outage}
+{kpis}
+<div class="bento">
+  <section class="tile span-8">{trend}</section>
+  {side}
+  {_tile(health_list, title="Connectors", name="plug", span="span-8", ident="health",
+         more=("Manage", "/connectors"))}
+  {_tile(recent_html, title="Latest calls", name="activity", span="span-4", ident="recent",
+         more=("All", "/logs"))}
 </div>
-{_block("health", "Connectors", f'<div class="panel">{health_table}</div>',
-        aside='<a href="/connectors">Manage connectors</a>')}
 {poll}
 {summary}
 """
@@ -1028,19 +1210,23 @@ def _mail_kpis(figures: dict[str, Any]) -> str:
             if figures["reading"]
             else "Your mailboxes could not be read. Each mailbox page says why."
         )
-        return _kpi("Messages", "Counting" if figures["reading"] else "Failed", state)
+        return _kpi("Messages", "Counting" if figures["reading"] else "Failed", state,
+                    name="mails")
     return "".join([
         _kpi("Messages", _number(figures["total"]),
              f"in {_plural(figures['counted'], 'mailbox', 'mailboxes')}"
-             + (f", {figures['failed']} not read" if figures["failed"] else "")),
-        _kpi("Unread", _number(figures["unseen"]), f"of {_number(figures['inbox'])} in the inboxes"),
+             + (f", {figures['failed']} not read" if figures["failed"] else ""), name="mails"),
+        _kpi("Unread", _number(figures["unseen"]), f"of {_number(figures['inbox'])} in the inboxes",
+             name="mail"),
         _kpi("Received in 30 days",
              _number(recent.total_received) if recent else "Not read yet",
-             f"{_number(recent.total_sent)} sent" if recent and recent.has_sent else ""),
+             f"{_number(recent.total_sent)} sent" if recent and recent.has_sent else "",
+             name="inbox"),
         _kpi("Spam in 30 days",
              f"{recent.spam_share * 100:.0f}%"
              if recent and recent.spam_share is not None else "None",
-             f"{_number(recent.total_spam)} messages" if recent and recent.has_junk else ""),
+             f"{_number(recent.total_spam)} messages" if recent and recent.has_junk else "",
+             name="shield-alert"),
     ])
 
 
@@ -1099,23 +1285,31 @@ def _summary_blocks(figures: dict[str, Any]) -> str:
             "mail", "Your mail",
             f'<dl class="figures" aria-label="Your mail">{_mail_kpis(figures)}</dl>'
             + _panel(_themes_chart(figures)),
-            aside='<a href="/?view=mail">All mail statistics</a>',
+            aside=_more("Statistics", "/?view=mail"), name="mail",
         ))
     if figures["calendars"]:
         stats = figures["calendar"]
         inner = (
             f'<dl class="figures" aria-label="Your calendars">{calendar_figures(stats)}</dl>'
             if stats is not None
-            else '<p class="muted">Your calendars have not been read yet.</p>'
+            else _empty("calendar", "Not read yet.")
         )
         out.append(_block(
             "calendars", "Your calendars", inner,
-            aside='<a href="/?view=calendars">All calendar statistics</a>',
+            aside=_more("Statistics", "/?view=calendars"), name="calendar",
         ))
     return "".join(out)
 
 
-def _mail_view(figures: dict[str, Any], *, now: float, zone: str) -> str:
+def _view_head(title: str, name: str, sub: str, tabs: str) -> str:
+    """The head of a dashboard view: its icon, its title, the tabs."""
+    return (
+        f'<div class="hero"><span class="orb tone-accent">{icon(name)}</span>'
+        f'<div><h1>{esc(title)}</h1><p class="hero-sub">{sub}</p></div>{tabs}</div>'
+    )
+
+
+def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = "") -> str:
     """Every mailbox of the user, added up."""
     recent = figures["recent"]
     curve = _growth_chart(
@@ -1126,7 +1320,7 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str) -> str:
     if figures["days"] is not None and figures["days_missing"]:
         curve += (
             f'<p class="chart-note">{esc(_plural(figures["days_missing"], "mailbox", "mailboxes"))} '
-            "missing: the dates of their messages are not read yet.</p>"
+            "not read yet.</p>"
         )
     blocks = mail_blocks(
         recent, junk=figures["junk"], junk_unseen=figures["junk_unseen"], people=True,
@@ -1135,24 +1329,21 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str) -> str:
         else "The last 30 days of your mailboxes could not be read.",
     )
     boxes = figures.get("boxes") or []
-    links = ", ".join(
-        f'<a href="/mailboxes/stats?connection_id={esc(cid)}&amp;account_id={esc(aid)}">'
-        f"{esc(address)}</a>"
+    links = "".join(
+        f'<a class="chip" href="/mailboxes/stats?connection_id={esc(cid)}&amp;account_id={esc(aid)}">'
+        f"{_avatar(address, 'sm')}{esc(address)}</a>"
         for address, cid, aid in boxes
     )
-    lead = (
-        f'<p class="lead">{esc(_plural(len(boxes), "mailbox", "mailboxes"))} added up: {links}.</p>'
-        if boxes else ""
-    )
+    lead = f'<nav class="chips boxes" aria-label="Your mailboxes">{links}</nav>' if boxes else ""
     jump = _jump([(label, ident) for ident, label, _ in blocks]) if len(blocks) > 2 else ""
     return (
-        f'{_header("Your mail")}{lead}'
-        f'<dl class="figures" aria-label="Key figures">{_mail_kpis(figures)}</dl>'
+        f'{_view_head("Your mail", "mail", esc(_plural(len(boxes), "mailbox", "mailboxes")), tabs)}'
+        f'{lead}<dl class="figures" aria-label="Key figures">{_mail_kpis(figures)}</dl>'
         f'{jump}{"".join(html for _, _, html in blocks)}'
     )
 
 
-def _calendar_view(figures: dict[str, Any], *, now: float) -> str:
+def _calendar_view(figures: dict[str, Any], *, now: float, tabs: str = "") -> str:
     """Every calendar account of the user, added up."""
     stats = figures["calendar"]
     failed = figures["calendars_failed"]
@@ -1162,18 +1353,34 @@ def _calendar_view(figures: dict[str, Any], *, now: float) -> str:
             else "Your calendars could not be read: " + ", ".join(failed) + "."
             if failed else "Your calendars have not been read yet."
         )
-        content = f'<p class="muted">{esc(state)}</p>'
+        content = _empty("calendar", state)
     else:
         warning = (
-            f'<p class="muted small-text">Could not be read: {esc(", ".join(failed))}.</p>'
-            if failed else ""
+            _notice(f"Could not be read: {', '.join(failed)}.", "warn") if failed else ""
         )
         content = (
             f'<dl class="figures" aria-label="Key figures">{calendar_figures(stats)}</dl>'
             + warning + calendar_panels(stats, now=now)
         )
-    lead = f'<p class="lead">{esc(_plural(figures["calendars"], "calendar account"))} added up.</p>'
-    return f'{_header("Your calendars")}{lead}{content}'
+    sub = esc(_plural(figures["calendars"], "calendar account"))
+    return f'{_view_head("Your calendars", "calendar", sub, tabs)}{content}'
+
+
+def _attached_chips(connection: dict[str, Any]) -> str:
+    """What a connector holds, as counts beside their icons."""
+    chips = []
+    for key, name, one, many in (
+        ("accounts", "mail", "mailbox", "mailboxes"),
+        ("calendars", "calendar", "calendar", "calendars"),
+        ("contacts", "book-user", "address book", "address books"),
+    ):
+        count = len(connection.get(key) or [])
+        if count:
+            chips.append(
+                f'<span class="mini" title="{esc(_plural(count, one, many))}">'
+                f"{icon(name)}{count}</span>"
+            )
+    return "".join(chips) or "Nothing attached"
 
 
 def _attached(connection: dict[str, Any]) -> str:
@@ -1191,6 +1398,18 @@ def _utc(stamp: float) -> str:
     return _time.strftime("%Y-%m-%d %H:%M:%S UTC", _time.gmtime(stamp))
 
 
+def _copy_row(ident: str, label: str, value: str, name: str, *, extra: str = "") -> str:
+    """One value to paste into the agent, with its copy button."""
+    return (
+        f'<li class="copy-row">{_ico(name, "", "sm")}<div class="row-main">'
+        f'<span class="copy-label">{esc(label)}{extra}</span>'
+        f'<code id="{ident}">{esc(value)}</code></div>'
+        f'<button class="icon-btn copy-btn" type="button" data-action="copy" data-copy="{ident}" '
+        f'title="Copy">{icon("copy")}{icon("check")}<span class="sr-only">Copy {esc(label)}</span>'
+        "</button></li>"
+    )
+
+
 def credentials_page(
     base_url: str,
     connection: dict[str, Any],
@@ -1198,51 +1417,66 @@ def credentials_page(
     *,
     fresh: bool = False,
 ) -> str:
-    """What to paste into the agent. ``client_secret`` is None when it is hidden."""
-    redirects = ", ".join(esc(uri) for uri in connection.get("redirect_uris", []))
-    intro = (
-        "<p>Your connector is ready. In Claude, open <strong>Settings &rarr; "
-        "Connectors &rarr; Add custom connector</strong> and paste these three "
-        "values.</p>"
-        if fresh
-        else "<p>Paste these into the agent's custom-connector dialog.</p>"
+    """What to paste into the agent. ``client_secret`` is None when it is hidden.
+
+    ``fresh``: the last step of a new connector.
+    """
+    connection_id = esc(connection["connection_id"])
+    redirects = ", ".join(connection.get("redirect_uris", [])) or "none configured"
+    secret_tip = _tip("Shown once. Your passkey shows it again. If it has leaked, issue a new "
+                      "one: the agent then has to reconnect.")
+    rows = (
+        _copy_row("mcp-url", "MCP server URL", connection["mcp_url"], "link")
+        + _copy_row("client-id", "OAuth client ID", connection["client_id"], "fingerprint")
     )
     if client_secret is None:
-        secret_cell = (
-            '<span class="muted">Hidden</span>\n'
-            '      <button class="small secondary" type="button" '
-            'data-action="reveal-secret">Show with my passkey</button>'
+        rows += (
+            f'<li class="copy-row">{_ico("lock", "", "sm")}<div class="row-main">'
+            f'<span class="copy-label">OAuth client secret{secret_tip}</span>'
+            '<span class="muted">Hidden</span></div>'
+            '<button class="small secondary" type="button" data-action="reveal-secret">'
+            f'{icon("fingerprint")}Show</button></li>'
         )
     else:
-        secret_cell = (
-            f'<code id="client-secret">{esc(client_secret)}</code>\n'
-            '      <button class="small secondary" type="button" '
-            'data-action="copy" data-copy="client-secret">Copy</button>'
+        rows += _copy_row("client-secret", "OAuth client secret", client_secret, "key-round",
+                          extra=secret_tip)
+    path = "".join(
+        f'<span class="chip">{esc(step)}</span>{icon("chevron-right") if i < 2 else ""}'
+        for i, step in enumerate(("Settings", "Connectors", "Add custom connector"))
+    )
+    attached = (
+        connection.get("accounts") or connection.get("calendars") or connection.get("contacts")
+    )
+    if fresh:
+        head = f"""{_stepper(3)}
+<div class="wizard wizard-tight">
+  <span class="orb tone-good">{icon("check")}</span>
+  <h1>Paste it into Claude</h1>
+  <p class="path">{path}</p>
+</div>"""
+        foot = (
+            f'<a class="btn" href="/connectors">{icon("check")}Done</a>'
+            + ("" if attached else
+               f'<a class="btn secondary" href="/connections/{connection_id}">{icon("plus")}'
+               "Add a mailbox</a>")
+        )
+    else:
+        head = _header(connection["label"] or "Connector", trail=[("Connectors", "/connectors")],
+                       name="key-round") + f'<p class="path">{path}</p>'
+        foot = (
+            f'<form method="get" action="/connections/rotate">'
+            f'{_hidden({"connection_id": connection["connection_id"]})}'
+            f'<button class="secondary danger-text">{icon("refresh-cw")}Issue a new secret</button>'
+            "</form>"
         )
     body = f"""
-{_header(connection['label'] or 'Connector', trail=[("Connectors", "/connectors")])}
-{intro}
-<dl class="slip">
-  <div><dt>MCP server URL</dt>
-    <dd><code id="mcp-url">{esc(connection['mcp_url'])}</code>
-      <button class="small secondary" type="button" data-action="copy" data-copy="mcp-url">Copy</button></dd></div>
-  <div><dt>OAuth client ID</dt>
-    <dd><code id="client-id">{esc(connection['client_id'])}</code>
-      <button class="small secondary" type="button" data-action="copy" data-copy="client-id">Copy</button></dd></div>
-  <div><dt>OAuth client secret</dt>
-    <dd>{secret_cell}</dd></div>
-</dl>
-<p id="copy-status" class="status" role="status" aria-live="polite"></p>
-<p class="muted">The secret is shown once: your passkey shows it again. If it has
-leaked, issue a new one; the agent will then have to reconnect.</p>
-<div class="actions">
-  <a class="btn" href="/connections/{esc(connection['connection_id'])}">Add a mailbox</a>
-  <form method="get" action="/connections/rotate" class="push">
-    {_hidden({"connection_id": connection["connection_id"]})}
-    <button class="danger">Issue a new secret</button>
-  </form>
-</div>
-<p class="muted small-text">Authorized redirect URLs: {redirects or "(none configured)"}.</p>
+{head}
+<section class="tile copy-tile">
+  <ul class="rows">{rows}</ul>
+  <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+</section>
+<div class="form-foot"><div class="actions">{foot}
+  {_tip("Authorized redirect URLs: " + redirects + ".")}</div></div>
 """
     return page(
         body,
@@ -1270,55 +1504,39 @@ def confirm_page(
     escaping bugs happen. This page works with scripting off and puts no data
     in a script context.
     """
-    body = f"""
-{_header(title)}
-<div class="sheet">
-  <p><strong>{esc(question)}</strong></p>
-  <p class="muted">{esc(detail)}</p>
-  <form method="post" action="{esc(action)}">
-    {_hidden({**fields, "confirm": "yes"})}
-    <div class="actions form-foot">
-      <button class="danger" type="submit" data-busy="Working">{esc(confirm_label)}</button>
-      <a class="btn secondary" href="{esc(cancel)}">Cancel, keep it</a>
-    </div>
-  </form>
-</div>
-"""
-    return page(body, title=title, email=email)
+    inner = f"""<form method="post" action="{esc(action)}" class="focus-actions">
+  {_hidden({**fields, "confirm": "yes"})}
+  <button class="danger-solid big" type="submit" data-busy="Working">{icon("trash-2")}{esc(confirm_label)}</button>
+  <a class="btn secondary big" href="{esc(cancel)}">Cancel, keep it</a>
+</form>"""
+    return page(_focus("triangle-alert", question, detail, inner, tone="bad"), title=title,
+                email=email)
 
 
 def logout_page(email: str) -> str:
     """Signing out is a POST: this is where a plain link to it lands."""
-    body = f"""
-{_header("Sign out")}
-<div class="sheet">
-  <p>Sign out of {esc(email) or "this browser"}? Every other browser signed in to
-  this account is signed out too.</p>
-  <form method="post" action="/logout">
-    <div class="actions form-foot">
-      <button type="submit">Sign out</button>
-      <a class="btn secondary" href="/">Stay signed in</a>
-    </div>
-  </form>
-</div>
-"""
-    return page(body, title="Sign out", email=email)
+    inner = f"""<form method="post" action="/logout" class="focus-actions">
+  <button type="submit" class="big">{icon("log-out")}Sign out</button>
+  <a class="btn secondary big" href="/">Stay signed in</a>
+</form>"""
+    return page(
+        _focus("log-out", "Sign out?", f"Every browser signed in as {email or 'you'} is signed out.",
+               inner),
+        title="Sign out", email=email,
+    )
 
 
 def expired_page(reason: str) -> str:
     """A refused form post, with the way back."""
-    body = f"""
-{_header("That did not go through")}
-<div class="sheet">
-  <p><strong>Nothing was changed.</strong> The request was refused because
-  {esc(reason)}.</p>
-  <p class="muted">This happens when a page stayed open across a sign-in, or when
-  another site tried to act on your behalf. Go back, reload the page and try
-  again.</p>
-  <div class="actions form-foot"><a class="btn" href="/">Back to the dashboard</a></div>
-</div>
-"""
-    return page(body, title="Request refused")
+    why = _tip("This happens when a page stayed open across a sign-in, or when another site "
+               "tried to act on your behalf.")
+    inner = f'<a class="btn big" href="/">{icon("layout-dashboard")}Back to the dashboard</a>'
+    return page(
+        _focus("refresh-cw", "That did not go through",
+               f"Nothing was changed: {esc(reason)}. Reload the page and try again. {why}",
+               inner, tone="warn", raw_sub=True),
+        title="Request refused",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1342,15 +1560,11 @@ def _checked(values: dict[str, Any] | None, name: str, default: bool = False) ->
 
 
 ACCESS_CHOICES = (
-    ("full", "Send and delete",
-     "Everything a mail app does: read, send, file and delete, within the sending "
-     "limits below."),
-    ("drafts", "Drafts only",
-     "The agent writes drafts and you send them yourself. It can still file and delete mail."),
-    ("read", "Read only",
-     "The agent reads and searches this mailbox. It never sends, moves or deletes mail. "
-     "It can create folders and delete empty ones."),
+    ("full", "Send and delete", "Reads, sends, files and deletes, within the sending limits."),
+    ("drafts", "Drafts only", "Writes drafts that you send yourself. Can file and delete."),
+    ("read", "Read only", "Reads and searches. Never sends, moves or deletes."),
 )
+_ACCESS_ICONS = {"full": "send", "drafts": "square-pen", "read": "eye"}
 
 
 def mailbox_access(values: dict[str, Any] | None) -> str:
@@ -1369,13 +1583,49 @@ def mailbox_access(values: dict[str, Any] | None) -> str:
 
 def _access_choices(values: dict[str, Any] | None) -> str:
     chosen = mailbox_access(values)
-    return "".join(
-        f'<label class="check" for="access_{value}">'
+    cards = "".join(
+        f'<label class="check card" for="access_{value}">'
         f'<input type="radio" id="access_{value}" name="access" value="{value}"'
         f'{" checked" if value == chosen else ""}>'
-        f"<span><strong>{esc(name)}.</strong> {esc(text)}</span></label>"
+        f'<span class="card-body">{_ico(_ACCESS_ICONS[value], "", "sm")}'
+        f"<strong>{esc(name)}</strong><small>{esc(text)}</small></span></label>"
         for value, name, text in ACCESS_CHOICES
     )
+    return f'<div class="choices">{cards}</div>'
+
+
+def _switch(ident: str, label: str, tip: str = "", *, checked: str = "", name: str = "",
+            value: str = "1", line_id: str = "", inactive: bool = False) -> str:
+    """A setting that is on or off: the switch, its name, and the details in a tip."""
+    line = f' id="{esc(line_id)}"' if line_id else ""
+    return (
+        f'<div class="check-line"{line}{" data-inactive" if inactive else ""}>'
+        f'<label class="check" for="{esc(ident)}"><input type="checkbox" id="{esc(ident)}" '
+        f'name="{esc(name or ident)}" value="{esc(value)}"{checked}>'
+        f"<span>{label}</span></label>{_tip(tip) if tip else ''}</div>"
+    )
+
+
+def _named(label: str, tip: str = "") -> str:
+    """A field's name, with its explanation in a tip beside it."""
+    return f'<span class="field-name">{esc(label)}{_tip(tip) if tip else ""}</span>'
+
+
+def _server_line(prefix: str, title: str, name: str, values: dict[str, Any] | None, *,
+                 port: str, security: str, choices: list[tuple[str, str]] | None = None,
+                 required: bool = True, placeholder: str = "", tip: str = "") -> str:
+    """One server: its host, port and security on one line."""
+    return f"""<fieldset class="server-group">
+      <legend class="server-name">{icon(name)}{esc(title)}{_tip(tip) if tip else ""}</legend>
+      <div class="server">
+        <label class="field" for="{prefix}_host"><span class="sr-only">{esc(title)} </span>Server<input id="{prefix}_host" name="{prefix}_host"{" required" if required else ""}
+          autocomplete="off" placeholder="{esc(placeholder)}" value="{_value(values, f'{prefix}_host')}"></label>
+        <label class="field" for="{prefix}_port">Port<input id="{prefix}_port" name="{prefix}_port" type="number"
+          min="1" max="65535" inputmode="numeric" value="{_value(values, f'{prefix}_port', port)}"></label>
+        <label class="field" for="{prefix}_security">Security<select id="{prefix}_security" name="{prefix}_security">
+          {_option_list(choices or SECURITY_CHOICES, (values or {}).get(f"{prefix}_security", security))}</select></label>
+      </div>
+    </fieldset>"""
 
 
 def mailbox_form_page(
@@ -1384,8 +1634,11 @@ def mailbox_form_page(
     values: dict[str, Any] | None = None,
     *,
     editing: str = "",
+    wizard: bool = False,
 ) -> str:
     """Attach a mailbox, or change one (``editing`` is its account id).
+
+    ``wizard``: step 2 of a new connector, which can be skipped.
 
     Everything typed survives a failed attempt but the password. When editing,
     the form starts from the mailbox's current settings, and an empty password
@@ -1401,197 +1654,133 @@ def mailbox_form_page(
             f'value="{esc(connection["connection_id"])}">'
             f'<input type="hidden" id="account_id" name="account_id" value="{esc(editing)}">'
         )
-        secret_hint = (
-            '<span class="hint">Leave empty to keep the current one.</span>'
-        )
+        secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
         secret_required = ""
         submit = "Save changes"
         saved_note = (
-            "The changes are saved only once IMAP and SMTP have both answered "
-            "with them. The agent uses the new settings from its next call."
+            "Saved only once IMAP and SMTP have both answered with the new settings. "
+            "The agent uses them from its next call."
         )
     else:
         lost_password = (
-            '<p class="muted">Your password was not kept, so type it again. '
-            "Everything else is as you left it.</p>"
+            _notice("Your password was not kept, so type it again. Everything else is "
+                    "as you left it.", "info")
             if error and values
             else ""
         )
         action = f"/connections/{connection['connection_id']}/mailboxes"
-        ids = ""
+        ids = '<input type="hidden" name="wizard" value="1">' if wizard else ""
         secret_hint = ""
         secret_required = " required"
         submit = "Add mailbox"
         saved_note = (
-            "The mailbox is saved only once IMAP and SMTP have both answered, so "
-            "a wrong password cannot be stored silently."
+            "Saved only once IMAP and SMTP have both answered, so a wrong password "
+            "cannot be stored silently."
         )
-    body = f"""
-{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]))}
-{_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}">
-  {ids}
-  <div class="sheet">
-    <h2>Account</h2>
+    indexed = bool(_checked(values, "index"))
+    identity_set = any((values or {}).get(key) for key in ("from_name", "from_address", "aliases"))
+    advanced_set = any(
+        (values or {}).get(key) for key in ("imap_username", "smtp_username", "oauth_client_id")
+    ) or (values or {}).get("auth") == "xoauth2"
+
+    account = f"""
     <div class="row">
-      <label class="field" for="address">Email address<span class="hint">The mailbox the agent
-        will read and send from.</span>
+      <label class="field" for="address">Email address
         <input id="address" name="address" type="email" required autocomplete="email"
           placeholder="you@example.com" value="{_value(values, 'address')}"></label>
-      <button type="button" class="secondary" data-action="detect">Detect settings</button>
+      <button type="button" class="secondary" data-action="detect">{icon("sparkles")}Detect settings</button>
     </div>
-
     <div class="field">
       <label for="secret" id="secret_label"><span id="secret_label_text">Password or app
-        password</span>{secret_hint}</label>
+        password</span>{_tip("Most providers refuse your normal password here and want an app password: Gmail, iCloud, Fastmail and Yahoo all do.")}{secret_hint}</label>
       <input id="secret" name="secret" type="password"{secret_required} autocomplete="off">
     </div>
     <p id="provider_note" class="status" role="status"{"" if values and values.get("provider_note") else " hidden"}>
       {_value(values, "provider_note")}</p>
-    <p class="note">Most providers refuse your normal password here and want an
-      app password: Gmail, iCloud, Fastmail and Yahoo all do.</p>
-    <p id="probe" class="status" role="status" aria-live="polite"></p>
-  </div>
+    <p id="probe" class="status" role="status" aria-live="polite"></p>"""
 
-  <div class="sheet">
-    <h2>Servers</h2>
-    <fieldset class="server-group">
-      <legend class="server-name">Incoming mail (IMAP)</legend>
-      <div class="server">
-        <label class="field" for="imap_host">Server<input id="imap_host" name="imap_host" required
-          placeholder="imap.example.com" value="{_value(values, 'imap_host')}"></label>
-        <label class="field" for="imap_port">Port<input id="imap_port" name="imap_port" type="number"
-          min="1" max="65535" inputmode="numeric" value="{_value(values, 'imap_port', '993')}"></label>
-        <label class="field" for="imap_security">Security<select id="imap_security" name="imap_security">
-          {_option_list(SECURITY_CHOICES, (values or {}).get("imap_security", "ssl"))}</select></label>
-      </div>
-    </fieldset>
-    <fieldset class="server-group">
-      <legend class="server-name">Outgoing mail (SMTP)</legend>
-      <div class="server">
-        <label class="field" for="smtp_host">Server<input id="smtp_host" name="smtp_host" required
-          placeholder="smtp.example.com" value="{_value(values, 'smtp_host')}"></label>
-        <label class="field" for="smtp_port">Port<input id="smtp_port" name="smtp_port" type="number"
-          min="1" max="65535" inputmode="numeric" value="{_value(values, 'smtp_port', '587')}"></label>
-        <label class="field" for="smtp_security">Security<select id="smtp_security" name="smtp_security">
-          {_option_list(SECURITY_CHOICES, (values or {}).get("smtp_security", "starttls"))}</select></label>
-      </div>
-    </fieldset>
-  </div>
+    servers = (
+        _server_line("imap", "Incoming mail (IMAP)", "inbox", values, port="993",
+                     security="ssl", placeholder="imap.example.com")
+        + _server_line("smtp", "Outgoing mail (SMTP)", "send", values, port="587",
+                       security="starttls", placeholder="smtp.example.com")
+    )
 
-  <div class="sheet">
-    <h2>Identity</h2>
-    <label class="field" for="from_name">Display name<span class="hint">Optional, shown in the
-      From header.</span><input id="from_name" name="from_name" autocomplete="off"
-      placeholder="Ada Lovelace" value="{_value(values, 'from_name')}"></label>
-    <label class="field" for="from_address">Send from<span class="hint">Optional. The address mail
-      goes out as, if it is not the one above (an iCloud+ custom domain, for instance).</span>
-      <input id="from_address" name="from_address" type="email" autocomplete="off"
-      placeholder="you@your-domain.com" value="{_value(values, 'from_address')}"></label>
-    <label class="field" for="aliases">Other sending addresses<span class="hint">Optional,
-      separated by commas. The agent may send only as one of these.</span>
-      <input id="aliases" name="aliases" autocomplete="off"
-      placeholder="contact@your-domain.com, billing@your-domain.com"
-      value="{_value(values, 'aliases')}"></label>
-  </div>
-
-  <fieldset class="scope">
-    <legend>What the agent may do with this mailbox</legend>
-    {_access_choices(values)}
-  </fieldset>
-
-  <fieldset class="scope" id="sending_limits"{"" if sends else " data-inactive"}>
-    <legend>Sending limits</legend>
-    <p id="sending_limits_note" class="inactive-note"{" hidden" if sends else ""}>The agent cannot send from
-      this mailbox: these limits apply once it can.</p>
-    <label class="field" for="allowed_recipients">Allowed recipients<span class="hint">Optional.
-      Addresses or domains (@example.com), separated by commas. Every recipient, Cc and
-      Bcc included, must match one. Empty: anyone.</span>
+    limits = f"""
+    <div id="sending_limits" class="limits"{"" if sends else " data-inactive"}>
+    <p id="sending_limits_note" class="inactive-note"{" hidden" if sends else ""}>{icon("info")}Applies once the agent can send.</p>
+    <label class="field" for="allowed_recipients">{_named("Allowed recipients", "Addresses or domains (@example.com), separated by commas. Every recipient, Cc and Bcc included, must match one. Empty: anyone.")}
       <input id="allowed_recipients" name="allowed_recipients" autocomplete="off"
-      placeholder="@your-domain.com, friend@example.com"
-      value="{_value(values, 'allowed_recipients')}"></label>
+      placeholder="Anyone" value="{_value(values, 'allowed_recipients')}"></label>
     <div class="grid">
-      <label class="field" for="send_limit_day">Messages a day<span class="hint">0: no
-        limit.</span><input id="send_limit_day" name="send_limit_day" type="number"
+      <label class="field" for="send_limit_day">{_named("Messages a day", "0: no limit.")}<input id="send_limit_day" name="send_limit_day" type="number"
         min="0" inputmode="numeric" value="{_value(values, 'send_limit_day', '50')}"></label>
-      <label class="field" for="send_limit_minute">Messages a minute<span class="hint">0: no
-        limit.</span><input id="send_limit_minute" name="send_limit_minute" type="number"
+      <label class="field" for="send_limit_minute">{_named("Messages a minute", "0: no limit.")}<input id="send_limit_minute" name="send_limit_minute" type="number"
         min="0" inputmode="numeric" value="{_value(values, 'send_limit_minute', '5')}"></label>
     </div>
-  </fieldset>
+    </div>"""
 
-  <fieldset class="scope">
-    <legend>Full-text index</legend>
-    <label class="check" for="index">
-      <input type="checkbox" id="index" name="index" value="1"{_checked(values, "index")}>
-      <span><strong>Index this mailbox.</strong> The gateway keeps an encrypted copy of
-      the text of every message, so the agent searches all folders at once. Turning
-      this off deletes the copy.</span>
-    </label>
-    <label class="check" for="index_attachments" id="index_attachments_label"{"" if _checked(values, "index") else " data-inactive"}>
-      <input type="checkbox" id="index_attachments" name="index_attachments" value="1"{_checked(values, "index_attachments")}>
-      <span><strong>Index attachments too.</strong> Text, PDF, Word, Excel, PowerPoint
-      and OpenDocument files up to 10 MB. Encrypted files, programs and documents with
-      macros are skipped. Changing this reads the mailbox again.</span>
-    </label>
-    <label class="check" for="index_ocr" id="index_ocr_label"{"" if _checked(values, "index") and _checked(values, "index_attachments") else " data-inactive"}>
-      <input type="checkbox" id="index_ocr" name="index_ocr" value="1"{_checked(values, "index_ocr")}>
-      <span><strong>Read scans and pictures too (OCR).</strong> PNG, JPEG and TIFF
-      pictures from 20 KB, and the first 5 pages without text of a PDF, read in French
-      and English on this server. Slow on an older processor. Changing this reads the
-      mailbox again, without computing the search by meaning again.</span>
-    </label>
-    <label class="check" for="index_semantic" id="index_semantic_label"{"" if _checked(values, "index") else " data-inactive"}>
-      <input type="checkbox" id="index_semantic" name="index_semantic" value="1"{_checked(values, "index_semantic")}>
-      <span><strong>Search by meaning too.</strong> The agent also finds messages by what
-      they are about, not only by their words. Computed on this server,
-      newest messages first. Nothing is sent elsewhere.</span>
-    </label>
-  </fieldset>
+    index = (
+        _switch("index", "Index this mailbox",
+                "The gateway keeps an encrypted copy of the text of every message, so the "
+                "agent searches all folders at once. Turning this off deletes the copy.",
+                checked=_checked(values, "index"))
+        + _switch("index_attachments", "Index attachments too",
+                  "Text, PDF, Word, Excel, PowerPoint and OpenDocument files up to 10 MB. "
+                  "Encrypted files, programs and documents with macros are skipped. "
+                  "Changing this reads the mailbox again.",
+                  checked=_checked(values, "index_attachments"),
+                  line_id="index_attachments_label", inactive=not indexed)
+        + _switch("index_ocr", "Read scans and pictures too (OCR)",
+                  "PNG, JPEG and TIFF pictures from 20 KB, and the first 5 pages without "
+                  "text of a PDF, read in French and English on this server. Slow on an older "
+                  "processor. Changing this reads the mailbox again.",
+                  checked=_checked(values, "index_ocr"), line_id="index_ocr_label",
+                  inactive=not (indexed and _checked(values, "index_attachments")))
+        + _switch("index_semantic", "Search by meaning too",
+                  "The agent also finds messages by what they are about, not only by their "
+                  "words. Computed on this server, newest messages first. Nothing is sent "
+                  "elsewhere.",
+                  checked=_checked(values, "index_semantic"), line_id="index_semantic_label",
+                  inactive=not indexed)
+    )
 
-  <fieldset class="scope">
-    <legend>Rules in the gateway</legend>
-    <label class="check" for="rules_on">
-      <input type="checkbox" id="rules_on" name="rules_on" value="1"{_checked(values, "rules_on")}>
-      <span><strong>Apply rules in the gateway.</strong> The gateway sorts each new
-      message of the inbox as soon as it arrives, on any mail service, iCloud and Gmail
-      included. You or the agent write the rules on the Filters page. Mail that arrives
-      while the gateway is stopped is sorted when it starts again. Not with Read
-      only.</span>
-    </label>
-  </fieldset>
+    sorting = (
+        _switch("rules_on", "Apply rules in the gateway",
+                "The gateway sorts each new message of the inbox as soon as it arrives, on "
+                "any mail service, iCloud and Gmail included. You or the agent write the rules "
+                "on the Filters page. Mail that arrives while the gateway is stopped is sorted "
+                "when it starts again. Not with Read only.",
+                checked=_checked(values, "rules_on"))
+        + _switch("sieve", "Let the agent read and change the filters (Sieve)",
+                  "Filters kept on the mail server. The agent can sort, file and flag arriving "
+                  "mail; it cannot write rules that forward, answer, bounce or delete mail. "
+                  "With Read only, it only reads them. iCloud and Gmail do not offer this.",
+                  checked=_checked(values, "sieve"))
+        + '<div class="sieve-server">'
+        + _server_line("sieve", "ManageSieve server", "server", values, port="4190",
+                       security="starttls", choices=[("starttls", "STARTTLS"), ("ssl", "SSL/TLS")],
+                       required=False, placeholder="The IMAP server",
+                       tip="Empty: the IMAP server.")
+        + "</div>"
+    )
 
-  <fieldset class="scope">
-    <legend>Filters on the mail server</legend>
-    <label class="check" for="sieve">
-      <input type="checkbox" id="sieve" name="sieve" value="1"{_checked(values, "sieve")}>
-      <span><strong>Let the agent read and change the filters (Sieve).</strong> The agent
-      can sort, file and flag arriving mail. It cannot write rules that forward, answer,
-      bounce or delete mail. With Read only above, it only reads the filters. iCloud and
-      Gmail do not offer this.</span>
-    </label>
-    <fieldset class="server-group">
-      <legend class="server-name">ManageSieve server</legend>
-      <div class="server">
-        <label class="field" for="sieve_host">Server<span class="hint">Empty: the IMAP
-          server.</span><input id="sieve_host" name="sieve_host" autocomplete="off"
-          placeholder="imap.example.com" value="{_value(values, 'sieve_host')}"></label>
-        <label class="field" for="sieve_port">Port<input id="sieve_port" name="sieve_port" type="number"
-          min="1" max="65535" inputmode="numeric" value="{_value(values, 'sieve_port', '4190')}"></label>
-        <label class="field" for="sieve_security">Security<select id="sieve_security" name="sieve_security">
-          {_option_list([("starttls", "STARTTLS"), ("ssl", "SSL/TLS")], (values or {}).get("sieve_security", "starttls"))}</select></label>
-      </div>
-    </fieldset>
-  </fieldset>
+    identity = f"""
+    <label class="field" for="from_name">{_named("Display name", "Shown in the From header.")}<input id="from_name" name="from_name" autocomplete="off"
+      placeholder="Ada Lovelace" value="{_value(values, 'from_name')}"></label>
+    <label class="field" for="from_address">{_named("Send from", "The address mail goes out as, if it is not the one above: an iCloud+ custom domain, for instance.")}
+      <input id="from_address" name="from_address" type="email" autocomplete="off"
+      placeholder="you@your-domain.com" value="{_value(values, 'from_address')}"></label>
+    <label class="field" for="aliases">{_named("Other sending addresses", "Separated by commas. The agent may send only as one of these.")}
+      <input id="aliases" name="aliases" autocomplete="off"
+      placeholder="contact@your-domain.com, billing@your-domain.com"
+      value="{_value(values, 'aliases')}"></label>"""
 
-  <details id="advanced">
-    <summary>Advanced</summary>
+    advanced = f"""
     <div class="grid">
-      <label class="field" for="imap_username">IMAP username<span class="hint">Defaults to the
-        address.</span><input id="imap_username" name="imap_username" autocomplete="off"
+      <label class="field" for="imap_username">{_named("IMAP username", "Defaults to the address.")}<input id="imap_username" name="imap_username" autocomplete="off"
         value="{_value(values, 'imap_username')}"></label>
-      <label class="field" for="smtp_username">SMTP username<span class="hint">Defaults to the
-        address.</span><input id="smtp_username" name="smtp_username" autocomplete="off"
+      <label class="field" for="smtp_username">{_named("SMTP username", "Defaults to the address.")}<input id="smtp_username" name="smtp_username" autocomplete="off"
         value="{_value(values, 'smtp_username')}"></label>
     </div>
     <label class="field" for="auth">Authentication<select id="auth" name="auth">
@@ -1612,24 +1801,52 @@ def mailbox_form_page(
           id="oauth_client_secret" name="oauth_client_secret" type="password"
           autocomplete="off"></label>
       </div>
-      <label class="field" for="oauth_tenant">Microsoft tenant<span class="hint">Defaults to
-        common.</span><input id="oauth_tenant" name="oauth_tenant"
+      <label class="field" for="oauth_tenant">{_named("Microsoft tenant", "Defaults to common.")}<input id="oauth_tenant" name="oauth_tenant"
         value="{_value(values, 'oauth_tenant', 'common')}"></label>
     </div>
-    <label class="check" for="verify_ssl">
-      <input type="checkbox" id="verify_ssl" name="verify_ssl" value="1"{_checked(values, "verify_ssl", True)}>
-      <span>Verify TLS certificates. Turn this off only for a local bridge such as
-      Proton Mail Bridge.</span>
-    </label>
-  </details>
+    {_switch("verify_ssl", "Verify TLS certificates", "Turn this off only for a local bridge such as Proton Mail Bridge.", checked=_checked(values, "verify_ssl", True))}"""
 
+    def fold(inner: str, title: str, name: str, ident: str, opened: bool) -> str:
+        return (
+            f'<details class="tile fold span-6" id="{ident}"{" open" if opened else ""}>'
+            f'<summary>{_ico(name, "", "sm")}<span>{esc(title)}</span></summary>{inner}</details>'
+        )
+
+    head = (
+        _stepper(2) + _header(title, name="mail")
+        if wizard
+        else _header(title, trail=_to_connector(connection["connection_id"], connection["label"]),
+                     name="mail")
+    )
+    skip = (
+        f'<a class="btn secondary quiet" href="/connections/{esc(connection["connection_id"])}'
+        f'/credentials?fresh=1">Skip{icon("arrow-right")}</a>'
+        if wizard
+        else ""
+    )
+    body = f"""
+{head}
+{_notice(error, "error")}{lost_password}
+<form method="post" action="{esc(action)}" class="tiles-form">
+  {ids}
+  <div class="bento">
+    {_tile(account, title="Account", name="at-sign", span="span-6")}
+    {_tile(servers, title="Servers", name="server", span="span-6")}
+    {_tile(_access_choices(values), title="What the agent may do", name="shield", span="span-12")}
+    {_tile(limits, title="Sending limits", name="gauge", span="span-6")}
+    {_tile(index, title="Full-text index", name="database", span="span-6")}
+    {_tile(sorting, title="Rules and filters", name="filter", span="span-6")}
+    {fold(identity, "Identity", "user", "identity", identity_set)}
+    {fold(advanced, "Advanced", "sliders-horizontal", "advanced", advanced_set)}
+  </div>
   <div class="form-foot">
     <div class="actions">
       <button type="submit" data-busy="Checking and saving">{submit}</button>
-      <button type="button" class="secondary" data-action="test-mailbox">Test connection</button>
-      {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
+      <button type="button" class="secondary" data-action="test-mailbox">{icon("zap")}Test connection</button>
+      {'<a class="btn secondary quiet" href="/connectors">Cancel</a>' if editing else ""}
+      {skip}
+      {_tip(saved_note)}
     </div>
-    <p class="muted">{saved_note}</p>
   </div>
 </form>
 """
@@ -1655,13 +1872,151 @@ def _password_lender(
 def _password_choice(lender: dict[str, Any] | None, borrowing: bool) -> str:
     if lender is None:
         return ""
-    which = "the connector's default mailbox" if lender.get("is_default") else "a mailbox of this connector"
-    return f"""<label class="check" for="password_from">
-      <input type="checkbox" id="password_from" name="password_from"
-        value="{esc(lender["account_id"])}"{" checked" if borrowing else ""}>
-      <span><strong>Same password as {esc(lender["address"])}</strong>, {which}. The
-      calendar uses that mailbox's password and follows it when you change it there.</span>
-    </label>"""
+    which = ("the connector's default mailbox" if lender.get("is_default")
+             else "a mailbox of this connector")
+    return _switch(
+        "password_from",
+        f"Same password as {esc(lender['address'])}",
+        f"{lender['address']} is {which}. This account uses that mailbox's password and "
+        "follows it when you change it there.",
+        name="password_from", value=lender["account_id"],
+        checked=" checked" if borrowing else "",
+    )
+
+
+def _dav_form(
+    connection: dict[str, Any], error: str, values: dict[str, Any] | None, *,
+    editing: str, kind: str,
+) -> str:
+    """The calendar and the address book forms: an account on a DAV server."""
+    calendar = kind == "calendar"
+    noun = "calendar" if calendar else "address book"
+    article = "a" if calendar else "an"
+    title = f"Edit {article} {noun}" if editing else f"Add {article} {noun}"
+    id_name = "calendar_id" if calendar else "contacts_id"
+    connection_field = (
+        f'<input type="hidden" id="connection_id" name="connection_id" '
+        f'value="{esc(connection["connection_id"])}">'
+    )
+    lender, borrowing = _password_lender(connection, values)
+    if editing:
+        lost_password = ""
+        action = "/calendars/update" if calendar else "/contacts/update"
+        ids = connection_field + (
+            f'<input type="hidden" id="{id_name}" name="{id_name}" value="{esc(editing)}">'
+        )
+        secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
+        secret_required = ""
+        submit = "Save changes"
+        saved_note = ("Saved only once the server has answered with the new settings. "
+                      "The agent uses them from its next call.")
+    else:
+        lost_password = (
+            _notice("Your password was not kept, so type it again. Everything else is "
+                    "as you left it.", "info")
+            if error and values
+            else ""
+        )
+        action = (f"/connections/{connection['connection_id']}/"
+                  f"{'calendars' if calendar else 'contacts'}")
+        ids = connection_field
+        secret_hint = ""
+        secret_required = "" if borrowing else " required"
+        submit = f"Add {noun}"
+        saved_note = f"The {noun} is saved only once the server has answered."
+    providers = (
+        "Apple iCloud needs an app-specific password (appleid.apple.com, Sign-In and "
+        "Security), not your Apple ID password. "
+        + ("The server address is known for iCloud, Fastmail and Google." if calendar else
+           "The server address is known for iCloud and Fastmail. Infomaniak: "
+           "https://sync.infomaniak.com, with the username shown on config.infomaniak.com.")
+    )
+    account = f"""
+    <label class="field" for="address">{_named("Account address", f"The account the {noun}s belong to.")}
+      <input id="address" name="address" type="email" required autocomplete="email"
+        placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
+    {_password_choice(lender, borrowing)}
+    <label class="field" for="secret" id="secret_label"{" data-inactive" if borrowing else ""}>{_named("Password", providers)}{secret_hint}<input id="secret" name="secret"
+      type="password"{secret_required}{"" if editing else ' data-required="1"'} autocomplete="off"></label>
+    <p class="note">{icon("info")}<span>iCloud: an <strong>app-specific password</strong>.</span></p>
+    <p id="probe" class="status" role="status" aria-live="polite"></p>"""
+    dav = "CalDAV" if calendar else "CardDAV"
+    server = f"""
+    <label class="field" for="url">{_named(f"{dav} URL", "Optional for known providers. Must start with https://.")}<input id="url" name="url"
+      type="url" autocomplete="off"
+      placeholder="https://{'caldav' if calendar else 'carddav'}.example.com" value="{_value(values, 'url')}"></label>
+    <label class="field" for="username">{_named("Username", "Defaults to the address.")}<input id="username" name="username" autocomplete="off"
+      value="{_value(values, 'username')}"></label>"""
+    tiles = [
+        _tile(account, title="Account", name="at-sign", span="span-6"),
+    ]
+    if calendar:
+        server += f"""
+    <label class="field" for="timezone">{_named("Timezone", "How times written without an offset are read. Use your own, e.g. Europe/Paris or America/Chicago.")}
+      <input id="timezone" name="timezone" required placeholder="Europe/Paris"
+      value="{_value(values, 'timezone')}"></label>"""
+        tiles.append(_tile(server, title="Server", name="server", span="span-6"))
+        defaults = f"""
+    <div class="grid">
+      <label class="field" for="default_calendar">{_named("Default calendar", "Optional; the first one is used otherwise.")}
+        <input id="default_calendar" name="default_calendar" autocomplete="off"
+        placeholder="Personal" value="{_value(values, 'default_calendar')}"></label>
+      <label class="field" for="default_task_list">{_named("Default task list", "Optional; otherwise the first list that holds only tasks.")}
+        <input id="default_task_list" name="default_task_list" autocomplete="off"
+        placeholder="Tasks" value="{_value(values, 'default_task_list')}"></label>
+    </div>
+    <label class="field" for="default_calendar_pick" id="default_calendar_pick_label" data-js-hidden="1">
+      {_named("Calendars found", "Pick one to use as the default.")}
+      <select id="default_calendar_pick"></select></label>
+    <label class="field" for="default_task_list_pick" id="default_task_list_pick_label" data-js-hidden="1">
+      {_named("Task lists found", "Pick one to use as the default.")}
+      <select id="default_task_list_pick"></select></label>"""
+        rights = _switch(
+            "read_only", "Read only",
+            "The agent can read events and tasks and find free time, but never create, "
+            "change or delete them, nor answer invitations.",
+            checked=_checked(values, "read_only"),
+        )
+        index = (
+            _switch("index", "Index events and tasks",
+                    "The agent searches all of them at once, whatever their dates. Kept in "
+                    "memory on this server, never on disk.",
+                    checked=_checked(values, "index"))
+            + _switch("index_semantic", "Search by meaning too",
+                      "The agent also finds events and tasks by what they are about, not only "
+                      "by their words. Computed on this server. Nothing is sent elsewhere.",
+                      checked=_checked(values, "index_semantic"),
+                      line_id="index_semantic_label", inactive=not _checked(values, "index"))
+        )
+        tiles += [
+            _tile(defaults, title="Defaults", name="calendar-days", span="span-6"),
+            _tile(rights + index, title="What the agent may do", name="shield", span="span-6"),
+        ]
+    else:
+        tiles.append(_tile(server, title="Server", name="server", span="span-6"))
+        tiles.append(_tile(
+            f'<div class="fact-line">{_ico("eye", "good", "sm")}<span><strong>Read only.</strong> '
+            "The agent finds people and reads their cards with search_contacts and "
+            "get_contact. It cannot add, change or delete a contact.</span></div>",
+            title="What the agent may do", name="shield", span="span-12",
+        ))
+    body = f"""
+{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]), name="calendar" if calendar else "book-user")}
+{_notice(error, "error")}{lost_password}
+<form method="post" action="{esc(action)}" class="tiles-form">
+  {ids}
+  <div class="bento">{"".join(tiles)}</div>
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" data-busy="Checking and saving">{submit}</button>
+      <button type="button" class="secondary" data-action="test-{'calendar' if calendar else 'contacts'}">{icon("zap")}Test connection</button>
+      {'<a class="btn secondary quiet" href="/connectors">Cancel</a>' if editing else ""}
+      {_tip(saved_note)}
+    </div>
+  </div>
+</form>
+"""
+    return page(body, title=title, email=connection.get("email", ""), current="connectors")
 
 
 def calendar_form_page(
@@ -1677,124 +2032,7 @@ def calendar_form_page(
     attempt but the password, and when editing an empty password field keeps
     the stored one.
     """
-    title = "Edit a calendar" if editing else "Add a calendar"
-    connection_field = (
-        f'<input type="hidden" id="connection_id" name="connection_id" '
-        f'value="{esc(connection["connection_id"])}">'
-    )
-    lender, borrowing = _password_lender(connection, values)
-    if editing:
-        lost_password = ""
-        action = "/calendars/update"
-        ids = connection_field + (
-            f'<input type="hidden" id="calendar_id" name="calendar_id" value="{esc(editing)}">'
-        )
-        secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
-        secret_required = ""
-        submit = "Save changes"
-        saved_note = (
-            "The changes are saved only once the server has answered with them. "
-            "The agent uses the new settings from its next call."
-        )
-    else:
-        lost_password = (
-            '<p class="muted">Your password was not kept, so type it again. Everything '
-            "else is as you left it.</p>"
-            if error and values
-            else ""
-        )
-        action = f"/connections/{connection['connection_id']}/calendars"
-        ids = connection_field
-        secret_hint = ""
-        secret_required = "" if borrowing else " required"
-        submit = "Add calendar"
-        saved_note = "The calendar is saved only once the server has answered."
-    body = f"""
-{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]))}
-{_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}">
-  {ids}
-  <div class="sheet">
-    <h2>Account</h2>
-    <label class="field" for="address">Account address<span class="hint">The account the
-      calendars belong to.</span>
-      <input id="address" name="address" type="email" required autocomplete="email"
-        placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
-    {_password_choice(lender, borrowing)}
-    <label class="field" for="secret" id="secret_label"{" data-inactive" if borrowing else ""}>Password{secret_hint}<input id="secret" name="secret"
-      type="password"{secret_required}{"" if editing else ' data-required="1"'} autocomplete="off"></label>
-    <p class="note">Apple iCloud needs an <strong>app-specific password</strong>
-      (appleid.apple.com &rarr; Sign-In and Security), not your Apple ID password.
-      The server address is known for iCloud, Fastmail and Google.</p>
-    <p id="probe" class="status" role="status" aria-live="polite"></p>
-  </div>
-
-  <div class="sheet">
-    <h2>Server</h2>
-    <div class="grid">
-      <label class="field" for="url">CalDAV URL<span class="hint">Optional for known
-        providers. Must start with https://.</span><input id="url" name="url"
-        type="url" autocomplete="off"
-        placeholder="https://caldav.example.com" value="{_value(values, 'url')}"></label>
-      <label class="field" for="username">Username<span class="hint">Defaults to the
-        address.</span><input id="username" name="username" autocomplete="off"
-        value="{_value(values, 'username')}"></label>
-      <label class="field" for="timezone">Timezone<span class="hint">How times written without an
-        offset are read. Use your own, e.g. Europe/Paris or America/Chicago.</span>
-        <input id="timezone" name="timezone" required placeholder="Europe/Paris"
-        value="{_value(values, 'timezone')}"></label>
-      <label class="field" for="default_calendar">Default calendar<span class="hint">Optional; the
-        first one is used otherwise.</span>
-        <input id="default_calendar" name="default_calendar" autocomplete="off"
-        placeholder="Personal" value="{_value(values, 'default_calendar')}"></label>
-      <label class="field" for="default_task_list">Default task list<span class="hint">Optional;
-        otherwise the first list that holds only tasks.</span>
-        <input id="default_task_list" name="default_task_list" autocomplete="off"
-        placeholder="Tasks" value="{_value(values, 'default_task_list')}"></label>
-    </div>
-    <label class="field" for="default_calendar_pick" id="default_calendar_pick_label" data-js-hidden="1">
-      Calendars found<span class="hint">Pick one to use as the default.</span>
-      <select id="default_calendar_pick"></select></label>
-    <label class="field" for="default_task_list_pick" id="default_task_list_pick_label" data-js-hidden="1">
-      Task lists found<span class="hint">Pick one to use as the default.</span>
-      <select id="default_task_list_pick"></select></label>
-  </div>
-
-  <fieldset class="scope">
-    <legend>What the agent may do with these calendars</legend>
-    <label class="check" for="read_only">
-      <input type="checkbox" id="read_only" name="read_only" value="1"{_checked(values, "read_only")}>
-      <span><strong>Read only.</strong> The agent can read events and tasks and find
-      free time, but never create, change or delete them, nor answer invitations.</span>
-    </label>
-  </fieldset>
-
-  <fieldset class="scope">
-    <legend>Index</legend>
-    <label class="check" for="index">
-      <input type="checkbox" id="index" name="index" value="1"{_checked(values, "index")}>
-      <span><strong>Index events and tasks.</strong> The agent searches all of them at
-      once, whatever their dates. Kept in memory on this server, never on disk.</span>
-    </label>
-    <label class="check" for="index_semantic" id="index_semantic_label"{"" if _checked(values, "index") else " data-inactive"}>
-      <input type="checkbox" id="index_semantic" name="index_semantic" value="1"{_checked(values, "index_semantic")}>
-      <span><strong>Search by meaning too.</strong> The agent also finds events and tasks
-      by what they are about, not only by their words. Computed on this server.
-      Nothing is sent elsewhere.</span>
-    </label>
-  </fieldset>
-
-  <div class="form-foot">
-    <div class="actions">
-      <button type="submit" data-busy="Checking and saving">{submit}</button>
-      <button type="button" class="secondary" data-action="test-calendar">Test connection</button>
-      {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
-    </div>
-    <p class="muted">{saved_note}</p>
-  </div>
-</form>
-"""
-    return page(body, title=title, email=connection.get("email", ""), current="connectors")
+    return _dav_form(connection, error, values, editing=editing, kind="calendar")
 
 
 def contacts_form_page(
@@ -1810,89 +2048,7 @@ def contacts_form_page(
     attempt but the password, and when editing an empty password field keeps
     the stored one.
     """
-    title = "Edit an address book" if editing else "Add an address book"
-    connection_field = (
-        f'<input type="hidden" id="connection_id" name="connection_id" '
-        f'value="{esc(connection["connection_id"])}">'
-    )
-    lender, borrowing = _password_lender(connection, values)
-    if editing:
-        lost_password = ""
-        action = "/contacts/update"
-        ids = connection_field + (
-            f'<input type="hidden" id="contacts_id" name="contacts_id" value="{esc(editing)}">'
-        )
-        secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
-        secret_required = ""
-        submit = "Save changes"
-        saved_note = (
-            "The changes are saved only once the server has answered with them. "
-            "The agent uses the new settings from its next call."
-        )
-    else:
-        lost_password = (
-            '<p class="muted">Your password was not kept, so type it again. Everything '
-            "else is as you left it.</p>"
-            if error and values
-            else ""
-        )
-        action = f"/connections/{connection['connection_id']}/contacts"
-        ids = connection_field
-        secret_hint = ""
-        secret_required = "" if borrowing else " required"
-        submit = "Add address book"
-        saved_note = "The address book is saved only once the server has answered."
-    body = f"""
-{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]))}
-{_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}">
-  {ids}
-  <div class="sheet">
-    <h2>Account</h2>
-    <label class="field" for="address">Account address<span class="hint">The account the
-      address books belong to.</span>
-      <input id="address" name="address" type="email" required autocomplete="email"
-        placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
-    {_password_choice(lender, borrowing)}
-    <label class="field" for="secret" id="secret_label"{" data-inactive" if borrowing else ""}>Password{secret_hint}<input id="secret" name="secret"
-      type="password"{secret_required}{"" if editing else ' data-required="1"'} autocomplete="off"></label>
-    <p class="note">Apple iCloud needs an <strong>app-specific password</strong>
-      (appleid.apple.com &rarr; Sign-In and Security), not your Apple ID password.
-      The server address is known for iCloud and Fastmail. Infomaniak:
-      https://sync.infomaniak.com, with the username shown on config.infomaniak.com.</p>
-    <p id="probe" class="status" role="status" aria-live="polite"></p>
-  </div>
-
-  <div class="sheet">
-    <h2>Server</h2>
-    <div class="grid">
-      <label class="field" for="url">CardDAV URL<span class="hint">Optional for known
-        providers. Must start with https://.</span><input id="url" name="url"
-        type="url" autocomplete="off"
-        placeholder="https://carddav.example.com" value="{_value(values, 'url')}"></label>
-      <label class="field" for="username">Username<span class="hint">Defaults to the
-        address.</span><input id="username" name="username" autocomplete="off"
-        value="{_value(values, 'username')}"></label>
-    </div>
-  </div>
-
-  <fieldset class="scope">
-    <legend>What the agent may do with these address books</legend>
-    <p>Find people and read their cards, with search_contacts and get_contact. The
-    agent cannot add, change or delete a contact.</p>
-  </fieldset>
-
-  <div class="form-foot">
-    <div class="actions">
-      <button type="submit" data-busy="Checking and saving">{submit}</button>
-      <button type="button" class="secondary" data-action="test-contacts">Test connection</button>
-      {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
-    </div>
-    <p class="muted">{saved_note}</p>
-  </div>
-</form>
-"""
-    return page(body, title=title, email=connection.get("email", ""), current="connectors")
+    return _dav_form(connection, error, values, editing=editing, kind="contacts")
 
 
 # ---------------------------------------------------------------------------
@@ -1916,275 +2072,278 @@ def _ms(value: int) -> str:
 
 
 def _timings_table(timings: list[dict[str, Any]]) -> str:
+    """How long each tool took: one row a tool, its figures as small chips."""
     if not timings:
         return ""
     rows = "".join(
-        "<tr>"
-        f'<td><span class="label">Tool</span><code>{esc(row["tool"])}</code></td>'
-        f'<td class="num"><span class="label">Calls</span>{row["calls"]:,}</td>'
-        f'<td class="num"><span class="label">Failed or refused</span>{row["failed"]:,}'
-        + (
-            f'<span class="block muted small-text">{row["failed"] * 100 / row["calls"]:.0f}%</span>'
-            if row["failed"]
-            else ""
-        )
-        + "</td>"
-        f'<td class="num"><span class="label">Median</span>{esc(_ms(row["median_ms"]))}</td>'
-        f'<td class="num"><span class="label">95th percentile</span>{esc(_ms(row["p95_ms"]))}</td>'
-        f'<td class="num"><span class="label">Slowest</span>{esc(_ms(row["max_ms"]))}</td>'
-        "</tr>"
+        f"""<li>{_ico(_tool_icon(row["tool"]), "", "sm")}
+  <div class="row-main"><span class="row-title"><code>{esc(row["tool"])}</code></span>
+  <span class="row-sub minis"><span class="mini" title="Calls">{icon("activity")}{row["calls"]:,}</span></span></div>
+  <div class="row-end timing"><span title="Median"><small>median</small>{esc(_ms(row["median_ms"]))}</span>
+  <span title="95th percentile"><small>p95</small>{esc(_ms(row["p95_ms"]))}</span>
+  <span title="Slowest"><small>max</small>{esc(_ms(row["max_ms"]))}</span></div>
+</li>"""
         for row in timings
     )
-    return f"""
-<div class="panel wide">
-  <h2 class="panel-title" id="timings">Time per tool</h2>
-  <div class="table-wrap"><table class="stack register">
-    <caption class="sr-only">How long each tool took over the period</caption>
-    <thead><tr><th scope="col">Tool</th><th scope="col" class="num">Calls</th>
-      <th scope="col" class="num">Failed or refused</th><th scope="col" class="num">Median</th>
-      <th scope="col" class="num">95th percentile</th><th scope="col" class="num">Slowest</th>
-    </tr></thead><tbody>{rows}</tbody></table></div>
+    return _tile(f'<ul class="rows">{rows}</ul>', title="Time per tool", name="timer",
+                 span="span-6", ident="timings")
+
+
+def _call_row(entry: dict[str, Any]) -> str:
+    """One tool call: what ran, on what, how it went and how long it took.
+
+    A click opens the whole call in a side panel (``details`` underneath, so
+    without scripting it opens in place).
+    """
+    args = entry["arguments"] or {}
+    arguments = ", ".join(f"{key}={value}" for key, value in args.items())
+    status = entry["status"]
+    tone = "" if status == "ok" else "warn" if status == "denied" else "bad"
+    sub = (
+        f'<span class="row-sub mono">{esc(arguments)}</span>'
+        if arguments
+        else ""
+    )
+    who = esc(entry["connection_label"] or entry["connection_id"])
+    listed = "".join(
+        f"<div><dt>{esc(key)}</dt><dd><code>{esc(value)}</code></dd></div>"
+        for key, value in args.items()
+    )
+    detail = f"""<div class="call-detail">
+    <div class="cd-head">{_ico(_tool_icon(entry["tool"]), tone, "lg")}<div><code>{esc(entry["tool"])}</code>{_outcome_badge(status)}</div></div>
+    <dl class="facts">
+      <div><dt>{icon("clock")}When</dt><dd><span data-ts="{esc(entry["ts"])}">{esc(entry["when"])}</span></dd></div>
+      <div><dt>{icon("timer")}Took</dt><dd>{esc(entry["duration_ms"])} ms</dd></div>
+      <div><dt>{icon("at-sign")}Account</dt><dd>{esc(entry["account"] or "-")}</dd></div>
+      <div><dt>{icon("plug")}Connector</dt><dd>{who}</dd></div>
+    </dl>
+    <h3>Arguments</h3>
+    {f'<dl class="args">{listed}</dl>' if listed else '<p class="muted">None.</p>'}
+    {f'<h3>{"Error" if tone == "bad" else "Refused" if tone == "warn" else "Detail"}</h3><pre class="call-text">{esc(entry["detail"])}</pre>' if entry["detail"] else ""}
+  </div>"""
+    return f"""<li><details class="call"><summary>{_ico(_tool_icon(entry["tool"]), "", "sm")}
+  <div class="row-main"><span class="row-title"><code>{esc(entry["tool"])}</code></span>{sub}</div>
+  <div class="row-end call-end"><span class="mini call-account" title="Account">{icon("at-sign")}{esc(entry["account"] or "-")}</span>
+  <span class="mini call-connector" title="Connector">{icon("plug")}{who}</span>
+  <span class="mini" title="Took">{icon("timer")}{esc(entry["duration_ms"])} ms</span>
+  <span class="call-when" data-ts="{esc(entry["ts"])}">{esc(entry["when"])}</span>{_outcome_dot(status)}</div>
+  </summary>{detail}</details></li>"""
+
+
+LIVE_OUTCOMES = [
+    ("", "Any outcome"),
+    ("ok", "Succeeded"),
+    ("error", "Failed"),
+    ("denied", "Refused"),
+]
+
+
+def _activity_head(view: str, sub: str) -> str:
+    def tab(key: str, label: str, href: str, name: str) -> str:
+        mark = ' aria-current="page"' if key == view else ""
+        return f'<a href="{href}"{mark}>{icon(name)}{esc(label)}</a>'
+
+    tabs = (
+        '<nav class="tabs" aria-label="Activity">'
+        + tab("live", "Live", "/logs", "radio")
+        + tab("stats", "Statistics", "/logs?view=stats", "chart-column")
+        + "</nav>"
+    )
+    return f"""<div class="hero">
+  <span class="orb tone-accent">{icon("activity")}</span>
+  <div><h1>Activity</h1>{f'<p class="hero-sub">{esc(sub)}</p>' if sub else ""}</div>
+  {tabs}
 </div>"""
 
 
-def logs_page(
+def call_rows(entries: list[dict[str, Any]]) -> str:
+    """The rows of the live log, also sent alone to the page as calls arrive."""
+    return "".join(_call_row(entry) for entry in entries)
+
+
+def live_log_page(
     email: str,
     entries: list[dict[str, Any]],
     *,
     connections: list[tuple[str, str]],
-    stats: dict[str, Any],
+    tools: list[str],
+    accounts: list[str],
     filters: dict[str, str],
     limit: int,
-    truncated: bool = False,
-    filtered: bool = False,
-    overview: Any = None,
-    period: Any = None,
-    recorded: int | None = None,
+    cursor: str,
+    more: bool,
+    last_24h: int,
+    recorded: int,
+) -> str:
+    """Every call as it happens, newest first. The page asks the gateway for
+    the new ones by itself (:func:`web.logs_feed`); the filters apply at once.
+    Without scripting it is a list with a form."""
+    def options(pairs: list[tuple[str, str]], key: str) -> str:
+        return _option_list(pairs, filters.get(key, ""))
+
+    filtered = any(filters.values())
+    form = f"""<form method="get" action="/logs" class="filter-bar live-filters" id="live-filters"
+  aria-label="Filter the calls">
+  <label class="search" for="f_q">{icon("search")}<span class="sr-only">Search</span><input
+    id="f_q" type="search" name="q" value="{esc(filters.get("q", ""))}" placeholder="Search"
+    autocomplete="off"></label>
+  <label class="sr-only" for="f_connection">Connector</label><select id="f_connection" name="connection_id">
+    {options([("", "All connectors"), *connections], "connection_id")}</select>
+  <label class="sr-only" for="f_account">Account</label><select id="f_account" name="account">
+    {options([("", "All accounts")] + [(a, a) for a in accounts], "account")}</select>
+  <label class="sr-only" for="f_tool">Tool</label><select id="f_tool" name="tool">
+    {options([("", "All tools")] + [(t, t) for t in tools], "tool")}</select>
+  <label class="sr-only" for="f_status">Outcome</label><select id="f_status" name="status">
+    {options(LIVE_OUTCOMES, "status")}</select>
+  <button type="submit" class="small apply">{icon("filter")}Apply</button>
+  <a class="btn small secondary quiet{"" if filtered else " is-hidden"}" href="/logs" id="live-reset">{icon("x")}Reset</a>
+</form>"""
+    if recorded:
+        empty_text = "No call matches these filters." if filtered else "No call yet."
+    else:
+        empty_text = "Nothing recorded yet. Every call an agent makes shows up here, live."
+    empty = (
+        f'<div class="empty" id="live-empty"{" hidden" if entries else ""}>'
+        f'{_ico("filter" if filtered else "radio")}<span>{esc(empty_text)}</span></div>'
+    )
+    query = "&amp;".join(
+        f"{key}={esc(value)}" for key, value in filters.items() if value
+    )
+    older = (
+        f'<a class="btn secondary small" id="live-more" href="/logs?limit={limit + 100}'
+        f'{"&amp;" + query if query else ""}"{"" if more else " hidden"}>'
+        f'{icon("chevrons-down")}Older calls</a>'
+    )
+    toggle = (
+        '<button type="button" class="live-chip" id="live-toggle" data-state="live" '
+        'aria-pressed="false" hidden title="Pause or resume"><span class="live-dot"></span>'
+        '<span class="live-text">Live</span></button>'
+    )
+    privacy = _tip("The log records subjects, recipients, folders and message numbers. "
+                   "It never records message bodies, attachments or passwords.")
+    drawer = (
+        '<dialog id="call-panel" class="drawer" aria-labelledby="call-panel-title">'
+        '<div class="drawer-head"><h2 id="call-panel-title">Call</h2>'
+        f'<button type="button" class="icon-btn" data-close title="Close">{icon("x")}'
+        '<span class="sr-only">Close</span></button></div>'
+        '<div class="drawer-body"></div></dialog>'
+    )
+    body = f"""
+{_activity_head("live", f"{_plural(last_24h, 'call')} in 24 hours")}
+<section class="tile live-tile" aria-labelledby="live-title">
+  <div class="tile-head">{_ico("list", "", "sm")}<h2 id="live-title">Calls</h2>
+    <div class="tile-actions">{toggle}{privacy}</div></div>
+  {form}
+  <ul class="rows calls" id="live-list" data-cursor="{esc(cursor)}" data-limit="{limit}"
+    aria-live="polite" aria-relevant="additions">{call_rows(entries)}</ul>
+  {empty}
+  <div class="live-foot">{older}</div>
+</section>
+{drawer}
+"""
+    return page(body, title="Activity", wide=True, email=email, current="logs")
+
+
+def logs_page(
+    email: str,
+    *,
+    stats: dict[str, Any],
+    period: Any,
+    recorded: int,
     retention_label: str = "",
     oldest: float | None = None,
     unit: str = "day",
     buckets: list[Any] | None = None,
     timings: list[dict[str, Any]] | None = None,
     grid: list[list[int]] | None = None,
+    tools: list[tuple[str, int]] | None = None,
     zone: str = "",
 ) -> str:
-    """Every tool call the agents made, scoped to this user's connectors.
+    """The statistics of the activity log over a period: how much, when,
+    which tools, how fast. ``stats`` covers the period; ``recorded`` is
+    every call kept."""
+    import datetime as _dt
 
-    ``stats`` covers the period shown; ``recorded`` is every call kept.
-    """
-    tool_options = [("", "All tools")] + [(t, t) for t in stats.get("tools", [])]
-    account_options = [("", "All accounts")] + [(a, a) for a in stats.get("accounts", [])]
-    connection_options = [("", "All connectors"), *connections]
-    status_options = [
-        ("", "Any outcome"),
-        ("ok", "Succeeded"),
-        ("error", "Failed"),
-        ("denied", "Refused (read-only)"),
-    ]
     total = stats.get("total", 0)
-    recorded = total if recorded is None else recorded
+    span = period.label
+    kept = (
+        f"Kept for {retention_label.lower()}"
+        if retention_label and retention_label != "Forever"
+        else "Every call kept"
+    ) + (f", since {_date(oldest)}" if oldest else "")
 
-    if entries:
-        rows = []
-        for entry in entries:
-            arguments = ", ".join(
-                f"{key}={value}" for key, value in (entry["arguments"] or {}).items()
-            )
-            detail = (
-                f'<div class="muted small-text">{esc(entry["detail"])}</div>'
-                if entry["detail"]
-                else ""
-            )
-            rows.append(
-                "<tr>"
-                f'<td><span class="label">When</span>'
-                f'<span data-ts="{esc(entry["ts"])}">{esc(entry["when"])}</span></td>'
-                f'<td><span class="label">Action</span><code>{esc(entry["tool"])}</code>'
-                + (
-                    f'<div class="muted small-text mono">{esc(arguments)}</div>'
-                    if arguments
-                    else ""
-                )
-                + detail
-                + "</td>"
-                f'<td><span class="label">Account</span>{esc(entry["account"] or "-")}'
-                f'<div class="muted small-text">'
-                f'{esc(entry["connection_label"] or entry["connection_id"])}</div></td>'
-                f'<td><span class="label">Outcome</span>{_outcome_badge(entry["status"])}</td>'
-                f'<td class="num"><span class="label">Took</span>{esc(entry["duration_ms"])} ms</td>'
-                "</tr>"
-            )
-        table = (
-            '<div class="table-wrap"><table class="logs stack">'
-            '<caption class="sr-only">Tool calls, most recent first</caption>'
-            '<thead><tr><th scope="col">When</th><th scope="col">Action</th>'
-            '<th scope="col">Account</th><th scope="col">Outcome</th>'
-            '<th scope="col" class="num">Took</th></tr></thead>'
-            f"<tbody>{''.join(rows)}</tbody></table></div>"
-        )
-        note = (
-            f'<p class="muted">The {len(entries)} latest of {total:,} calls. Raise the '
-            "limit to see more.</p>"
-            if truncated
-            else f'<p class="muted">{_plural(len(entries), "call")}.</p>'
-        )
-    elif filtered:
-        table = (
-            '<p><strong>No call matches these filters.</strong></p>'
-            '<p class="muted">There are still '
-            f"{esc(total)} calls in this period.</p>"
-            '<p><a class="btn secondary" href="/logs">Clear filters</a></p>'
-        )
-        note = ""
-    elif recorded:
-        table = (
-            "<p><strong>No call in this period.</strong></p>"
-            f'<p class="muted">The log keeps {recorded:,} calls. Pick a longer period '
-            "above to see them.</p>"
-        )
-        note = ""
-    else:
-        table = (
-            "<p><strong>Nothing recorded yet.</strong></p>"
-            '<p class="muted">Every tool call an agent makes through your connectors '
-            "shows up here: what it ran, on which mailbox, and how it went.</p>"
-        )
-        note = ""
+    since_value = period.since or _dt.date.fromtimestamp(period.start).isoformat()
+    until_value = period.until or _dt.date.fromtimestamp(
+        max(period.start, period.end - 1)).isoformat()
+    short = {"24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days",
+             "1y": "1 year", "all": "All", "custom": "Dates"}
+    period_form = f"""
+<form method="get" action="/logs" class="period-bar" aria-label="Period shown" data-auto>
+  <input type="hidden" name="view" value="stats">
+  {_segmented("period", "Period", PERIOD_OPTIONS, period.key, short)}
+  <span class="dates"><label class="sr-only" for="f_since">From</label><input id="f_since" type="date" name="since"
+    value="{esc(since_value)}"><span aria-hidden="true">{icon("arrow-right")}</span><label class="sr-only" for="f_until">To</label><input id="f_until" type="date" name="until"
+    value="{esc(until_value)}"></span>
+  <button type="submit" class="small">Show</button>
+</form>
+{_notice(period.problem, "error")}"""
 
-    span = period.label if period is not None else ""
-    if buckets is not None and total:
-        points = [
-            charts.DayPoint(label=b.label, full=b.full, ok=b.ok, failed=b.failed)
-            for b in buckets
-        ]
-        trend = charts.daily_activity_chart(
-            points, title=f"Calls per {unit}", unit=unit, sub=span
+    if not total:
+        listing = (
+            _empty("history", f"No call in this period. The log keeps {recorded:,} calls: "
+                   "pick a longer period.")
+            if recorded
+            else _empty("activity", "Nothing recorded yet.")
         )
-        used = (
-            [(row["tool"], row["calls"]) for row in sorted(
-                timings, key=lambda row: -row["calls"])[:6]]
-            if timings else (overview.tools[:6] if overview else [])
-        )
-    elif overview is not None and overview.total and period is None:
-        days = [
-            charts.DayPoint(
-                label=day["label"], full=day["full"], ok=day["ok"], failed=day["failed"]
-            )
-            for day in overview.days
-        ]
-        span = f"Last {len(days)} days"
-        trend = charts.daily_activity_chart(days, title="Calls per day", sub=span)
-        used = overview.tools[:6]
-    else:
-        trend, used = "", []
+        body = f"""
+{_activity_head("stats", kept)}
+{period_form}
+{_tile(listing)}
+"""
+        return page(body, title="Activity statistics", wide=True, email=email, current="logs")
+
+    median = stats.get("median_ms")
+    kpis = (
+        '<div class="bento">'
+        + _stat("activity", "Calls", _number(total), f"<span>{esc(span)}</span>", span="span-4")
+        + _stat("timer", "Median duration", _ms(median) if median is not None else "None",
+                f"<span>p95 {esc(_ms(stats.get('p95_ms', 0)))}</span>", span="span-4")
+        + _stat("at-sign", "Accounts used", _number(len(stats.get("accounts", []))),
+                f"<span>{esc(_plural(len(stats.get('tools', [])), 'tool'))}</span>",
+                span="span-4")
+        + "</div>"
+    )
+    points = [
+        charts.DayPoint(label=b.label, full=b.full, ok=b.ok, failed=b.failed)
+        for b in (buckets or [])
+    ]
+    trend = charts.daily_activity_chart(
+        points, title=f"Calls per {unit}", unit=unit, sub=span, stacked=False
+    )
+    used = list(tools or [])[:6]
+    tools_chart = charts.tool_usage_chart(
+        used, title="Most used tools", sub=span,
+        marks=[_ico(_tool_icon(name), "", "sm") for name, _ in used],
+    )
     heat = (
         charts.week_heatmap(grid, title="When agents call", unit="calls", zone=zone)
-        if grid and total
-        else ""
+        if grid else ""
     )
-    plots = _panels(
-        _panel(trend, wide=True),
-        _panel(charts.tool_usage_chart(used, title="Most used tools", sub=span)),
-        _panel(heat),
-        _timings_table(timings or []),
-    ) if trend else ""
-
-    if period is not None:
-        errors = stats.get("errors", 0)
-        median = stats.get("median_ms")
-        kpis = "".join(
-            [
-                _kpi("Calls", _number(total), period.label),
-                _kpi("Failed or refused", _number(errors),
-                     f"{errors * 100 / total:.0f}% of calls" if total else "",
-                     alert=bool(errors)),
-                _kpi("Median duration", _ms(median) if median is not None and total else "None",
-                     f"95th percentile: {_ms(stats.get('p95_ms', 0))}" if total else ""),
-            ]
-        )
-        kept = (
-            f"The log keeps calls for {retention_label.lower()}."
-            if retention_label and retention_label != "Forever"
-            else "The log keeps every call."
-        ) + (f" Oldest call: {_date(oldest)}." if oldest else "")
-    else:
-        kpis = "".join(
-            [
-                _kpi("Recorded calls", str(total)),
-                _kpi("Last 24 hours", str(stats.get("last_24h", 0))),
-                _kpi("Failed or refused", str(stats.get("errors", 0))),
-            ]
-        )
-        kept = ""
-
-    def hidden(names: tuple[str, ...], values: dict[str, str]) -> str:
-        return "".join(
-            f'<input type="hidden" name="{name}" value="{esc(values[name])}">'
-            for name in names
-            if values.get(name)
-        )
-
-    if period is not None:
-        import datetime as _dt
-
-        since_value = period.since or _dt.date.fromtimestamp(period.start).isoformat()
-        until_value = period.until or _dt.date.fromtimestamp(
-            max(period.start, period.end - 1)).isoformat()
-        period_values = {"period": period.key, "since": since_value if period.key == "custom"
-                         else "", "until": until_value if period.key == "custom" else ""}
-        period_form = f"""
-<form method="get" action="/logs" class="filters period" aria-label="Period shown">
-  <label class="field" for="f_period">Period<select id="f_period" name="period">
-    {_option_list(PERIOD_OPTIONS, period.key)}</select></label>
-  <label class="field" for="f_since">From<input id="f_since" type="date" name="since"
-    value="{esc(since_value)}"></label>
-  <label class="field" for="f_until">To<input id="f_until" type="date" name="until"
-    value="{esc(until_value)}"></label>
-  {hidden(("connection_id", "account", "tool", "status"), filters)}
-  <input type="hidden" name="limit" value="{esc(limit)}">
-  <div class="actions"><button type="submit">Show</button></div>
-</form>
-{f'<p class="muted small-text">{esc(kept)}</p>' if kept else ""}
-{_notice(period.problem, "error")}"""
-        carried = hidden(("period", "since", "until"), period_values)
-    else:
-        period_form = carried = ""
-
+    plots = (
+        '<div class="bento">'
+        f'<section class="tile span-8">{trend}</section>'
+        + (f'<section class="tile span-4">{tools_chart}</section>' if tools_chart else "")
+        + (f'<section class="tile span-6">{heat}</section>' if heat else "")
+        + _timings_table(timings or [])
+        + "</div>"
+    )
     body = f"""
-{_header("Activity")}
+{_activity_head("stats", kept)}
 {period_form}
-<dl class="figures" aria-label="Key figures">
-  {kpis}
-</dl>
+{kpis}
 {plots}
-
-<section class="part" aria-labelledby="register">
-<div class="part-head"><h2 id="register">Every call</h2></div>
-<form method="get" action="/logs" class="filters" aria-label="Filter the calls">
-  {carried}
-  <label class="field" for="f_connection">Connector<select id="f_connection" name="connection_id">
-    {_option_list(connection_options, filters.get("connection_id", ""))}</select></label>
-  <label class="field" for="f_account">Account<select id="f_account" name="account">
-    {_option_list(account_options, filters.get("account", ""))}</select></label>
-  <label class="field" for="f_tool">Tool<select id="f_tool" name="tool">
-    {_option_list(tool_options, filters.get("tool", ""))}</select></label>
-  <label class="field" for="f_status">Outcome<select id="f_status" name="status">
-    {_option_list(status_options, filters.get("status", ""))}</select></label>
-  <label class="field field-narrow" for="f_limit">Limit<input id="f_limit" type="number" name="limit"
-    value="{esc(limit)}" min="1" max="1000"></label>
-  <div class="actions">
-    <button type="submit">Apply</button>
-    <a class="btn secondary" href="/logs">Reset</a>
-  </div>
-</form>
-
-{note}
-<div class="panel">{table}</div>
-<p class="muted small-text">The log records subjects, recipients, folders and message
-numbers. It never records message bodies, attachments or passwords.</p>
-</section>
 """
-    return page(body, title="Activity", wide=True, email=email, current="logs")
+    return page(body, title="Activity statistics", wide=True, email=email, current="logs")
 
 
 # ---------------------------------------------------------------------------
@@ -2193,13 +2352,9 @@ numbers. It never records message bodies, attachments or passwords.</p>
 
 
 def not_found_page(email: str = "") -> str:
-    body = f"""
-{_header("Page not found")}
-<div class="sheet">
-  <p>There is nothing at this address, or it is not open to your account.</p>
-  <p><a href="/">Back to the dashboard</a></p>
-</div>
-"""
+    body = _focus("search", "Page not found", "Nothing here, or not for your account.",
+                  f'<a class="btn big" href="/">{icon("layout-dashboard")}Back to the dashboard</a>',
+                  tone="idle")
     return page(body, title="Page not found", email=email)
 
 
@@ -2249,21 +2404,19 @@ SIGNUP_STATES = {
     "closed": (
         "Closed",
         "good",
-        "Only the accounts listed here can sign in. To let someone in, add them "
-        "with Add a user: they get a link to create their passkey.",
+        "Only the users listed here can sign in.",
     ),
     "invite": (
         "Open with an invite code",
         "attn",
-        "Anyone who has the invite code set in MAIL_ONBOARD_CODE can create an "
-        "account. Remove MAIL_OPEN_REGISTRATION to close sign-up again.",
+        "Anyone with the code in MAIL_ONBOARD_CODE can sign up. Remove "
+        "MAIL_OPEN_REGISTRATION to close it.",
     ),
     "open": (
         "Open to anyone",
         "bad",
-        "Anyone who can reach this gateway can create an account on it. Set "
-        "MAIL_ONBOARD_CODE to require an invite code, or remove "
-        "MAIL_OPEN_REGISTRATION.",
+        "Anyone who reaches this gateway can sign up. Set MAIL_ONBOARD_CODE to "
+        "require a code, or remove MAIL_OPEN_REGISTRATION.",
     ),
 }
 
@@ -2293,32 +2446,6 @@ def _user_badges(user: dict[str, Any], me: str, now: float) -> str:
     return out
 
 
-def _user_messages(user: dict[str, Any]) -> str:
-    """The messages cell of a user: a figure, or why there is none yet."""
-    if user["messages"] is not None:
-        text = _number(user["messages"])
-        if user["counted"] < len(user["mailboxes"]):
-            text += (
-                f'<span class="block muted small-text">{user["counted"]} of '
-                f'{len(user["mailboxes"])} mailboxes</span>'
-            )
-        return text
-    if not user["mailboxes"]:
-        return '<span class="muted">No mailbox</span>'
-    if user["counting"]:
-        return _badge("Counting", "idle")
-    return _badge("Not counted", "attn")
-
-
-def _counting_status(counting: bool) -> str:
-    if not counting:
-        return ""
-    return (
-        '<p class="status status-busy" role="status" data-poll="/admin/counts">'
-        "Counting the messages on the mail servers. The figures update when it is done.</p>"
-    )
-
-
 def admin_page(
     email: str,
     *,
@@ -2343,120 +2470,170 @@ def admin_page(
     failed = sum(user["failed_7d"] for user in users)
     signup_label, signup_kind, signup_text = SIGNUP_STATES[signup]
 
+    # --- key figures, as tiles
+    faces = "".join(_avatar(user["email"], "sm") for user in users[:5])
+    more_faces = f'<span class="faces-more">+{len(users) - 5}</span>' if len(users) > 5 else ""
+    users_tile = _stat(
+        "users", "Users", _number(len(users)),
+        f'<span class="faces">{faces}{more_faces}</span>',
+    )
+    boxes_tile = _stat(
+        "mail", "Mailboxes", _number(mailboxes),
+        _chip(esc(_plural(calendars, "calendar")), "calendar"),
+    )
     if counted:
-        messages_value = _number(sum(counted))
-        messages_note = f"in {counted_boxes} of {_plural(mailboxes, 'mailbox', 'mailboxes')}"
+        messages_tile = _stat(
+            "mails", "Messages", _number(sum(counted)),
+            f"<span>in {counted_boxes} of {esc(_plural(mailboxes, 'mailbox', 'mailboxes'))}</span>",
+        )
     elif counting:
-        messages_value, messages_note = "Counting", "on the mail servers"
+        messages_tile = _stat("mails", "Messages", "Counting")
     else:
-        messages_value, messages_note = "None", "no mailbox counted"
-
-    kpis = "".join(
-        [
-            _kpi("Users", str(len(users)), f"Sign-up {signup_label.lower()}"),
-            _kpi("Mailboxes", str(mailboxes), _plural(calendars, "calendar")),
-            _kpi("Messages", messages_value, messages_note),
-            _kpi("Calls, last 7 days", _number(calls), f"{failed} failed or refused",
-                 alert=bool(failed)),
-        ]
+        messages_tile = _stat("mails", "Messages", "None", "<span>no mailbox counted</span>")
+    calls_tile = _stat(
+        "activity", "Calls, 7 days", _number(calls),
+        f'<span class="chip tone-bad">{icon("circle-x")}{_number(failed)} failed</span>'
+        if failed
+        else f'<span class="chip tone-good">{icon("circle-check")}No failure</span>',
+        tone="bad" if failed else "",
     )
 
-    rows = []
-    for user in users:
-        badges = _user_badges(user, me, now)
-        rows.append(
-            "<tr>"
-            f'<td><span class="label">User</span><a class="strong" href="/admin/users/'
-            f'{esc(user["user_id"])}">{esc(user["email"])}</a>'
-            f'<span class="tags">{badges}</span></td>'
-            f'<td><span class="label">Added</span>{esc(_date(user["created_at"]))}</td>'
-            f'<td><span class="label">Last sign-in</span>{_ago(user["last_sign_in"], now)}</td>'
-            f'<td class="num"><span class="label">Connectors</span>{len(user["connectors"])}</td>'
-            f'<td class="num"><span class="label">Mailboxes</span>{len(user["mailboxes"])}</td>'
-            f'<td class="num"><span class="label">Messages</span>{_user_messages(user)}</td>'
-            f'<td class="num"><span class="label">Calls, 7 days</span>{_number(user["calls_7d"])}'
-            + (
-                f'<span class="block muted small-text">{user["failed_7d"]} failed</span>'
-                if user["failed_7d"]
-                else ""
-            )
-            + "</td>"
-            f'<td><div class="actions"><a class="btn small secondary" href="/admin/users/'
-            f'{esc(user["user_id"])}">Manage</a></div></td>'
-            "</tr>"
-        )
-    users_table = (
-        '<div class="table-wrap"><table class="stack register">'
-        '<caption class="sr-only">Accounts on this gateway</caption>'
-        '<thead><tr><th scope="col">User</th><th scope="col">Added</th>'
-        '<th scope="col">Last sign-in</th><th scope="col" class="num">Connectors</th>'
-        '<th scope="col" class="num">Mailboxes</th><th scope="col" class="num">Messages</th>'
-        '<th scope="col" class="num">Calls, 7 days</th>'
-        '<th scope="col"><span class="sr-only">Actions</span></th>'
-        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+    # --- users
+    rows = "".join(_user_row(user, me, now) for user in users)
+    count_again = (
+        f'{_tip("The messages are counted on the mail servers once an hour.")}'
+        '<form method="post" action="/admin/count">'
+        f'<button class="small secondary" data-busy="Starting">{icon("refresh-cw")}'
+        "Count again</button></form>"
+    )
+    users_html = (
+        f'<ul class="rows user-rows">{rows}</ul>{_counting_status(counting)}'
+        if rows
+        else _empty("users", "No user yet.")
     )
 
     typed = new_user or {}
-    add_user = f"""
-<section class="sheet" aria-labelledby="add-user">
-  <div class="sheet-head"><h2 id="add-user">Add a user</h2></div>
-  {_notice(error, "error")}
-  <form method="post" action="/admin/users/new">
-    <label class="field" for="new_email">Email<span class="hint">The address they will sign
-      in with. It is never contacted.</span><input id="new_email" name="email" type="email"
-      required autocomplete="off" placeholder="someone@example.com"
-      value="{esc(typed.get('email', ''))}"></label>
-    <label class="check" for="new_admin">
-      <input type="checkbox" id="new_admin" name="admin" value="1"{" checked" if typed.get("admin") else ""}>
-      <span><strong>Administrator:</strong> sees every account and can add, change
-      and delete users.</span>
-    </label>
-    <div class="form-foot">
-      <div class="actions"><button type="submit" data-busy="Creating">Create user</button></div>
-      <p class="muted">You get a link to send them. They open it once, within 7 days,
-      to create their passkey.</p>
-    </div>
-  </form>
-</section>"""
+    add_user = f"""{_notice(error, "error")}
+<form method="post" action="/admin/users/new" class="stack-form">
+  <label class="field" for="new_email">Email<input id="new_email" name="email" type="email"
+    required autocomplete="off" placeholder="someone@example.com"
+    value="{esc(typed.get('email', ''))}"></label>
+  <div class="check-line"><label class="check" for="new_admin">
+    <input type="checkbox" id="new_admin" name="admin" value="1"{" checked" if typed.get("admin") else ""}>
+    <span>Administrator</span></label>
+    {_tip("Sees every account, and adds, changes and deletes users.")}</div>
+  <button type="submit" data-busy="Creating">{icon("user-plus")}Create user</button>
+  <p class="note">You get a link for them, valid 7 days.</p>
+</form>"""
 
     jump = _jump(
         [("Users", "users")]
-        + [("Full-text index", "index")]
+        + ([("Full-text index", "index")] if index.get("enabled") else [])
         + ([("Calendar index", "calendar-index")]
            if (index.get("calendars") or {}).get("enabled") else [])
         + ([("Activity log", "activity-log")] if system else [])
         + [("Sign-up", "signup")]
         + ([("System", "system")] if system else [])
     )
+    signup_icon = {"closed": "lock", "invite": "key-round"}.get(signup, "globe")
+    signup_tone = _TONES.get(signup_kind, "")
+    signup_tile = _tile(
+        f'<div class="state-card"><span class="orb tone-{signup_tone or "accent"}">'
+        f"{icon(signup_icon)}</span><strong>{esc(signup_label)}</strong>"
+        f"<p>{_env_names(signup_text)}</p></div>",
+        title="Sign-up", name="user-plus", span="span-4" if system else "span-12",
+        ident="signup",
+    )
+    sub = (
+        f'<p class="hero-sub">Version {esc(system["version"])}, running for '
+        f'{esc(_duration(system["uptime"]))}</p>'
+        if system
+        else ""
+    )
     body = f"""
-{_header("Administration", '<a class="btn" href="#add-user">Add a user</a>')}
+<div class="hero">
+  <span class="orb tone-accent">{icon("shield")}</span>
+  <div><h1>Administration</h1>
+  {sub}</div>
+  <a class="btn" href="#add-user">{icon("user-plus")}Add a user</a>
+</div>
 {_notice(notice, "ok")}
-<dl class="figures" aria-label="Key figures">{kpis}</dl>
+<div class="bento">{users_tile}{boxes_tile}{messages_tile}{calls_tile}</div>
 {jump}
-
-<section class="sheet" aria-labelledby="users">
-  <div class="sheet-head">
-    <h2 id="users">Users</h2>
-    <form method="post" action="/admin/count">
-      <button class="small secondary" data-busy="Starting">Count messages again</button>
-    </form>
-  </div>
-  {users_table}
-  {_counting_status(counting)}
-  <p class="muted small-text">Counted on the mail servers once an hour.</p>
-</section>
-{add_user}
-
+<div class="bento">
+  {_tile(users_html, title="Users", name="users", span="span-8", ident="users",
+         action=count_again)}
+  {_tile(add_user, title="Add a user", name="user-plus", span="span-4", ident="add-user")}
+</div>
 {index_sections(index, now, busy=index_busy)}
-{_activity_log_section(system, now) if system else ""}
-
-<section class="sheet" aria-labelledby="signup">
-  <div class="sheet-head"><h2 id="signup">Sign-up</h2>{_badge(signup_label, signup_kind)}</div>
-  <p>{_env_names(signup_text)}</p>
-</section>
-{_system_section(system, now) if system else ""}
+<div class="bento">
+  {_activity_log_section(system, now) if system else ""}
+  {signup_tile}
+  {_system_section(system, now) if system else ""}
+</div>
 """
     return page(body, title="Administration", wide=True, email=email, current="admin")
+
+
+def _user_row(user: dict[str, Any], me: str, now: float) -> str:
+    """One account: its face, its address and roles, then what it holds."""
+    href = f"/admin/users/{esc(user['user_id'])}"
+    last = user["last_sign_in"]
+    signed = (
+        f'<span class="mini" title="Last sign-in: {esc(_utc(last))}">{icon("clock")}'
+        f"{esc(_short_age(last, now))}</span>"
+        if last
+        else f'<span class="mini" title="Never signed in">{icon("clock")}Never</span>'
+    )
+    calls = (
+        f'<span class="mini" title="Calls in 7 days">{icon("activity")}'
+        f'{esc(_number(user["calls_7d"]))}</span>'
+    )
+    if user["failed_7d"]:
+        calls += (
+            f'<span class="mini tone-bad" title="Failed calls in 7 days">{icon("circle-x")}'
+            f'{esc(_number(user["failed_7d"]))} failed</span>'
+        )
+    minis = (
+        f'<span class="mini" title="{esc(_plural(len(user["connectors"]), "connector"))}">'
+        f'{icon("plug")}{len(user["connectors"])}</span>'
+        f'<span class="mini" title="{esc(_plural(len(user["mailboxes"]), "mailbox", "mailboxes"))}">'
+        f'{icon("mail")}{len(user["mailboxes"])}</span>'
+        f"{_user_messages(user)}{calls}{signed}"
+    )
+    return f"""<li>{_avatar(user["email"])}
+  <div class="row-main"><div class="row-line"><a class="row-title" href="{href}">{esc(user["email"])}</a>{_user_badges(user, me, now)}</div>
+  <span class="row-sub minis">{minis}</span></div>
+  <div class="row-end"><a class="btn small secondary" href="{href}">Manage</a></div>
+</li>"""
+
+
+def _user_messages(user: dict[str, Any]) -> str:
+    """The messages of a user: a figure, or why there is none yet."""
+    if user["messages"] is not None:
+        boxes = len(user["mailboxes"])
+        partial = user["counted"] < boxes
+        title = "Messages" + (f", {user['counted']} of {boxes} mailboxes counted" if partial else "")
+        return (
+            f'<span class="mini" title="{esc(title)}">{icon("mails")}'
+            f'{esc(_number(user["messages"]))}'
+            + (f"<small>{user['counted']}/{boxes}</small>" if partial else "")
+            + "</span>"
+        )
+    if not user["mailboxes"]:
+        return ""
+    if user["counting"]:
+        return _badge("Counting", "idle")
+    return _badge("Not counted", "attn")
+
+
+def _counting_status(counting: bool) -> str:
+    if not counting:
+        return ""
+    return (
+        '<p class="status status-busy" role="status" data-poll="/admin/counts">'
+        "Counting the messages on the mail servers.</p>"
+    )
 
 
 RETENTION_OPTIONS = [
@@ -2468,6 +2645,21 @@ RETENTION_OPTIONS = [
     ("1y", "1 year"),
     ("forever", "Forever"),
 ]
+# The same choices, as short as a segmented control needs them.
+_RETENTION_SHORT = {"off": "None", "24h": "24 h", "7d": "7 d", "30d": "30 d", "90d": "90 d",
+                    "1y": "1 year", "forever": "Forever"}
+
+
+def _segmented(name: str, legend: str, options: list[tuple[str, str]], current: str,
+               short: dict[str, str] | None = None) -> str:
+    """A choice among a few, as a row of buttons: radio buttons underneath."""
+    items = "".join(
+        f'<label title="{esc(label)}"><input type="radio" name="{esc(name)}" '
+        f'value="{esc(value)}"{" checked" if value == current else ""}>'
+        f"<span>{esc((short or {}).get(value, label))}</span></label>"
+        for value, label in options
+    )
+    return f'<div class="choice" role="radiogroup" aria-label="{esc(legend)}">{items}</div>'
 
 
 def _activity_log_section(system: dict[str, Any], now: float) -> str:
@@ -2477,68 +2669,78 @@ def _activity_log_section(system: dict[str, Any], now: float) -> str:
     else:
         state = _badge(f"Keeps {system['retention_label'].lower()}"
                        if retention != "forever" else "Keeps every call", "default")
-    facts = [
-        ("Calls kept", esc(_number(system["log_calls"]))),
-        ("Oldest call", _ago(system["log_oldest"], now, "None")),
-        ("File size", esc(_size(system["log_bytes"] or 0))),
-    ]
-    facts_html = "".join(
-        f"<div><dt>{esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts
+    oldest = system["log_oldest"]
+    facts = _strip(
+        _fact(_ico("activity", "", "sm"), _number(system["log_calls"]), "calls kept"),
+        _fact(_ico("history", "", "sm"), _short_age(oldest, now) if oldest else "None",
+              "oldest call"),
+        _fact(_ico("hard-drive", "", "sm"), _size(system["log_bytes"] or 0), "on disk"),
     )
-    return f"""
-<section class="sheet" aria-labelledby="activity-log">
-  <div class="sheet-head"><h2 id="activity-log">Activity log</h2>{state}</div>
-  <dl class="facts">{facts_html}</dl>
-  <form method="post" action="/admin/activity" class="setting">
-    <label class="field" for="retention">Keep calls for<select id="retention"
-      name="retention">{_option_list(RETENTION_OPTIONS, retention)}</select></label>
-    <button type="submit" data-busy="Saving">Save</button>
-  </form>
-  <p class="muted small-text">A shorter duration deletes the older calls once you
-  confirm. None deletes the log and records nothing.</p>
-</section>"""
+    form = f"""<form method="post" action="/admin/activity" class="choice-form">
+  <span class="choice-label">Keep calls for</span>
+  <div class="choice-row">
+  {_segmented("retention", "Keep calls for", RETENTION_OPTIONS, retention, _RETENTION_SHORT)}
+  <button type="submit" class="small" data-busy="Saving">Save</button>
+  {_tip("A shorter duration deletes the older calls once you confirm. None deletes the log and records nothing.")}
+  </div>
+</form>"""
+    return _tile(f"{facts}{form}", title="Activity log", name="scroll-text", span="span-8",
+                 ident="activity-log", action=state)
 
 
 def _system_section(system: dict[str, Any], now: float) -> str:
     tokens = system["tokens"]
     facts = [
-        ("Version", esc(system["version"])),
-        ("Python", esc(system["python"])),
-        ("SQLite", esc(system["sqlite"])),
-        ("Running for", f'<time title="{esc(_utc(system["started_at"]))}">'
-                        f'{esc(_duration(system["uptime"]))}</time>'),
-        ("Memory in use", esc(_size(system["memory_bytes"])) if system["memory_bytes"]
-         else "Not reported"),
-        ("Connection store", esc(_size(system["store_bytes"] or 0))),
-        ("Message count history", esc(_size(system["history_bytes"] or 0))),
-        ("MCP tools", esc(system["tools"])),
-        ("Valid access tokens", esc(_number(tokens["access"]))),
-        ("Valid refresh tokens", esc(_number(tokens["refresh"]))),
-        ("Passkeys", esc(_number(system["passkeys"]))),
-        ("Connectors", esc(_number(system["connectors"]))),
+        ("tag", "Version", esc(system["version"])),
+        ("cpu", "Python", esc(system["python"])),
+        ("database", "SQLite", esc(system["sqlite"])),
+        ("power", "Running for", f'<time title="{esc(_utc(system["started_at"]))}">'
+                                 f'{esc(_duration(system["uptime"]))}</time>'),
+        ("memory-stick", "Memory in use", esc(_size(system["memory_bytes"]))
+         if system["memory_bytes"] else "Not reported"),
+        ("hard-drive", "Connection store", esc(_size(system["store_bytes"] or 0))),
+        ("history", "Message count history", esc(_size(system["history_bytes"] or 0))),
+        ("bot", "MCP tools", esc(system["tools"])),
+        ("key", "Valid access tokens", esc(_number(tokens["access"]))),
+        ("refresh-cw", "Valid refresh tokens", esc(_number(tokens["refresh"]))),
+        ("fingerprint", "Passkeys", esc(_number(system["passkeys"]))),
+        ("plug", "Connectors", esc(_number(system["connectors"]))),
     ]
     facts_html = "".join(
-        f"<div><dt>{esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts
+        f"<div><dt>{icon(name)}{esc(label)}</dt><dd>{value}</dd></div>"
+        for name, label, value in facts
     )
-    return f"""
-<section class="sheet" aria-labelledby="system">
-  <div class="sheet-head"><h2 id="system">System</h2></div>
-  <dl class="facts">{facts_html}</dl>
-</section>"""
+    return _tile(f'<dl class="facts">{facts_html}</dl>', title="System", name="server",
+                 span="span-12", ident="system")
 
 
-def _meaning_fact(meaning: dict[str, Any]) -> str:
-    """One line on the search by meaning, for the admin's index section."""
-    if not meaning.get("enabled"):
-        return ""
-    if not meaning["available"]:
-        return esc(f"Stopped: {meaning['problem'] or 'no model'}.")
-    if not meaning["mailboxes"]:
-        return "Off for every mailbox"
-    return esc(
-        f"{_number(meaning['done'])} of {_number(meaning['total'])} messages, "
-        f"{meaning['model']} on {meaning['threads']} thread(s)"
+def _gauge(label: str, share: float | None, value: str, *, tone: str = "",
+           title: str = "") -> str:
+    """A small ring with its word under it, for a row of figures."""
+    hover = f' title="{esc(title)}"' if title else ""
+    return (
+        f'<div class="gauge"{hover}>{_ring(share, value, label, tone=tone, size="sm")}'
+        f"<span>{esc(label)}</span></div>"
     )
+
+
+def _reading_gauge(label: str, pair: tuple[int, int] | None, *, on: bool = True,
+                   stopped: bool = False) -> str:
+    """How far one reading has gone, as a gauge: off, stopped, waiting, or a share."""
+    if not on:
+        return _gauge(label, None, "Off", tone="idle")
+    if stopped:
+        return _gauge(label, None, "Stop", tone="bad", title=f"{label}: stopped")
+    if pair is None:
+        return _gauge(label, None, "Wait", tone="idle", title=f"{label}: waiting")
+    done, total = pair
+    if total <= 0:
+        return _gauge(label, None, "0", tone="idle", title=f"{label}: nothing to read")
+    if done >= total:
+        return _gauge(label, 1.0, "100%", tone="good", title=f"{label}: all {_number(total)}")
+    share = done * 100 // total  # never 100% before the end
+    return _gauge(label, done / total, f"{share}%",
+                  title=f"{label}: {_number(done)} of {_number(total)}, {share}%")
 
 
 def _files_words(figures: dict[str, Any], ocr: bool, backlog: int = 0) -> list[str]:
@@ -2561,69 +2763,23 @@ def _files_words(figures: dict[str, Any], ocr: bool, backlog: int = 0) -> list[s
     return lines
 
 
-def _files_fact(files: dict[str, Any]) -> str:
-    """The attached files read in all mailboxes, for the admin's index facts."""
-    if not files or not files["mailboxes"]:
-        return ""
-    return esc(f"{_number(files['files'])} read, {_number(files['failed'])} failed")
+def _state_badge(status: dict[str, Any] | None, reading: bool) -> tuple[str, str]:
+    """The state of one indexed account, as a badge, and what went wrong."""
+    if status is None:
+        return _badge("Waiting", "idle"), ""
+    if status["error"]:
+        return _badge("Failed", "bad"), f"Last round failed: {status['error']}"
+    if reading:
+        return _badge("Reading", "attn"), ""
+    return _badge("Up to date", "good"), ""
 
 
-def _ocr_fact(files: dict[str, Any]) -> str:
-    if not files or not files["ocr_mailboxes"]:
-        return ""
-    return esc(
-        f"{_number(files['ocr'])} with text, {_number(files['ocr_blank'])} without, "
-        f"{_number(files['ocr_failed'])} failed"
-    )
-
-
-def _progress(done: int, total: int) -> str:
-    """How far a reading has gone: a bar, and the count in words."""
-    if total <= 0:
-        return '<span class="muted">Nothing to read</span>'
-    if done >= total:
-        return (
-            '<span class="progress" aria-hidden="true"><span class="bar w100"></span></span>'
-            f'<span class="block small-text">All {esc(_number(total))}</span>'
-        )
-    share = done * 100 // total  # never 100% before the end
-    return (
-        f'<span class="progress" aria-hidden="true"><span class="bar w{max(1, share)}">'
-        "</span></span>"
-        f'<span class="block small-text">{esc(_number(done))} of {esc(_number(total))}, '
-        f"{share}%</span>"
-    )
-
-
-def _index_summary(index: dict[str, Any]) -> str:
-    """Where the mail index stands, in a sentence or two."""
-    boxes = index["mailboxes"]
-    if not boxes:
-        return ""
-    parts = []
-    if index["failing"]:
-        parts.append(f"{_plural(index['failing'], 'mailbox', 'mailboxes')} failed their "
-                     "last round.")
-    if index["waiting"]:
-        parts.append(f"{_plural(index['waiting'], 'mailbox', 'mailboxes')} waiting for "
-                     "their first round.")
-    reading = sum(1 for box in boxes if box["status"] and box["status"]["backlog"])
-    if index["backlog"]:
-        parts.append(f"{_number(index['backlog'])} messages left to read in "
-                     f"{_plural(reading, 'mailbox', 'mailboxes')}.")
-    if index["meaning_left"]:
-        parts.append(f"{_number(index['meaning_left'])} messages left to read by meaning.")
-    if not parts:
-        parts.append(f"Up to date: {_number(index['messages'])} messages in "
-                     f"{_plural(len(boxes), 'mailbox', 'mailboxes')}.")
-    return f'<p class="lede">{esc(" ".join(parts))}</p>'
-
-
-def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str:
+def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
     if not index.get("enabled"):
         return ""
     boxes = index["mailboxes"]
     meaning = index.get("meaning") or {}
+    files = index.get("files") or {}
     if not index["available"]:
         state = _badge("Unavailable", "bad")
     elif not boxes:
@@ -2636,143 +2792,145 @@ def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str
         state = _badge("Updating", "default")
     else:
         state = _badge("Up to date", "good")
+    stopped = bool(meaning.get("enabled") and not meaning.get("available"))
 
-    if index["snapshot_bytes"] is not None:
-        snapshot = (
-            f'{esc(_size(index["snapshot_bytes"]))}, written {_ago(index["saved_at"], now)}'
-        )
+    # --- the whole index, at a glance
+    total = index["messages"] + index["backlog"]
+    if index["backlog"]:
+        text_tip = f"{_number(index['backlog'])} messages left to read"
     else:
-        snapshot = "Not written yet"
-    last_round = (
-        f'{_ago(index["round_finished_at"], now)}, took {esc(_duration(index["round_seconds"]))}'
-        if index["round_finished_at"]
-        else "Not yet"
-    )
-    facts = [
-        ("Messages indexed", esc(_number(index["messages"]))),
-        ("Still to read", esc(_number(index["backlog"]))),
-        ("Size in memory", esc(_size(index["memory_bytes"]))),
-        ("Encrypted file", snapshot),
-        ("Last round", last_round),
-        ("Round every", esc(_duration(index["interval"])) if index["interval"] else ""),
-        ("Search by meaning", _meaning_fact(meaning)),
-        ("Attached files", _files_fact(index.get("files") or {})),
-        ("Pictures and scans (OCR)", _ocr_fact(index.get("files") or {})),
+        text_tip = "Every message read"
+    glance = [
+        _fact(_ring(index["messages"] / total if total else None,
+                    f"{index['messages'] * 100 // total}%" if total else "-",
+                    tone="good" if not index["backlog"] else "", size="sm"),
+              _number(index["messages"]), "messages indexed"),
     ]
-    facts_html = "".join(
-        f"<div><dt>{esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts if value
+    if meaning.get("enabled"):
+        if not meaning["available"]:
+            glance.append(_fact(_ico("brain", "bad", "sm"), "Stopped",
+                                meaning["problem"] or "no model"))
+        elif meaning["mailboxes"] and meaning["total"]:
+            done, whole = meaning["done"], meaning["total"]
+            glance.append(_fact(
+                _ring(done / whole, f"{done * 100 // whole}%",
+                      tone="good" if done >= whole else "", size="sm"),
+                _number(done), "read by meaning"))
+    if files.get("mailboxes"):
+        glance.append(_fact(_ico("paperclip", "", "sm"), _number(files["files"]),
+                            f"files read, {_number(files['failed'])} failed"))
+    if files.get("ocr_mailboxes"):
+        glance.append(_fact(_ico("scan-text", "", "sm"), _number(files["ocr"]),
+                            "scans with text"))
+    glance.append(_fact(_ico("memory-stick", "", "sm"), _size(index["memory_bytes"]),
+                        "in memory"))
+    if index["round_finished_at"]:
+        every = f", every {_duration(index['interval'])}" if index["interval"] else ""
+        glance.append(_fact(_ico("clock", "", "sm"), _short_age(index["round_finished_at"], now),
+                            f"last round, {_duration(index['round_seconds'])}{every}"))
+    if index["snapshot_bytes"] is not None:
+        saved = f"saved {_short_age(index['saved_at'], now)} ago" if index["saved_at"] else "saved"
+        glance.append(_fact(_ico("lock", "", "sm"), _size(index["snapshot_bytes"]),
+                            f"encrypted file, {saved}"))
+    else:
+        glance.append(_fact(_ico("lock", "idle", "sm"), "No file", "Not written yet"))
+    strip = _strip(
+        *glance,
+        tip=(f"{text_tip}. Text: messages read, with their attachments as each mailbox asks. "
+             "By meaning: newest first. Files: attached files that gave text. "
+             "The encrypted file is saved at most once an hour, and when the gateway stops."),
     )
-    stopped = meaning.get("enabled") and not meaning.get("available")
 
+    # --- each mailbox
     rows = []
     for box in boxes:
         status, detail = box["status"], box["detail"]
         left = 0
         if box["vectors"]:
-            done, total = box["vectors"]
-            left = total - done
+            done, whole = box["vectors"]
+            left = whole - done
+        badge, note = _state_badge(status, bool(status and status["backlog"]) or bool(left))
         if status is None:
-            badge = _badge("Waiting", "idle")
             note = "Waiting for its first round."
-        elif status["error"]:
-            badge = _badge("Failed", "bad")
-            note = f"Last round failed: {status['error']}"
-        elif status["backlog"] or left:
-            badge = _badge("Reading", "attn")
-            note = ""
-        else:
-            badge = _badge("Up to date", "good")
-            note = ""
-        reads = ["Attachments and OCR" if box["ocr"] else "Attachments" if box["attachments"]
-                 else "Messages only"]
+        reads = ("Attachments and OCR" if box["ocr"] else "Attachments" if box["attachments"]
+                 else "Messages only")
         if detail:
-            reads.append(_plural(detail["folders"], "folder"))
-        span = ""
+            reads += f", {_plural(detail['folders'], 'folder')}"
+        chips = [f'<span class="mini">{icon("user")}{esc(box["owner"])}</span>',
+                 f'<span class="mini">{icon("folder")}{esc(reads)}</span>']
         if detail and detail["oldest"] and detail["newest"]:
-            span = f'{_date(detail["oldest"])} to {_date(detail["newest"])}'
-        if status is None:
-            words = '<span class="muted">Waiting</span>'
-        else:
-            words = _progress(status["messages"], status["messages"] + status["backlog"])
-        if not box["semantic"]:
-            by_meaning = '<span class="muted">Off</span>'
-        elif stopped:
-            by_meaning = _badge("Stopped", "bad")
-        elif box["vectors"] is None:
-            by_meaning = '<span class="muted">Waiting</span>'
-        else:
-            by_meaning = _progress(*box["vectors"])
+            chips.append(
+                f'<span class="mini" title="{esc(_date(detail["oldest"]))} to '
+                f'{esc(_date(detail["newest"]))}">{icon("calendar-days")}'
+                f'{esc(_date(detail["oldest"])[:4])} to {esc(_date(detail["newest"])[:4])}</span>'
+            )
+        text = _reading_gauge(
+            "Text", (status["messages"], status["messages"] + status["backlog"]) if status
+            else None)
+        by_meaning = _reading_gauge("Meaning", box["vectors"], on=bool(box["semantic"]),
+                                    stopped=stopped)
         if not box["attachments"]:
-            files = '<span class="muted">Off</span>'
+            attached = _gauge("Files", None, "Off", tone="idle")
         elif not box.get("files"):
-            files = '<span class="muted">Waiting</span>'
+            attached = _gauge("Files", None, "Wait", tone="idle", title="Files: waiting")
         else:
-            lines = _files_words(
-                box["files"], box["ocr"], status["backlog"] if status else 0
+            lines = _files_words(box["files"], box["ocr"], status["backlog"] if status else 0)
+            figures = box["files"]
+            readable = figures["files"] + figures["failed"]
+            attached = _gauge(
+                "Files", figures["files"] / readable if readable else None,
+                _compact(figures["files"]),
+                tone="good" if not figures["failed"] else "warn",
+                title=" ".join(f"{line}." if not line.endswith(".") else line
+                               for line in lines),
             )
-            files = esc(lines[0]) + "".join(
-                f'<span class="block small-text{" muted" if line.startswith("Counted") else ""}">'
-                f"{esc(line)}</span>"
-                for line in lines[1:]
-            )
-        rows.append(
-            "<tr>"
-            f'<td><span class="label">Mailbox</span><a class="strong" '
-            f'href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>'
-            f'<span class="block muted small-text">{esc(box["owner"])}</span>'
-            f'<span class="block muted small-text">{esc(", ".join(reads))}</span>'
-            + (f'<span class="block small-text">{esc(note)}</span>' if note else "")
-            + "</td>"
-            f'<td><span class="label">Text</span>{words}</td>'
-            f'<td><span class="label">By meaning</span>{by_meaning}</td>'
-            f'<td><span class="label">Files</span>{files}</td>'
-            f'<td><span class="label">Dates</span>{esc(span)}</td>'
-            f'<td><span class="label">Updated</span>'
-            f'{_ago(status["synced_at"], now) if status else ""}</td>'
-            f'<td><span class="label">State</span>{badge}</td>'
-            "</tr>"
+        updated = (
+            f'<time class="row-age" title="{esc(_utc(status["synced_at"]))}">'
+            f'{esc(_short_age(status["synced_at"], now))}</time>'
+            if status and status["synced_at"] else ""
         )
-    table = (
-        '<div class="table-wrap"><table class="stack register">'
-        '<caption class="sr-only">Indexed mailboxes</caption>'
-        '<thead><tr><th scope="col">Mailbox</th><th scope="col">Text</th>'
-        '<th scope="col">By meaning</th><th scope="col">Files</th><th scope="col">Dates</th>'
-        '<th scope="col">Updated</th><th scope="col">State</th>'
-        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        rows.append(
+            f"""<li>{_ico("mail", "", "sm")}
+  <div class="row-main"><a class="row-title" href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>
+  <span class="row-sub minis">{"".join(chips)}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
+  <div class="row-end gauges">{text}{by_meaning}{attached}{updated}{badge}</div>
+</li>"""
+        )
+    listing = (
+        f'<ul class="rows index-rows">{"".join(rows)}</ul>'
         if rows
-        else '<p class="muted">No mailbox is indexed. The index is turned on in the '
-        "settings of each mailbox.</p>"
+        else _empty("database", "No mailbox indexed. Turn it on in the settings of a mailbox.")
     )
     problem = _notice(f"The index cannot run: {index['problem']}.", "error") if (
         not index["available"]
     ) else ""
     action = (
         '<form method="post" action="/admin/index/round">'
-        '<button class="small secondary" data-busy="Starting">Update the index now</button>'
-        "</form>"
+        f'<button class="small secondary" data-busy="Starting">{icon("refresh-cw")}'
+        "Update now</button></form>"
         if index["available"] and boxes
         else ""
     )
-    return f"""
-<section class="sheet" aria-labelledby="index">
-  <div class="sheet-head"><h2 id="index">Full-text index</h2>{state}</div>
-  {problem}
-  {_index_summary(index) if index["available"] else ""}
-  {updating}
-  {table}
-  <dl class="facts">{facts_html}</dl>
-  <div class="actions form-foot">{action}
-    <p class="muted small-text">Text: messages read, with their attachments as each
-    mailbox asks. By meaning: messages the search by meaning has read, newest first.
-    Files: attached files that gave text, and readers that failed or ran out of time;
-    OCR: pictures and scans read, with or without text found.
-    The encrypted file is saved at most once an hour, and when the gateway stops.</p>
-  </div>
-</section>"""
+    return _tile(
+        f"{problem}{strip if index['available'] and boxes else ''}{listing}",
+        title="Full-text index", name="database", span="span-12", ident="index",
+        action=f"{live}{state}{action}",
+    )
+
+
+def _compact(count: int) -> str:
+    """A count in at most four characters: 950, 18k, 1.2M."""
+    if count < 1000:
+        return str(count)
+    if count < 10_000:
+        return f"{count / 1000:.1f}k".replace(".0k", "k")
+    if count < 1_000_000:
+        return f"{count // 1000}k"
+    return f"{count / 1_000_000:.1f}M".replace(".0M", "M")
 
 
 def _calendar_index_section(
-    calendars: dict[str, Any], stopped: bool, now: float, updating: str = ""
+    calendars: dict[str, Any], stopped: bool, now: float, live: str = ""
 ) -> str:
     """Where the index of the events and tasks stands, for each calendar account."""
     if not calendars.get("enabled"):
@@ -2788,20 +2946,6 @@ def _calendar_index_section(
         state = _badge("Reading", "attn")
     else:
         state = _badge("Up to date", "good")
-    parts = []
-    if rows_data:
-        if calendars["failing"]:
-            parts.append(f"{_plural(calendars['failing'], 'calendar account')} failed "
-                         "their last round.")
-        if calendars["waiting"]:
-            parts.append(f"{_plural(calendars['waiting'], 'calendar account')} waiting "
-                         "for their first round.")
-        if calendars["meaning_left"]:
-            parts.append(f"{_number(calendars['meaning_left'])} events and tasks left to "
-                         "read by meaning.")
-        if not parts:
-            parts.append(f"Up to date: {_number(calendars['entries'])} events and tasks in "
-                         f"{_plural(len(rows_data), 'calendar account')}.")
     rows = []
     for row in rows_data:
         status = row["status"]
@@ -2809,64 +2953,44 @@ def _calendar_index_section(
         if row["vectors"]:
             done, total = row["vectors"]
             left = total - done
+        badge, note = _state_badge(status, bool(left))
         if status is None:
-            badge, note = _badge("Waiting", "idle"), "Waiting for its first round."
-            entries = '<span class="muted">Waiting</span>'
+            note = "Waiting for its first round."
+            counts = ""
         else:
-            if status["error"]:
-                badge, note = _badge("Failed", "bad"), f"Last round failed: {status['error']}"
-            elif left:
-                badge, note = _badge("Reading", "attn"), ""
-            else:
-                badge, note = _badge("Up to date", "good"), ""
-            entries = (f"{esc(_number(status['events']))} events, "
-                       f"{esc(_number(status['tasks']))} tasks")
-        if not row["semantic"]:
-            by_meaning = '<span class="muted">Off</span>'
-        elif stopped:
-            by_meaning = _badge("Stopped", "bad")
-        elif row["vectors"] is None:
-            by_meaning = '<span class="muted">Waiting</span>'
-        else:
-            by_meaning = _progress(*row["vectors"])
-        rows.append(
-            "<tr>"
-            f'<td><span class="label">Calendar account</span>'
-            f'<strong>{esc(row["address"])}</strong>'
-            f'<span class="block muted small-text">{esc(row["owner"])}</span>'
-            + (f'<span class="block small-text">{esc(note)}</span>' if note else "")
-            + "</td>"
-            f'<td><span class="label">Indexed</span>{entries}</td>'
-            f'<td><span class="label">By meaning</span>{by_meaning}</td>'
-            f'<td><span class="label">Read</span>'
-            f'{_ago(status["synced_at"] or 0, now) if status else ""}</td>'
-            f'<td><span class="label">State</span>{badge}</td>'
-            "</tr>"
+            counts = (
+                f'<span class="mini" title="Events">{icon("calendar")}'
+                f'{esc(_number(status["events"]))} events</span>'
+                f'<span class="mini" title="Tasks">{icon("list-checks")}'
+                f'{esc(_number(status["tasks"]))} tasks</span>'
+            )
+        by_meaning = _reading_gauge("Meaning", row["vectors"], on=bool(row["semantic"]),
+                                    stopped=stopped)
+        updated = (
+            f'<time class="row-age" title="{esc(_utc(status["synced_at"]))}">'
+            f'{esc(_short_age(status["synced_at"], now))}</time>'
+            if status and status["synced_at"] else ""
         )
-    table = (
-        '<div class="table-wrap"><table class="stack register">'
-        '<caption class="sr-only">Indexed calendar accounts</caption>'
-        '<thead><tr><th scope="col">Calendar account</th><th scope="col">Indexed</th>'
-        '<th scope="col">By meaning</th><th scope="col">Read</th>'
-        '<th scope="col">State</th>'
-        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        rows.append(
+            f"""<li>{_ico("calendar-days", "", "sm")}
+  <div class="row-main"><span class="row-title">{esc(row["address"])}</span>
+  <span class="row-sub minis"><span class="mini">{icon("user")}{esc(row["owner"])}</span>{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
+  <div class="row-end gauges">{by_meaning}{updated}{badge}</div>
+</li>"""
+        )
+    listing = (
+        f'<ul class="rows index-rows">{"".join(rows)}</ul>'
         if rows
-        else '<p class="muted">No calendar account is indexed. The index is turned on in '
-        "the settings of each calendar account.</p>"
+        else _empty("calendar-days",
+                    "No calendar account indexed. Turn it on in the settings of a calendar account.")
     )
     problem = _notice(f"The calendar index cannot run: {calendars['problem']}.", "error") if (
         not calendars["available"]
     ) else ""
-    return f"""
-<section class="sheet" aria-labelledby="calendar-index">
-  <div class="sheet-head"><h2 id="calendar-index">Calendar index</h2>{state}</div>
-  {problem}
-  {f'<p class="lede">{esc(" ".join(parts))}</p>' if parts else ""}
-  {updating}
-  {table}
-  <p class="muted small-text">Every event and task, read again every 15 minutes and
-  right after the agent changes one.</p>
-</section>"""
+    tip = _tip("Every event and task is read again every 15 minutes, and right after the "
+               "agent changes one.")
+    return _tile(f"{problem}{listing}", title="Calendar index", name="calendar-days",
+                 span="span-12", ident="calendar-index", action=f"{live}{tip}{state}")
 
 
 def admin_indexes_fragment(index: dict[str, Any], now: float, *, busy: bool) -> str:
@@ -2880,18 +3004,18 @@ def index_sections(index: dict[str, Any], now: float, *, busy: bool) -> str:
     meaning = index.get("meaning") or {}
     stopped = bool(meaning.get("enabled") and not meaning.get("available"))
     refresh = ' data-refresh="/admin/indexes"' if busy else ""
-    note = (
-        '<p class="muted small-text refresh-note">Updates by itself every 10 seconds '
-        "while reading.</p>"
+    live = (
+        f'<span class="chip live" title="Updates by itself every 10 seconds while reading.">'
+        f'{icon("refresh-cw")}Live</span>'
         if busy
         else ""
     )
     on_mail = bool(index.get("enabled"))
     return (
-        f'<div id="indexes"{refresh}>'
-        + _index_section(index, now, note if on_mail else "")
+        f'<div id="indexes" class="bento"{refresh}>'
+        + _index_section(index, now, live if on_mail else "")
         + _calendar_index_section(
-            index.get("calendars") or {}, stopped, now, "" if on_mail else note
+            index.get("calendars") or {}, stopped, now, "" if on_mail else live
         )
         + "</div>"
     )
@@ -2922,227 +3046,143 @@ def admin_user_page(
     """One account: what it has set up, the mail it holds, what can be done to it."""
     badges = _user_badges(user, me, now)
     user_id = esc(user["user_id"])
-
-    kpis = "".join(
-        [
-            _kpi("Passkeys", str(len(user["passkeys"])), "last sign-in "
-                 + _plain_ago(user["last_sign_in"], now)),
-            _kpi("Connectors", str(len(user["connectors"])), _plural(len(user["calendars"]), "calendar")),
-            _kpi("Mailboxes", str(len(user["mailboxes"])),
-                 f"{sum(1 for box in user['mailboxes'] if box['indexed'])} indexed"),
-            _kpi(
-                "Messages",
-                _number(user["messages"]) if user["messages"] is not None
-                else ("Counting" if user["counting"] else "None"),
-                f"in {user['counted']} of {_plural(len(user['mailboxes']), 'mailbox', 'mailboxes')}"
-                if user["mailboxes"] else "no mailbox",
-            ),
-            _kpi("Calls, last 7 days", _number(user["calls_7d"]),
-                 f"{user['failed_7d']} failed or refused"),
-        ]
+    boxes = user["mailboxes"]
+    indexed = sum(1 for box in boxes if box["indexed"])
+    messages = (
+        _number(user["messages"]) if user["messages"] is not None
+        else ("Counting" if user["counting"] else "None")
+    )
+    kpis = (
+        '<div class="bento">'
+        + _stat("fingerprint", "Passkeys", str(len(user["passkeys"])),
+                f"<span>last sign-in {esc(_plain_ago(user['last_sign_in'], now))}</span>")
+        + _stat("mail", "Mailboxes", str(len(boxes)), f"<span>{indexed} indexed</span>")
+        + _stat("mails", "Messages", messages,
+                f"<span>in {user['counted']} of {len(boxes)}</span>" if boxes else "")
+        + _stat("activity", "Calls, 7 days", _number(user["calls_7d"]))
+        + "</div>"
     )
 
     box_rows = []
-    for box in user["mailboxes"]:
+    for box in boxes:
         count = box["count"]
+        chips = []
         if box["counting"] and count is None:
-            total = _badge("Counting", "idle")
-            inbox = ""
+            chips.append(_chip("Counting", "loader"))
         elif count is None:
-            total, inbox = _badge("Not counted", "attn"), ""
+            chips.append(_chip("Not counted", "circle-dashed"))
         elif count.error:
-            total = (
-                _badge("Failed", "bad")
-                + f'<span class="block small-text">{esc(count.error)}</span>'
-            )
-            inbox = ""
+            chips.append(_chip("Not read", "circle-alert", title=count.error))
         else:
-            total = (
-                f"{esc(_number(count.total))}"
-                f'<span class="block muted small-text">{_plural(count.folders, "folder")}, '
-                f"counted {_plain_ago(count.counted_at, now)}</span>"
-            )
-            inbox = f"{esc(_number(count.inbox))}" + (
-                f'<span class="block muted small-text">{_number(count.unseen)} unread</span>'
-            )
-        if not box["indexed"]:
-            index = '<span class="muted">Off</span>'
-        elif box["index_status"] is None:
-            index = "Waiting for its first round"
-        else:
-            index = f'{esc(_number(box["index_status"]["messages"]))} messages' + (
-                '<span class="block muted small-text">with attachments</span>'
-                if box["attachments"]
-                else ""
-            )
+            chips.append(_chip(_number(count.total), "mails",
+                               title=f"{_plural(count.folders, 'folder')}, counted "
+                                     f"{_plain_ago(count.counted_at, now)}"))
+            chips.append(_chip(f"{_number(count.unseen)} unread", "mail"))
+            if count.used_kb is not None:
+                used = _size(count.used_kb * 1024)
+                text = (f"{used} of {_size(count.limit_kb * 1024)}" if count.limit_kb else used)
+                chips.append(_chip(esc(text), "hard-drive"))
+        if box["indexed"]:
+            status = box["index_status"]
+            chips.append(_chip(
+                f"{_number(status['messages'])} indexed" if status else "Index waiting",
+                "database", title="With attachments" if box["attachments"] else "",
+            ))
         box_rows.append(
-            "<tr>"
-            f'<td><span class="label">Mailbox</span><a class="strong" '
-            f'href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>'
-            f'<span class="block muted small-text">{esc(box["connector"])}</span></td>'
-            f'<td><span class="label">Access</span>{access_badge(box["read_only"], box.get("drafts_only", False))}</td>'
-            f'<td class="num"><span class="label">Messages</span>{total}</td>'
-            f'<td class="num"><span class="label">Inbox</span>{inbox}</td>'
-            f'<td><span class="label">Storage</span>{_storage(count)}</td>'
-            f'<td><span class="label">Index</span>{index}</td>'
-            "</tr>"
+            f"""<li>{_ico("mail", "", "sm")}
+  <div class="row-main"><a class="row-title" href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>
+  <span class="row-sub">{esc(box["connector"])}</span></div>
+  <div class="row-end"><span class="minis">{"".join(chips)}</span>{access_badge(box["read_only"], box.get("drafts_only", False))}</div>
+</li>"""
         )
     mailboxes = (
-        '<div class="table-wrap"><table class="stack register">'
-        '<caption class="sr-only">Mailboxes of this user</caption>'
-        '<thead><tr><th scope="col">Mailbox</th><th scope="col">Access</th>'
-        '<th scope="col" class="num">Messages</th><th scope="col" class="num">Inbox</th>'
-        '<th scope="col">Storage</th><th scope="col">Index</th>'
-        f"</tr></thead><tbody>{''.join(box_rows)}</tbody></table></div>"
-        if box_rows
-        else '<p class="muted">No mailbox.</p>'
+        f'<ul class="rows">{"".join(box_rows)}</ul>{_counting_status(user["counting"])}'
+        if box_rows else _empty("mail", "No mailbox.")
     )
-
     calendar_rows = "".join(
-        "<tr>"
-        f'<td><span class="label">Calendar account</span><strong>{esc(c["address"])}</strong>'
-        f'<span class="block muted small-text mono">{esc(c["url"])}</span></td>'
-        f'<td><span class="label">Connector</span>{esc(c["connector"])}</td>'
-        f'<td><span class="label">Access</span>{calendar_badge(c["read_only"])}</td>'
-        "</tr>"
+        f"""<li>{_ico("calendar", "", "sm")}
+  <div class="row-main"><span class="row-title">{esc(c["address"])}</span>
+  <span class="row-sub mono">{esc(c["url"])}</span></div>
+  <div class="row-end">{_chip(esc(c["connector"]), "plug")}{calendar_badge(c["read_only"])}</div></li>"""
         for c in user["calendars"]
     )
-    calendars = (
-        '<section class="sheet" aria-labelledby="calendars">'
-        '<div class="sheet-head"><h2 id="calendars">Calendars</h2></div>'
-        '<div class="table-wrap"><table class="stack register">'
-        '<caption class="sr-only">Calendar accounts of this user</caption>'
-        '<thead><tr><th scope="col">Calendar account</th><th scope="col">Connector</th>'
-        f'<th scope="col">Access</th></tr></thead><tbody>{calendar_rows}</tbody></table></div>'
-        "</section>"
-        if calendar_rows
-        else ""
-    )
-
     connector_rows = "".join(
-        "<tr>"
-        f'<td><span class="label">Connector</span><strong>{esc(c["label"] or "Connector")}</strong></td>'
-        f'<td><span class="label">Created</span>{esc(_date(c["created_at"]))}</td>'
-        f'<td class="num"><span class="label">Mailboxes</span>{c["mailboxes"]}</td>'
-        f'<td class="num"><span class="label">Calendars</span>{c["calendars"]}</td>'
-        "</tr>"
+        f"""<li>{_avatar(c["label"] or "Connector")}
+  <div class="row-main"><span class="row-title">{esc(c["label"] or "Connector")}</span>
+  <span class="row-sub">{esc(_date(c["created_at"]))}</span></div>
+  <div class="row-end">{_chip(str(c["mailboxes"]), "mail", title="Mailboxes")}{_chip(str(c["calendars"]), "calendar", title="Calendars")}</div></li>"""
         for c in user["connectors"]
     )
-    connectors = (
-        '<div class="table-wrap"><table class="stack register">'
-        '<caption class="sr-only">Connectors of this user</caption>'
-        '<thead><tr><th scope="col">Connector</th><th scope="col">Created</th>'
-        '<th scope="col" class="num">Mailboxes</th><th scope="col" class="num">Calendars</th>'
-        f"</tr></thead><tbody>{connector_rows}</tbody></table></div>"
-        if connector_rows
-        else '<p class="muted">No connector.</p>'
-    )
-
     passkey_rows = "".join(
-        "<tr>"
-        f'<td><span class="label">Added</span>{esc(_date(p["created_at"]))}</td>'
-        f'<td><span class="label">Identifier</span><span class="mono">{esc(p["short_id"])}</span></td>'
-        f'<td><span class="label">Last used</span>{_ago(p["last_used"], now)}</td>'
-        "</tr>"
+        f"""<li>{_ico("fingerprint", "", "sm")}
+  <div class="row-main"><span class="row-title">{esc(_date(p["created_at"]))}</span>
+  <span class="row-sub mono">{esc(p["short_id"])}</span></div>
+  <div class="row-end"><span class="mini">{icon("clock")}{_ago(p["last_used"], now)}</span></div></li>"""
         for p in user["passkeys"]
     )
-    passkeys = (
-        '<div class="table-wrap"><table class="stack register">'
-        '<caption class="sr-only">Passkeys of this user</caption>'
-        '<thead><tr><th scope="col">Added</th><th scope="col">Identifier</th>'
-        f'<th scope="col">Last used</th></tr></thead><tbody>{passkey_rows}</tbody></table></div>'
-        if passkey_rows
-        else '<p class="muted">No passkey: this account cannot sign in.</p>'
-    )
 
-    if user["is_owner"]:
-        delete = (
-            '<p class="muted">The owner of the gateway cannot be deleted: it is the '
-            "account that administers it.</p>"
-        )
-    elif not can_delete:
-        delete = '<p class="muted">You cannot delete your own account.</p>'
+    if user["is_owner"] or not can_delete:
+        delete = ""
     else:
         delete = (
-            '<div class="actions"><a class="btn danger" '
-            f'href="/admin/users/{user_id}/delete">Delete this user</a></div>'
-            '<p class="muted small-text">Deletes the account with its passkeys, connectors, '
-            "mailbox and calendar settings and activity log. Agents using its connectors "
-            "lose access at once.</p>"
+            f'<a class="btn secondary danger-text" href="/admin/users/{user_id}/delete">'
+            f'{icon("trash-2")}Delete</a>'
         )
-
     rights = (
         "Sees every account and manages users."
         if user["is_owner"] or user.get("admin")
         else "Sees and manages only their own connectors."
     )
     if invite_link:
-        invitation = f"""
-<section class="sheet" aria-labelledby="invitation">
-  <div class="sheet-head"><h2 id="invitation">Link to send</h2></div>
-  <p>Send this link to {esc(user["email"])}. Opening it lets them create their
-  passkey for this account. It works once, for 7 days, and is not shown again.</p>
-  <dl class="slip">
-    <div><dt>Invitation link</dt>
-      <dd><code id="invite-link">{esc(invite_link)}</code>
-        <button class="small secondary" type="button" data-action="copy" data-copy="invite-link">Copy</button></dd></div>
-  </dl>
-  <p id="copy-status" class="status" role="status" aria-live="polite"></p>
-</section>"""
+        invitation = _tile(
+            f'<ul class="rows">{_copy_row("invite-link", "Invitation link", invite_link, "link")}</ul>'
+            '<p id="copy-status" class="status" role="status" aria-live="polite"></p>',
+            title="Link to send", name="send", span="span-12",
+            action=_tip(f"Opening it lets {user['email']} create their passkey. It works once, "
+                        "for 7 days, and is not shown again."),
+        )
     elif not user["passkeys"]:
         expires = user.get("invite_expires_at", 0)
         if expires and expires > now:
-            state = f"Waiting for them to create their passkey. The link works until {_date(expires)}."
+            state = f"Waiting for their passkey. The link works until {_date(expires)}."
         elif expires:
             state = "The link expired before they created their passkey."
         else:
-            state = "This account has no passkey, so nobody can sign in to it."
-        invitation = f"""
-<section class="sheet" aria-labelledby="invitation">
-  <div class="sheet-head"><h2 id="invitation">Invitation</h2></div>
-  <p>{esc(state)}</p>
-  <form method="post" action="/admin/users/{user_id}/invite">
-    <button class="secondary" data-busy="Creating">Create a new link</button>
-  </form>
-  <p class="muted small-text">A new link replaces the previous one, which stops working.</p>
-</section>"""
+            state = "No passkey: nobody can sign in to this account."
+        invitation = _tile(
+            f'<div class="fact-line">{_ico("hourglass", "warn", "sm")}<span>{esc(state)}</span>'
+            f'<form method="post" action="/admin/users/{user_id}/invite">'
+            f'<button class="secondary small" data-busy="Creating">{icon("refresh-cw")}New link'
+            "</button></form></div>",
+            title="Invitation", name="send", span="span-12",
+            action=_tip("A new link replaces the previous one, which stops working."),
+        )
     else:
         invitation = ""
-
+    actions = (
+        f'<div class="hero-actions"><a class="btn secondary" href="/admin/users/{user_id}/edit">'
+        f'{icon("pencil")}Edit</a>'
+        f'<a class="btn secondary" href="/admin/users/{user_id}/signout" '
+        f'title="Closes every browser session of this account. Its agents keep working.">'
+        f'{icon("log-out")}Sign out everywhere</a>{delete}</div>'
+    )
     body = f"""
-{_header(user["email"], trail=[("Administration", "/admin")])}
-<p class="lead">{badges}{esc(rights)} Account added {esc(_date(user["created_at"]))}.</p>
-{_notice(notice, "ok")}
-{invitation}
-<dl class="figures" aria-label="Key figures">{kpis}</dl>
-
-<section class="sheet" aria-labelledby="mailboxes">
-  <div class="sheet-head"><h2 id="mailboxes">Mailboxes</h2></div>
-  {mailboxes}
-  {_counting_status(user["counting"])}
-</section>
-{calendars}
-<div class="dash-grid even">
-  <section class="sheet" aria-labelledby="connectors">
-    <div class="sheet-head"><h2 id="connectors">Connectors</h2></div>
-    {connectors}
-  </section>
-  <section class="sheet" aria-labelledby="passkeys">
-    <div class="sheet-head"><h2 id="passkeys">Passkeys</h2></div>
-    {passkeys}
-  </section>
+{_crumbs([("Administration", "/admin")], user["email"])}
+<div class="hero">
+  {_avatar(user["email"], "lg")}
+  <div><h1>{esc(user["email"])}</h1>
+  <p class="hero-sub">{badges} {esc(rights)} Added {esc(_date(user["created_at"]))}.</p></div>
+  {actions}
 </div>
-
-<section class="sheet" aria-labelledby="manage">
-  <div class="sheet-head"><h2 id="manage">Manage this account</h2></div>
-  <div class="actions">
-    <a class="btn secondary" href="/admin/users/{user_id}/edit">Change email or rights</a>
-    <a class="btn secondary" href="/admin/users/{user_id}/signout">Sign out everywhere</a>
-  </div>
-  <p class="muted small-text">Signing out everywhere closes every browser session of
-  this account. Its agents keep working.</p>
-  {delete}
-</section>
+{_notice(notice, "ok")}
+<div class="bento">{invitation}</div>
+{kpis}
+<div class="bento">
+  {_tile(mailboxes, title="Mailboxes", name="mail", span="span-12", ident="mailboxes")}
+  {_tile(f'<ul class="rows">{calendar_rows}</ul>', title="Calendars", name="calendar", span="span-12", ident="calendars") if calendar_rows else ""}
+  {_tile(f'<ul class="rows">{connector_rows}</ul>' if connector_rows else _empty("plug", "No connector."), title="Connectors", name="plug", span="span-6", ident="connectors")}
+  {_tile(f'<ul class="rows">{passkey_rows}</ul>' if passkey_rows else _empty("fingerprint", "No passkey: this account cannot sign in."), title="Passkeys", name="fingerprint", span="span-6", ident="passkeys")}
+</div>
 """
     return page(body, title=user["email"], wide=True, email=email, current="admin")
 
@@ -3272,13 +3312,20 @@ def _panels(*items: str) -> str:
     return f'<div class="panels">{inner}</div>' if inner else ""
 
 
-def _block(ident: str, title: str, inner: str, *, aside: str = "", level: int = 2) -> str:
+def _block(ident: str, title: str, inner: str, *, aside: str = "", level: int = 2,
+           name: str = "") -> str:
     """A part of a long page: a heading, an optional link beside it, the content."""
+    mark = _ico(name, "", "sm") if name else ""
     return (
         f'<section class="part" aria-labelledby="{esc(ident)}">'
-        f'<div class="part-head"><h{level} id="{esc(ident)}">{esc(title)}</h{level}>{aside}</div>'
+        f'<div class="part-head"><h{level} id="{esc(ident)}">{mark}{esc(title)}</h{level}>{aside}</div>'
         f"{inner}</section>"
     )
+
+
+def _more(label: str, href: str) -> str:
+    """A link to the rest: a word and a chevron."""
+    return f'<a class="more-link" href="{esc(href)}">{esc(label)}{icon("chevron-right")}</a>'
 
 
 def _empty_chart(title: str, message: str, sub: str = "") -> str:
@@ -3289,10 +3336,54 @@ def _empty_chart(title: str, message: str, sub: str = "") -> str:
 
 def _ranked(
     items: list[tuple[str, int]], *, title: str, unit: str, empty: str, sub: str = "",
-    notes: list[str] | None = None,
+    notes: list[str] | None = None, faces: bool = False, icons: dict[str, str] | None = None,
 ) -> str:
-    chart = charts.tool_usage_chart(items, title=title, unit=unit, sub=sub, notes=notes)
+    """A ranking; ``faces`` puts each name's initials before it, ``icons`` an
+    icon by name."""
+    marks = None
+    if faces:
+        marks = [_avatar(name, "sm") for name, _ in items]
+    elif icons is not None:
+        marks = [_ico(icons.get(name, "file"), "", "sm") for name, _ in items]
+    chart = charts.tool_usage_chart(items, title=title, unit=unit, sub=sub, notes=notes,
+                                    marks=marks)
     return chart or _empty_chart(title, empty, sub)
+
+
+# Attached files by kind, as icons.
+KIND_ICONS = {
+    "PDF": "file-text", "Images": "image", "Documents": "file-text",
+    "Spreadsheets": "chart-column", "Presentations": "layers", "Archives": "archive",
+    "Calendar invitations": "calendar", "Attached messages": "mail", "Audio and video": "file",
+    "Other": "file",
+}
+# Folders by role, as icons.
+ROLE_ICONS = {
+    "Inbox": "inbox", "Sent": "send", "Archive": "archive", "Drafts": "square-pen",
+    "Junk": "shield-alert", "Trash": "trash-2", "All Mail": "mails", "Starred": "tag",
+    "Other folders": "folder",
+}
+
+
+def _fact(visual: str, value: str, label: str) -> str:
+    """One fact of a strip: a picture (a ring, an icon), a figure, a word."""
+    return (
+        f'<div class="fact">{visual}<div><strong>{esc(value)}</strong>'
+        f"<span>{esc(label)}</span></div></div>"
+    )
+
+
+def _strip(*facts: str, tip: str = "") -> str:
+    """Facts in a row, read at a glance; ``tip`` explains, out of the way."""
+    shown = "".join(fact for fact in facts if fact)
+    if not shown:
+        return ""
+    return f'<div class="strip">{shown}{_tip(tip) if tip else ""}</div>'
+
+
+def _pct_ring(part: int, whole: int, tone: str = "") -> str:
+    share = part / whole if whole else None
+    return _ring(share, f"{share * 100:.0f}%" if share is not None else "-", tone=tone, size="sm")
 
 
 def _sentence(*parts: str) -> str:
@@ -3368,7 +3459,7 @@ def mail_blocks(
         volume.append(_panel(_ranked(
             [(ROLE_NAMES.get(role, role), value) for role, value in index["roles"]],
             title="Where your mail is", unit="messages", sub="All indexed mail",
-            empty="No indexed mail.",
+            empty="No indexed mail.", icons=ROLE_ICONS,
         )))
     if recent is not None:
         notes = []
@@ -3377,43 +3468,50 @@ def mail_blocks(
                          f"30 days: only its newest {mailstats.FOLDER_LIMIT:,} were read.")
         if recent.folders_skipped:
             notes.append(f"Only the first {mailstats.MAX_FOLDERS} folders of a mailbox are read.")
-        lead = _sentence(
-            f"{_number(recent.total_received)} messages received in 30 days,"
-            f" {_share(recent.read, recent.total_received)} read,"
-            f" {_share(recent.answered, recent.total_received)} answered."
-            if recent.total_received else "",
-            f"{_number(recent.total_sent)} sent." if recent.has_sent else "",
-        ) + "".join(f'<p class="muted small-text">{esc(note)}</p>' for note in notes)
+        got = recent.total_received
+        lead = _strip(
+            _fact(_ico("inbox"), _number(got), "received, 30 days"),
+            _fact(_pct_ring(recent.read, got), _share(recent.read, got), "read") if got else "",
+            _fact(_pct_ring(recent.answered, got), _share(recent.answered, got), "answered")
+            if got else "",
+            _fact(_ico("send"), _number(recent.total_sent), "sent") if recent.has_sent else "",
+            tip=" ".join(notes),
+        )
     else:
         lead = ""
-    blocks.append(("volume", "Volume", _block("volume", "Volume", lead + _panels(*volume))))
+    blocks.append(("volume", "Volume", _block("volume", "Volume", lead + _panels(*volume),
+                                              name="chart-column")))
 
     # --- who writes, who is written to
     if people:
+        few = 6
         pairs = [
-            _ranked(mailstats.top(recent.senders), title="Top senders", unit="messages",
-                    sub=month, empty="No mail received in 30 days."),
-            _ranked(mailstats.top(recent.domains), title="Top sender domains",
-                    unit="messages", sub=month, empty="No mail received in 30 days."),
+            _ranked(mailstats.top(recent.senders, few), title="Top senders", unit="messages",
+                    sub=month, empty="No mail received in 30 days.", faces=True),
+            _ranked(mailstats.top(recent.domains, few), title="Top sender domains",
+                    unit="messages", sub=month, empty="No mail received in 30 days.",
+                    faces=True),
         ] if recent is not None else []
         if senders and senders[0]:
             by_address, by_domain = senders
             pairs += [
-                _ranked(mailstats.top(by_address), title="Top senders", unit="messages",
-                        sub="All indexed mail", empty=""),
-                _ranked(mailstats.top(by_domain), title="Top sender domains",
-                        unit="messages", sub="All indexed mail", empty=""),
+                _ranked(mailstats.top(by_address, few), title="Top senders", unit="messages",
+                        sub="All indexed mail", empty="", faces=True),
+                _ranked(mailstats.top(by_domain, few), title="Top sender domains",
+                        unit="messages", sub="All indexed mail", empty="", faces=True),
             ]
         if recent is not None and recent.has_sent:
             pairs += [
-                _ranked(mailstats.top(recent.recipients), title="People you write to",
-                        unit="messages", sub=month, empty="No mail sent in 30 days."),
-                _ranked(mailstats.top(recent.recipient_domains), title="Domains you write to",
-                        unit="messages", sub=month, empty="No mail sent in 30 days."),
+                _ranked(mailstats.top(recent.recipients, few), title="People you write to",
+                        unit="messages", sub=month, empty="No mail sent in 30 days.",
+                        faces=True),
+                _ranked(mailstats.top(recent.recipient_domains, few),
+                        title="Domains you write to", unit="messages", sub=month,
+                        empty="No mail sent in 30 days.", faces=True),
             ]
         if pairs:
             blocks.append(("senders", "Senders", _block(
-                "senders", "Senders", _panels(*(_panel(item) for item in pairs))
+                "senders", "Senders", _panels(*(_panel(item) for item in pairs)), name="users"
             )))
 
     if recent is None:
@@ -3422,31 +3520,36 @@ def mail_blocks(
     # --- spam
     if recent.has_junk:
         share = recent.spam_share
-        lead = _sentence(
-            f"{_number(recent.total_spam)} caught in 30 days"
-            + (f", {share * 100:.0f}% of the mail that arrived." if share is not None else "."),
-            f"{_number(junk)} in Junk now, {_number(junk_unseen)} unread."
-            if junk is not None and junk_unseen is not None else "",
+        lead = _strip(
+            _fact(_ring(share, f"{share * 100:.0f}%" if share is not None else "-", tone="bad",
+                        size="sm"),
+                  _number(recent.total_spam), "spam, 30 days"),
+            _fact(_ico("shield-alert", "bad"), _number(junk), "in Junk now")
+            if junk is not None else "",
+            _fact(_ico("mail", "warn"), _number(junk_unseen), "unread in Junk")
+            if junk_unseen is not None else "",
         )
         tops = _panels(
-            _panel(_ranked(mailstats.top(recent.spam_senders), title="Top spam senders",
-                           unit="messages", sub=month, empty="No spam in 30 days.")),
-            _panel(_ranked(mailstats.top(recent.spam_domains), title="Top spam domains",
-                           unit="messages", sub=month, empty="No spam in 30 days.")),
+            _panel(_ranked(mailstats.top(recent.spam_senders, 6), title="Top spam senders",
+                           unit="messages", sub=month, empty="No spam in 30 days.",
+                           faces=True)),
+            _panel(_ranked(mailstats.top(recent.spam_domains, 6), title="Top spam domains",
+                           unit="messages", sub=month, empty="No spam in 30 days.",
+                           faces=True)),
         ) if people else ""
         spam = lead + tops
     else:
-        spam = '<p class="muted">No Junk folder found.</p>'
-    blocks.append(("spam", "Spam", _block("spam", "Spam", spam)))
+        spam = _empty("shield-alert", "No Junk folder found.")
+    blocks.append(("spam", "Spam", _block("spam", "Spam", spam, name="shield-alert")))
 
     # --- attachments
     files_in, files_out = recent.files_in, recent.files_out
-    lead = _sentence(
-        f"{_number(files_in.files)} files received in 30 days ({_size(files_in.bytes)}),"
-        f" in {_number(files_in.messages)} messages."
-        + (f" Largest: {_size(files_in.largest)}." if files_in.files else "")
-        if files_in.files else "No file received in 30 days.",
-        f"{_number(files_out.files)} files sent ({_size(files_out.bytes)})."
+    lead = _strip(
+        _fact(_ico("paperclip"), _number(files_in.files), "files received, 30 days"),
+        _fact(_ico("hard-drive"), _size(files_in.bytes), f"in {_number(files_in.messages)} messages")
+        if files_in.files else "",
+        _fact(_ico("file"), _size(files_in.largest), "largest") if files_in.files else "",
+        _fact(_ico("send"), _number(files_out.files), f"sent, {_size(files_out.bytes)}")
         if recent.has_sent and files_out.files else "",
     )
     kinds_in = files_in.by_kind()
@@ -3454,13 +3557,15 @@ def mail_blocks(
     files = _panels(
         _panel(_ranked([(kind, count) for kind, count, _ in kinds_in], title="Files received",
                        unit="files", sub=month, empty="None in 30 days.",
-                       notes=[_size(size) for _, _, size in kinds_in])) if kinds_in else "",
+                       notes=[_size(size) for _, _, size in kinds_in], icons=KIND_ICONS))
+        if kinds_in else "",
         _panel(_ranked([(kind, count) for kind, count, _ in kinds_out], title="Files sent",
                        unit="files", sub=month, empty="None in 30 days.",
-                       notes=[_size(size) for _, _, size in kinds_out]))
+                       notes=[_size(size) for _, _, size in kinds_out], icons=KIND_ICONS))
         if recent.has_sent and kinds_out else "",
     )
-    blocks.append(("files", "Attachments", _block("files", "Attachments", lead + files)))
+    blocks.append(("files", "Attachments", _block("files", "Attachments", lead + files,
+                                                  name="paperclip")))
     return blocks
 
 
@@ -3472,11 +3577,11 @@ def calendar_figures(stats: Any) -> str:
     """The four figures of a calendar account, or of several."""
     return "".join([
         _kpi("Next 7 days", _number(stats.next_7),
-             f"events, {_hours(stats.hours_next_7)} booked"),
-        _kpi("Next 30 days", _number(stats.next_30), "events"),
+             f"events, {_hours(stats.hours_next_7)} booked", name="calendar-clock"),
+        _kpi("Next 30 days", _number(stats.next_30), "events", name="calendar-days"),
         _kpi("Past 30 days", _number(stats.past_30),
-             f"events, {_hours(stats.hours_past_30)} booked"),
-        _kpi("Invitations to answer", _number(stats.invitations)),
+             f"events, {_hours(stats.hours_past_30)} booked", name="history"),
+        _kpi("Invitations to answer", _number(stats.invitations), name="users"),
     ])
 
 
@@ -3525,13 +3630,14 @@ def calendar_panels(stats: Any, *, now: float, people: bool = True) -> str:
     by_calendar = _ranked(
         mailstats.top(stats.by_calendar), title="Events by calendar", unit="events",
         sub="Past year", empty="No event in the past year.",
+        icons={name: "calendar" for name, _ in stats.by_calendar.items()},
     )
     met = _ranked(
-        mailstats.top(stats.people), title="People you meet most", unit="events",
-        sub="Past year", empty="No event with other people in the past year.",
+        mailstats.top(stats.people, 8), title="People you meet most", unit="events",
+        sub="Past year", empty="No event with other people in the past year.", faces=True,
     ) if people else ""
     unreadable = (
-        f'<p class="muted small-text">Could not be read: {esc(", ".join(stats.unreadable))}.</p>'
+        _notice(f"Could not be read: {', '.join(stats.unreadable)}.", "warn")
         if stats.unreadable else ""
     )
     return unreadable + _panels(
@@ -3574,13 +3680,14 @@ def mailbox_stats_page(
         trail = _to_connector(box["connection_id"], box["connector"])
         settings = (
             f'<a class="btn secondary" href="/mailboxes/edit?connection_id='
-            f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">Edit settings</a>'
+            f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
+            f'{icon("settings")}Edit settings</a>'
         )
         if box.get("sieve") or box.get("rules"):
             settings = (
                 f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
                 f'connection_id={esc(box["connection_id"])}&amp;account_id='
-                f'{esc(box["account_id"])}">Filters</a>{settings}</div>'
+                f'{esc(box["account_id"])}">{icon("filter")}Filters</a>{settings}</div>'
             )
     else:
         settings = ""
@@ -3589,26 +3696,35 @@ def mailbox_stats_page(
     recent = count.recent if good else None
     if good:
         change = box["change_7d"]
+        quota = (
+            _meter([("Used", count.used_kb, "accent"),
+                    ("Free", max(0, count.limit_kb - count.used_kb), "idle")],
+                   label="Storage", key=False, thin=True)
+            if count.used_kb is not None and count.limit_kb else ""
+        )
         kpis = [
             _kpi("Messages", _number(count.total),
                  f"{_signed(change)} in 7 days" if change is not None
-                 else _plural(count.folders, "folder")),
-            _kpi("Unread", _number(count.unseen), f"of {_number(count.inbox)} in the inbox"),
+                 else _plural(count.folders, "folder"), name="mails"),
+            _kpi("Unread", _number(count.unseen), f"of {_number(count.inbox)} in the inbox",
+                 name="mail"),
             _kpi("Received in 30 days", _number(recent.total_received), (
                 f"{recent.spam_share * 100:.0f}% spam" if recent.spam_share is not None else ""
-            )) if recent is not None else "",
+            ), name="inbox") if recent is not None else "",
             _kpi(
                 "Storage",
                 _size(count.used_kb * 1024) if count.used_kb is not None else "Not reported",
                 f"of {_size(count.limit_kb * 1024)}"
                 if count.used_kb is not None and count.limit_kb else "",
+                name="hard-drive", extra=quota,
             ),
         ]
     else:
         state = "Counting" if box["counting"] else ("Failed" if count else "Not counted")
         change = box["change_7d"]
         kpis = [_kpi("Messages", state, count.error if count else (
-            f"{_signed(change)} in 7 days" if change is not None else ""))]
+            f"{_signed(change)} in 7 days" if change is not None else ""), name="mails",
+            alert=bool(count and count.error))]
     if recent is None:
         if box["counting"]:
             reading = "Reading the last 30 days on the mail server."
@@ -3625,7 +3741,7 @@ def mailbox_stats_page(
     if count is not None and count.days_error and days is None:
         waiting = f"The dates of the messages could not all be read: {count.days_error}."
     elif box["counting"]:
-        waiting = "Reading the date of every message. The curve shows once they are all in."
+        waiting = "Reading the date of every message."
     else:
         waiting = "The dates of the messages have not been read yet."
     curve = _growth_chart(days, now, title="Messages in this mailbox", waiting=waiting)
@@ -3641,27 +3757,27 @@ def mailbox_stats_page(
         senders=box.get("indexed_senders") if index else None, state=reading,
     )
     if index is None and box["indexed"]:
-        index_note = ('<p class="muted small-text">The full-text index has not read this '
-                      "mailbox yet.</p>")
+        index_note = _notice("The index has not read this mailbox yet.", "info")
     elif index is None and current == "admin":
-        index_note = '<p class="muted small-text">The full-text index is off for this mailbox.</p>'
+        index_note = _notice("The index is off for this mailbox.", "info")
     elif index is None:
-        index_note = ('<p class="muted small-text">Turn on <strong>Index this mailbox</strong> '
-                      "in its settings to see its mail by month and by folder.</p>")
+        index_note = _notice("Index this mailbox in its settings to see its mail by month "
+                             "and by folder.", "info")
     else:
         index_note = ""
     poll = (
         f'<p class="status status-busy" role="status" '
         f'data-poll="{"/admin/counts" if current == "admin" else "/stats/pending"}">'
-        "Reading this mailbox on its server. This page reloads when it is done.</p>"
+        "Reading this mailbox.</p>"
         if box["counting"] and recent is None
         else ""
     )
     jump = _jump([(label, ident) for ident, label, _ in blocks]) if len(blocks) > 2 else ""
     body = f"""
-{_header(box["address"], settings, trail=trail)}
-<p class="lead">{access_badge(box["read_only"], box.get("drafts_only", False))} Connector {esc(box["connector"])},
-  server <span class="mono">{esc(box["imap_host"])}</span>.</p>
+{_header(box["address"], settings, trail=trail, face=box["address"])}
+<div class="chips page-chips">{access_badge(box["read_only"], box.get("drafts_only", False))}
+  {_chip(esc(box["connector"]), "plug", title="Connector")}
+  {_chip(f'<span class="mono">{esc(box["imap_host"])}</span>', "server", title="Mail server")}</div>
 {poll}
 <dl class="figures" aria-label="Key figures">{"".join(kpis)}</dl>
 {jump}
@@ -3682,13 +3798,14 @@ def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
         state = "The calendars have not been read yet."
     poll = (
         '<p class="status status-busy" role="status" data-poll="/stats/pending">'
-        "Reading the calendars. This page reloads when they are in.</p>"
+        "Reading the calendars.</p>"
         if stats is None and view["counting"]
         else ""
     )
     settings = (
         f'<a class="btn secondary" href="/calendars/edit?connection_id='
-        f'{esc(view["connection_id"])}&amp;calendar_id={esc(view["calendar_id"])}">Edit settings</a>'
+        f'{esc(view["connection_id"])}&amp;calendar_id={esc(view["calendar_id"])}">'
+        f'{icon("settings")}Edit settings</a>'
         if view.get("calendar_id") else ""
     )
     trail = _to_connector(view.get("connection_id", ""), view["connector"])
@@ -3696,12 +3813,14 @@ def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
         f'<dl class="figures" aria-label="Key figures">{calendar_figures(stats)}</dl>'
         + calendar_panels(stats, now=now)
         if stats is not None
-        else f'<p class="muted">{esc(state)}</p>'
+        else _empty("calendar", state)
     )
     body = f"""
-{_header(view["address"], settings, trail=trail)}
-<p class="lead">{calendar_badge(view["read_only"])} Connector {esc(view["connector"])},
-  server <span class="mono">{esc(view["url"])}</span>, time zone {esc(view["timezone"])}.</p>
+{_header(view["address"], settings, trail=trail, face=view["address"])}
+<div class="chips page-chips">{calendar_badge(view["read_only"])}
+  {_chip(esc(view["connector"]), "plug", title="Connector")}
+  {_chip(f'<span class="mono">{esc(view["url"])}</span>', "server", title="Calendar server")}
+  {_chip(esc(view["timezone"]), "globe", title="Time zone")}</div>
 {poll}
 {content}
 """

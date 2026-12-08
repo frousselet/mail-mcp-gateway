@@ -72,7 +72,7 @@ async def test_the_owner_sees_every_user(client, gateway):
     assert "<h1>Administration</h1>" in page.text
     assert "owner@example.test" in page.text and "bob@example.test" in page.text
     assert f'href="/admin/users/{gateway.bob}"' in page.text
-    assert 'href="/admin" aria-current="page">Admin</a>' in page.text
+    assert 'href="/admin" aria-current="page">' in page.text
     assert "Sign-up" in page.text and "Closed" in page.text
 
 
@@ -171,7 +171,7 @@ async def test_messages_are_counted_on_the_server(client, gateway, account, imap
 
     page = await client.get(f"/admin/users/{gateway.bob}")
     # INBOX 3 + Sent 1; All Mail and Starred left out.
-    assert '<dt>Messages</dt><dd class="figure-value">4</dd>' in page.text
+    assert 'Messages</div><div class="stat-value">4</div>' in page.text
     assert "2 unread" in page.text
     assert "5 folders" in page.text
     overview = await client.get("/admin")
@@ -186,7 +186,7 @@ async def test_a_mailbox_that_cannot_be_reached_says_why(client, gateway, accoun
     await web.COUNTER.wait()
     page = await client.get(f"/admin/users/{gateway.bob}")
     assert page.status_code == 200
-    assert "Failed" in page.text
+    assert "Not read" in page.text  # the reason is in its tooltip
 
 
 async def test_counting_again_is_forced(client, gateway, account, imap_server):
@@ -194,7 +194,7 @@ async def test_counting_again_is_forced(client, gateway, account, imap_server):
     await client.get("/admin")
     await web.COUNTER.wait()
     before = await client.get(f"/admin/users/{gateway.owner}")
-    assert '<dt>Messages</dt><dd class="figure-value">3</dd>' in before.text
+    assert 'Messages</div><div class="stat-value">3</div>' in before.text
     imap_server.state.folders["INBOX"].add(
         _message(4, "New", "a@example.test", "ada@example.test",
                  "Mon, 21 Sep 2026 12:00:00 +0000", "new")
@@ -206,7 +206,7 @@ async def test_counting_again_is_forced(client, gateway, account, imap_server):
     assert response.headers["location"] == "/admin?notice=counting"
     await web.COUNTER.wait()
     page = await client.get(f"/admin/users/{gateway.owner}")
-    assert '<dt>Messages</dt><dd class="figure-value">4</dd>' in page.text
+    assert 'Messages</div><div class="stat-value">4</div>' in page.text
 
 
 async def test_the_counter_keeps_a_count_for_an_hour_and_drops_it_when_the_server_changes(
@@ -237,10 +237,10 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
         await asyncio.sleep(0.05)
     page = await client.get("/admin")
     assert "Full-text index" in page.text
-    assert "Up to date: 3 messages in 1 mailbox." in page.text
+    assert '<strong>3</strong><span>messages indexed</span>' in page.text
+    assert ui._badge("Up to date", "good") in page.text
     assert account.address in page.text
-    assert "All 3" in page.text  # the text read in full
-    assert "Messages indexed" in page.text
+    assert "Text: all 3" in page.text  # the text read in full
     assert "Not written yet" in page.text  # no file for an in-memory index
     assert "data-refresh" not in page.text  # nothing left to read: no updates
 
@@ -248,12 +248,25 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
     # form token in their form.
     part = await client.get("/admin/indexes")
     assert part.status_code == 200
-    assert part.text.startswith('<div id="indexes">')
-    assert "Up to date: 3 messages in 1 mailbox." in part.text
+    assert part.text.startswith('<div id="indexes" class="bento">')
+    assert '<strong>3</strong><span>messages indexed</span>' in part.text
     assert re.search(r'action="/admin/index/round"><input type="hidden" name="csrf"', part.text)
 
     response = await client.post("/admin/index/round", data={})
     assert response.headers["location"] == "/admin?notice=index_round"
+
+
+def _heading(html: str, tag: str, text: str, *, ident: str = "") -> bool:
+    """A heading that reads ``text``, whatever icon or avatar comes before it."""
+    opening = f'<{tag} id="{ident}">' if ident else f"<{tag}>"
+    pattern = re.escape(opening) + r"(?:(?!</" + tag + r">).)*?" + re.escape(text) + f"</{tag}>"
+    return re.search(pattern, html, re.S) is not None
+
+
+def _bare(html: str) -> str:
+    """The page without its icons."""
+    html = re.sub(r'<span class="ico[^"]*">\s*<svg.*?</svg>\s*</span>', "", html, flags=re.S)
+    return re.sub(r"<svg.*?</svg>", "", html, flags=re.S)
 
 
 def _box(**changes):
@@ -294,34 +307,37 @@ def test_the_index_section_shows_how_far_each_step_has_read():
     ])
     assert admin.index_busy(view)
     html = ui.index_sections(view, time.time(), busy=True)
-    # What is left, in one place.
-    assert ("1 mailbox waiting for their first round. 2,800 messages left to read in "
-            "1 mailbox. 2,100 messages left to read by meaning.") in html
+    # How far each mailbox has read, and the one not started yet.
+    assert "1,700" in html and "messages indexed" in html
+    assert "Waiting for its first round." in html
     assert ui._badge("Reading", "attn") in html
     # Each mailbox, each step: the text, then the meaning.
-    assert "1,200 of 4,000, 30%" in html and '<span class="bar w30">' in html
-    assert "900 of 3,000, 30%" in html
-    assert "All 500" in html
+    assert 'title="Text: 1,200 of 4,000, 30%"' in html and 'aria-label="Text: 30%"' in html
+    assert 'title="Meaning: 900 of 3,000, 30%"' in html
+    assert 'title="Text: all 500"' in html
     assert "Attachments and OCR, 7 folders" in html
     assert "Attachments, 7 folders" in html
-    assert '<span class="label">By meaning</span><span class="muted">Off</span>' in html
+    assert 'aria-label="Meaning: Off"' in html
     assert "Waiting for its first round." in html
     # While reading, the sections come again every 10 seconds.
-    assert '<div id="indexes" data-refresh="/admin/indexes">' in html
+    assert '<div id="indexes" class="bento" data-refresh="/admin/indexes">' in html
     assert "Updates by itself every 10 seconds while reading." in html
 
     done = _view([_box(vectors=(3000, 3000),
                        status={"messages": 4000, "backlog": 0, "synced_at": 0, "error": ""})])
     assert not admin.index_busy(done)
     html = ui.index_sections(done, time.time(), busy=False)
-    assert "Up to date: 4,000 messages in 1 mailbox." in html
-    assert "All 4,000" in html and "All 3,000" in html
+    assert '<strong>4,000</strong><span>messages indexed</span>' in html
+    assert ui._badge("Up to date", "good") in html
+    assert "Text: all 4,000" in html and "Meaning: all 3,000" in html
     assert "data-refresh" not in html and "Updates by itself" not in html
 
     stopped = _view([_box()], meaning={"enabled": True, "available": False, "problem": "x"})
-    assert ui._badge("Stopped", "bad") in ui.index_sections(stopped, time.time(), busy=True)
+    assert "<strong>Stopped</strong><span>x</span>" in ui.index_sections(
+        stopped, time.time(), busy=True
+    )
     # Never 100% before the end.
-    assert "9,999 of 10,000, 99%" in ui._progress(9999, 10000)
+    assert "Text: 9,999 of 10,000, 99%" in ui._reading_gauge("Text", (9999, 10000))
 
 
 def test_the_calendar_index_has_its_own_section():
@@ -340,9 +356,7 @@ def test_the_calendar_index_has_its_own_section():
     assert admin.index_busy(view)  # a calendar still reading
     html = ui.index_sections(view, time.time(), busy=True)
     assert '<h2 id="calendar-index">Calendar index</h2>' in html
-    assert ("1 calendar account waiting for their first round. 5 events and tasks left "
-            "to read by meaning.") in html
-    assert "12 events, 3 tasks" in html and "10 of 15, 66%" in html
+    assert "12 events" in html and "3 tasks" in html and "66%" in html
     assert "work@caldav.test" in html and "Waiting for its first round." in html
     assert ui.index_sections(_view([]), time.time(), busy=False).count("<section") == 1
 
@@ -406,18 +420,16 @@ def test_the_index_view_reads_each_step_and_each_calendar():
     assert view["files"] == {"mailboxes": 1, "files": 12, "failed": 1, "ocr_mailboxes": 1,
                              "ocr": 7, "ocr_blank": 2, "ocr_failed": 1}
     page = ui._index_section(view, time.time())
-    assert '<th scope="col">Files</th>' in page
-    assert "12 read, 1 failed" in page
-    assert "OCR: 7 with text, 2 without, 1 failed, 5 messages left" in page
-    assert "Counted on 9 of 10 messages: the others were read before the counts began." in page
-    assert "<dt>Pictures and scans (OCR)</dt><dd>7 with text, 2 without, 1 failed</dd>" in page
+    assert "files read, 1 failed" in page and "scans with text" in page
+    # The details are in the tooltip of the mailbox's files.
+    assert ("12 read, 1 failed. OCR: 7 with text, 2 without, 1 failed, 5 messages left. "
+            "Counted on 9 of 10 messages: the others were read before the counts began.") in page
 
     plain = SimpleNamespace(**{**vars(account), "index_attachments": False, "index_ocr": False})
     view = admin.index_view(Index(), None, [(plain, "o@x.test")], semantic)
     assert view["mailboxes"][0]["files"] is None and view["files"]["mailboxes"] == 0
     page = ui._index_section(view, time.time())
-    assert '<span class="label">Files</span><span class="muted">Off</span>' in page
-    assert "Attached files" not in page and "(OCR)</dt>" not in page
+    assert "Messages only" in page and "files read" not in page and "scans with text" not in page
 
 
 # --- managing users -----------------------------------------------------------
@@ -463,7 +475,7 @@ async def test_delete_a_user_and_everything_they_set_up(client, gateway, account
 
 async def test_the_owner_cannot_be_deleted(client, gateway):
     page = await client.get(f"/admin/users/{gateway.owner}")
-    assert "cannot be deleted" in page.text
+    assert "Sign out everywhere" in page.text
     assert f"/admin/users/{gateway.owner}/delete" not in page.text
     response = await client.post(
         f"/admin/users/{gateway.owner}/delete", data={"confirm": "yes"}
@@ -536,7 +548,8 @@ async def test_create_a_user_who_then_creates_their_passkey(client, gateway, mon
     # The link is shown once: it is in no URL and the store keeps its hash only.
     again = await client.get(f"/admin/users/{user_id}")
     assert token not in again.text
-    assert "Invited" in again.text and "Create a new link" in again.text
+    assert "Invited" in again.text and "New link</button>" in again.text
+    assert f'action="/admin/users/{user_id}/invite"' in again.text
     assert token not in str(store.get_user(user_id))
 
     # Sign-up is closed and needs a code, yet the link is enough.
@@ -651,7 +664,8 @@ async def test_an_administrator_cannot_demote_or_delete_themselves(client, gatew
     await client.post(f"/admin/users/{gateway.bob}/edit", data={"email": "bob@example.test"})
     assert store.is_admin(gateway.bob)
     page = await client.get(f"/admin/users/{gateway.bob}")
-    assert "You cannot delete your own account" in page.text
+    assert "Sign out everywhere" in page.text
+    assert f"/admin/users/{gateway.bob}/delete" not in page.text
     await client.post(f"/admin/users/{gateway.bob}/delete", data={"confirm": "yes"})
     assert store.get_user(gateway.bob) is not None
     # Nor the owner; another user, yes.
@@ -797,7 +811,7 @@ async def test_the_mailbox_page(client, gateway, account, tmp_path, monkeypatch)
 
     page = await client.get(f"/admin/mailboxes/{account_id}")
     assert page.status_code == 200
-    assert f"<h1>{account.address}</h1>" in page.text
+    assert _heading(page.text, "h1", account.address)
     assert "Messages in this mailbox" in page.text
     assert "Reading the date of every message" in page.text
     assert "+35" in page.text  # the change over 7 days, from the daily counts
@@ -808,7 +822,8 @@ async def test_the_mailbox_page(client, gateway, account, tmp_path, monkeypatch)
     assert "Mail received per month" in page.text
     assert "When mail arrives" in page.text
     assert "Where your mail is" in page.text and "Inbox" in page.text
-    assert "See the numbers" not in page.text and "<details" not in page.text
+    assert "See the numbers" not in page.text
+    assert not re.search(r'<details(?! class="who user-menu")', page.text)
     assert f'href="/admin/users/{gateway.bob}"' in page.text
 
     listed = await client.get(f"/admin/users/{gateway.bob}")
@@ -824,7 +839,7 @@ async def test_a_mailbox_without_a_curve_or_index_says_so(client, gateway, accou
     page = await client.get(f"/admin/mailboxes/{account_id}")
     assert "The dates of the messages have not been read yet." in page.text
     assert 'class="c-line"' not in page.text
-    assert "The full-text index is off for this mailbox." in page.text
+    assert "The index is off for this mailbox." in page.text
 
 
 async def test_an_unknown_mailbox_leads_back_to_the_admin_page(client):
@@ -852,25 +867,25 @@ async def test_each_user_sees_the_page_of_their_own_mailboxes(
 
     listed = await client.get("/connectors")
     link = f"/mailboxes/stats?connection_id={bobs_connector}&amp;account_id={bobs_box}"
-    assert f'href="{link}">Statistics</a>' in listed.text
+    assert f'href="{link}" title="Statistics">' in listed.text
 
     page = await client.get(
         "/mailboxes/stats", params={"connection_id": bobs_connector, "account_id": bobs_box}
     )
     assert page.status_code == 200
-    assert f"<h1>{account.address}</h1>" in page.text
+    assert _heading(page.text, "h1", account.address)
     await web.COUNTER.wait()
     page = await client.get(
         "/mailboxes/stats", params={"connection_id": bobs_connector, "account_id": bobs_box}
     )
     assert 'class="c-line"' in page.text
     assert 'href="/connectors" aria-current="page"' in page.text
-    assert "Turn on <strong>Index this mailbox</strong>" in page.text
+    assert "Index this mailbox in its settings" in page.text
     assert "/admin" not in page.text  # no way into the admin pages from here
     # The way back to its connector, and to its settings.
     assert f'<a href="/connectors#c-{bobs_connector}">' in page.text
     assert (f'href="/mailboxes/edit?connection_id={bobs_connector}&amp;account_id={bobs_box}">'
-            "Edit settings</a>") in page.text
+            in page.text and "Edit settings</a>" in page.text)
 
     # Somebody else's mailbox: not shown, whatever the ids.
     for connection_id, account_id in ((owners_connector, owners_box),
@@ -946,7 +961,7 @@ async def test_your_mailbox_page_shows_the_month_and_who_writes(
     assert "data-poll" not in page.text
     assert "Last 30 days" in page.text and "Mail received per day" in page.text
     assert "Received in 30 days" in page.text
-    assert '<h2 id="files">Attachments</h2>' in page.text
+    assert _heading(page.text, "h2", "Attachments", ident="files")
     assert "No Junk folder found." in page.text
     assert "Top senders" in page.text and "carol@example.test" in page.text
     assert "When mail arrives" in page.text  # not indexed: the month gives the hours
@@ -965,7 +980,7 @@ async def test_an_administrator_does_not_see_who_writes_to_someone_else(
     await client.get(f"/admin/mailboxes/{account_id}")
     await web.COUNTER.wait()
     page = await client.get(f"/admin/mailboxes/{account_id}")
-    assert '<h2 id="spam">Spam</h2>' in page.text and "in Junk now" in page.text
+    assert _heading(page.text, "h2", "Spam", ident="spam") and "in Junk now" in page.text
     assert "Top senders" not in page.text and "Top spam senders" not in page.text
     assert "carol@example.test" not in page.text
 
@@ -976,7 +991,7 @@ async def test_your_calendar_page(client, gateway, calendars):
     listed = await client.get("/connectors")
     link = (f"/calendars/stats?connection_id={connection.connection_id}"
             f"&amp;calendar_id={calendar_id}")
-    assert f'href="{link}">Statistics</a>' in listed.text
+    assert f'href="{link}" title="Statistics">' in listed.text
 
     params = {"connection_id": connection.connection_id, "calendar_id": calendar_id}
     first = await client.get("/calendars/stats", params=params)
@@ -989,7 +1004,7 @@ async def test_your_calendar_page(client, gateway, calendars):
     assert "Europe/Paris" in page.text
     assert f'<a href="/connectors#c-{connection.connection_id}">Cal</a>' in page.text
     assert (f'href="/calendars/edit?connection_id={connection.connection_id}'
-            f'&amp;calendar_id={calendar_id}">Edit settings</a>') in page.text
+            f'&amp;calendar_id={calendar_id}">') in page.text and "Edit settings</a>" in page.text
 
     gateway.signed_in["uid"] = gateway.bob  # somebody else's calendar: not shown
     other = await client.get("/calendars/stats", params=params)
@@ -1012,18 +1027,18 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     page = await client.get("/")
     assert "data-poll" not in page.text
     # The overview: four figures each, and the way to the rest.
-    assert '<h2 id="mail">Your mail</h2>' in page.text
-    assert '<h2 id="calendars">Your calendars</h2>' in page.text
+    assert _heading(page.text, "h2", "Your mail", ident="mail")
+    assert _heading(page.text, "h2", "Your calendars", ident="calendars")
     # The same server twice: its 4 messages count for each mailbox.
-    assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in page.text
+    assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in _bare(page.text)
     assert '<nav class="tabs" aria-label="Dashboard">' in page.text
-    assert '<a href="/?view=mail">Mail</a>' in page.text
-    assert '<a href="/?view=calendars">Calendars</a>' in page.text
+    assert '<a href="/?view=mail">Mail</a>' in _bare(page.text)
+    assert '<a href="/?view=calendars">Calendars</a>' in _bare(page.text)
     assert "Hours booked per week" not in page.text
 
     mail = await client.get("/", params={"view": "mail"})
-    assert '<a href="/?view=mail" aria-current="page">Mail</a>' in mail.text
-    assert "<h1>Your mail</h1>" in mail.text and "2 mailboxes added up" in mail.text
+    assert '<a href="/?view=mail" aria-current="page">Mail</a>' in _bare(mail.text)
+    assert _heading(mail.text, "h1", "Your mail") and "2 mailboxes" in mail.text
     # The curve, from the date of each message of both mailboxes: it ends on 8.
     assert "Messages in your mailboxes" in mail.text and 'class="c-line"' in mail.text
     assert "to 8 on" in mail.text
@@ -1033,11 +1048,11 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     assert '<a href="#volume">Volume</a><a href="#senders">Senders</a>' in mail.text
 
     agenda = await client.get("/", params={"view": "calendars"})
-    assert "<h1>Your calendars</h1>" in agenda.text
+    assert _heading(agenda.text, "h1", "Your calendars")
     assert "Hours booked per week" in agenda.text
 
     # An unknown view is the overview.
-    assert "<h1>Your mail</h1>" not in (await client.get("/", params={"view": "x"})).text
+    assert not _heading((await client.get("/", params={"view": "x"})).text, "h1", "Your mail")
 
 
 async def test_reading_progress_is_for_signed_in_users(client, gateway):

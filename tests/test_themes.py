@@ -222,7 +222,8 @@ def test_the_cloud_sizes_each_theme_by_its_messages_the_biggest_in_the_middle():
     # The biggest in the middle, the others to each side in turn.
     order = [html.index(f'title="{label}:') for label in labels]
     assert sorted(range(5), key=lambda i: order[i]) == [3, 1, 0, 2, 4]
-    assert "The bigger the name, the more messages." in html
+    # No legend: the size says it, the count is in each name's tooltip.
+    assert 'class="legend"' not in html
     assert "<table" not in html
     assert charts.theme_cloud([], [], title="t", sub="s", total=0) == ""
     assert charts.theme_cloud(["a"], [0], title="t", sub="s", total=0) == ""

@@ -65,4 +65,5 @@ ignore = [
 # These hold CSS/JS/HTML templates; rewrapping them hurts more than it helps.
 "src/mail_mcp/assets.py" = ["E501"]
 "src/mail_mcp/ui.py" = ["E501"]
+"src/mail_mcp/icons.py" = ["E501"]  # SVG paths, as drawn
 "tests/*" = ["E501"]

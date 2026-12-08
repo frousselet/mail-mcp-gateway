@@ -56,7 +56,7 @@ async def _new_connector(client, label="With calendars") -> str:
     response = await client.post("/connections/new", data={"label": label})
     assert response.status_code == 303
     return re.search(
-        r"/connections/([^/]+)/credentials", response.headers["location"]
+        r"/connections/([^/?]+)\?step=2$", response.headers["location"]
     ).group(1)
 
 
@@ -202,7 +202,7 @@ async def test_the_account_page_lists_passkeys_and_refuses_to_remove_the_last(cl
     page = await client.get("/account")
     assert page.status_code == 200
     assert "cred-one"[:12] in page.text
-    assert "only passkey" in page.text
+    assert "Only one passkey" in page.text
 
     removed = await client.post(
         "/account/passkeys/delete", data={"credential_id": "cred-one"}

@@ -5,14 +5,17 @@
 
 - ``/register`` / ``/login``      passwordless accounts (WebAuthn passkeys)
 - ``/``                           the signed-in user's connectors
+- ``/connectors/new``             name a new connector (step 1 of 3)
 - ``/connections/new``            create a connector (one MCP connection)
-- ``/logs``                       every tool call the connectors served
+- ``/logs``                       every tool call the connectors served, live
+- ``/logs/feed``                  the calls since the page last asked (JSON)
 - ``/connections/{id}``           attach a mailbox to a connector
 - ``/connections/{id}/calendar``  attach a CalDAV calendar account
 - ``/account``                    the signed-in user's passkeys
 - ``/discover`` / ``/test``       look up provider settings, probe IMAP+SMTP
 - ``/assets/app.css`` ``.js``     the stylesheet and script, so no HTML is inline
 - ``/assets/fonts/<name>``        the two typefaces the stylesheet loads
+- ``/favicon.svg`` ``.ico``       the favicon, and ``/apple-touch-icon.png``
 - ``/mcp/{id}``                   one connector's OAuth-protected MCP endpoint
 - ``/mcp``                        the shared one, kept for connectors added before
 - ``/authorize`` ``/token`` ``/.well-known/oauth-*``   the OAuth 2.1 server
@@ -80,6 +83,7 @@ from mail_mcp import (
     calstats,
     discovery,
     growth,
+    health,
     mailstats,
     server,
     smtp_client,
@@ -890,6 +894,7 @@ async def home(request: Request) -> Response:
             open_registration=_signup_open_to_anyone(_store()),
             notice=NOTICES.get(request.query_params.get("notice", ""), ""),
             figures=_personal_figures(_uid(request) or ""),
+            services=_health_view(_uid(request) or ""),
             zone=_zone(),
             view=request.query_params.get("view", "")
             if request.query_params.get("view") in ("mail", "calendars") else "",
@@ -1022,6 +1027,14 @@ async def connectors(request: Request) -> Response:
     return await _dashboard(request)
 
 
+@mcp.custom_route("/connectors/new", methods=["GET"])
+async def connector_new_form(request: Request) -> Response:
+    """Step 1 of a new connector: its name. Then a mailbox, then what to paste."""
+    if not _uid(request):
+        return RedirectResponse("/login", status_code=303)
+    return HTMLResponse(ui.new_connector_page(request.session.get("email", "")))
+
+
 @mcp.custom_route("/connections/new", methods=["POST"])
 async def connection_new(request: Request) -> Response:
     uid = _uid(request)
@@ -1038,14 +1051,17 @@ async def connection_new(request: Request) -> Response:
     # is signed in already has one.
     label = str(form.get("label", "")).strip()
     if not label:
-        return await _dashboard(request, error="Give the connector a name.")
+        return HTMLResponse(
+            ui.new_connector_page(
+                request.session.get("email", ""), error="Give the connector a name."
+            ),
+            status_code=400,
+        )
 
     connection = await store.create_connection(owner_id=uid, label=label)
     logger.info("User %s created connector %s (%r)", uid, connection.connection_id, label)
-    request.session[_SHOW_SECRET] = connection.connection_id
-    return RedirectResponse(
-        f"/connections/{connection.connection_id}/credentials?fresh=1", status_code=303
-    )
+    _allow_secret_once(request, connection.connection_id)
+    return RedirectResponse(f"/connections/{connection.connection_id}?step=2", status_code=303)
 
 
 def _owned_connection(uid: str, connection_id: str):
@@ -1103,10 +1119,21 @@ async def connection_rename(request: Request) -> Response:
 _SHOW_SECRET = "show_secret"
 _REAUTH_AT = "reauth_at"
 REAUTH_SECONDS = 300
+# A new connector's secret waits this long for its last step: long enough to
+# attach a mailbox (or to skip it) first.
+SHOW_SECRET_SECONDS = 1800
+
+
+def _allow_secret_once(request: Request, connection_id: str) -> None:
+    request.session[_SHOW_SECRET] = {"id": connection_id, "at": time.time()}
 
 
 def _may_see_secret(request: Request, connection_id: str) -> bool:
-    if request.session.get(_SHOW_SECRET) == connection_id:
+    allowed = request.session.get(_SHOW_SECRET)
+    if isinstance(allowed, dict):
+        fresh = 0 <= time.time() - float(allowed.get("at", 0)) < SHOW_SECRET_SECONDS
+        allowed = allowed.get("id") if fresh else None
+    if allowed == connection_id:
         request.session.pop(_SHOW_SECRET, None)  # once
         return True
     confirmed = request.session.get(_REAUTH_AT, 0)
@@ -1288,7 +1315,7 @@ async def connection_rotate(request: Request) -> Response:
     existing = store.get_connection(connection_id)
     if existing is not None:
         _forget(existing.client_id)
-    request.session[_SHOW_SECRET] = connection_id
+    _allow_secret_once(request, connection_id)
     return RedirectResponse(
         f"/connections/{connection_id}/credentials", status_code=303
     )
@@ -1308,7 +1335,8 @@ async def connection_detail(request: Request) -> Response:
         ui.mailbox_form_page(
             _connection_view(
                 connection, _base_url(request), email=request.session.get("email", "")
-            )
+            ),
+            wizard=request.query_params.get("step") == "2",
         )
     )
 
@@ -1396,12 +1424,14 @@ async def mailbox_add(request: Request) -> Response:
     # Everything but the password is handed back, so a wrong app password costs
     # one field, not the whole form (WCAG 3.3.7).
     typed = {key: value for key, value in form.items() if key != "secret"}
+    wizard = str(form.get("wizard", "")) == "1"
     account = _account_from_form(form)
     try:
         account.validate()
     except AccountConfigError as e:
         return HTMLResponse(
-            ui.mailbox_form_page(view, error=str(e), values=typed), status_code=400
+            ui.mailbox_form_page(view, error=str(e), values=typed, wizard=wizard),
+            status_code=400,
         )
 
     probe = await _probe(account)
@@ -1411,6 +1441,7 @@ async def mailbox_add(request: Request) -> Response:
                 view,
                 error=f"{probe['message']} The mailbox was not saved.",
                 values=typed,
+                wizard=wizard,
             ),
             status_code=400,
         )
@@ -1421,6 +1452,9 @@ async def mailbox_add(request: Request) -> Response:
         return await _dashboard(request, error="Could not attach that mailbox.")
     logger.info("User %s attached %s to %s", uid, account.address, connection_id)
     _reindex()
+    if wizard:
+        return RedirectResponse(f"/connections/{connection_id}/credentials?fresh=1",
+                                status_code=303)
     return _redirect("/connectors", "mailbox_added")
 
 
@@ -1718,6 +1752,7 @@ async def mailbox_update(request: Request) -> Response:
         return await _dashboard(request, error="That mailbox is no longer there.")
     logger.info("User %s updated %s on %s", uid, account.address, connection.connection_id)
     _reindex()
+    HEALTH.forget(account.account_id)
     return _redirect("/connectors", "mailbox_updated")
 
 
@@ -2111,6 +2146,7 @@ async def calendar_update(request: Request) -> Response:
     logger.info(
         "User %s updated calendar %s on %s", uid, calendar.address, connection.connection_id
     )
+    HEALTH.forget(calendar.account_id)
     _recalendar()
     return _redirect("/connectors", "calendar_updated")
 
@@ -2343,6 +2379,7 @@ async def contacts_update(request: Request) -> Response:
     if saved is None:
         return await _dashboard(request, error="That address book is no longer there.")
     logger.info("User %s updated address book %s", uid, book.address)
+    HEALTH.forget(book.account_id)
     return _redirect("/connectors", "contacts_updated")
 
 
@@ -2492,27 +2529,140 @@ def _entry_view(entry) -> dict[str, Any]:
     }
 
 
+_FILTERS = ("q", "connection_id", "account", "tool", "status")
+LIVE_WAIT = 25.0  # seconds a request for new calls waits before answering "none"
+LIVE_STEP = 0.5
+
+
+def _log_filters(params) -> dict[str, str]:
+    return {key: params.get(key, "").strip()[:200] for key in _FILTERS}
+
+
+def _log_limit(params, default: int = 100) -> int:
+    try:
+        return max(1, min(1000, int(params.get("limit", str(default)))))
+    except ValueError:
+        return default
+
+
+def _filtered(entries, filters: dict[str, str], *, limit: int | None, before=None):
+    return activity.select(
+        entries,
+        connection_id=filters["connection_id"] or None,
+        account=filters["account"] or None,
+        tool=filters["tool"] or None,
+        status=filters["status"] or None,
+        words=filters["q"] or None,
+        before=before,
+        limit=limit,
+    )
+
+
+def _connection_choices(uid: str) -> list[tuple[str, str]]:
+    store = _store()
+    return [
+        (connection.connection_id, connection.label or connection.connection_id)
+        for connection in (store.list_connections(owner_id=uid) if store else [])
+    ]
+
+
 @mcp.custom_route("/logs", methods=["GET"])
 async def logs(request: Request) -> Response:
-    """Everything the agents did, scoped to the signed-in user's connectors."""
+    """Everything the agents did, scoped to the signed-in user's connectors:
+    live (the default), or as statistics over a period (``view=stats``)."""
     uid = _uid(request)
     if not uid:
         return RedirectResponse("/login", status_code=303)
-
     params = request.query_params
-    try:
-        limit = max(1, min(1000, int(params.get("limit", "100"))))
-    except ValueError:
-        limit = 100
-    filters = {
-        key: params.get(key, "").strip()
-        for key in ("connection_id", "account", "tool", "status")
-    }
+    if params.get("view") == "stats" or "period" in params or "since" in params:
+        return await _log_statistics(request, uid)
 
+    limit = _log_limit(params)
+    filters = _log_filters(params)
+    everything, cursor = await asyncio.to_thread(server.ACTIVITY.snapshot, owner_id=uid)
+    shown = _filtered(everything, filters, limit=limit + 1)
+    stats = activity.stats_of(everything)
+    return HTMLResponse(
+        ui.live_log_page(
+            request.session.get("email", ""),
+            [_entry_view(entry) for entry in shown[:limit]],
+            connections=_connection_choices(uid),
+            tools=stats["tools"],
+            accounts=stats["accounts"],
+            filters=filters,
+            limit=limit,
+            cursor=cursor,
+            more=len(shown) > limit,
+            last_24h=stats["last_24h"],
+            recorded=stats["total"],
+        )
+    )
+
+
+@mcp.custom_route("/logs/feed", methods=["GET"])
+async def logs_feed(request: Request) -> Response:
+    """The live log's calls, as rows for the page to insert.
+
+    - ``cursor`` (and ``wait=1``): the calls written since; the answer waits
+      up to :data:`LIVE_WAIT` seconds for one to arrive. ``reset`` means the
+      file was rewritten: ask again without a cursor.
+    - ``before`` (a time): older calls, for "Older calls".
+    - neither: the newest calls, after a change of filters.
+    """
+    uid = _uid(request)
+    if not uid:
+        return JSONResponse({"error": "sign in first"}, status_code=401)
+    params = request.query_params
+    filters = _log_filters(params)
+    limit = _log_limit(params)
+    log = server.ACTIVITY
+    cursor = params.get("cursor", "")
+    headers = {"Cache-Control": "no-store"}
+
+    def rows(entries) -> str:
+        return ui.call_rows([_entry_view(entry) for entry in entries])
+
+    if cursor:
+        if params.get("wait") == "1":
+            waited = 0.0
+            while log.cursor() == cursor and waited < LIVE_WAIT:
+                if await request.is_disconnected():
+                    return Response(status_code=204)
+                await asyncio.sleep(LIVE_STEP)
+                waited += LIVE_STEP
+        found, after = await asyncio.to_thread(log.read_after, cursor, owner_id=uid)
+        if found is None:
+            return JSONResponse({"reset": True}, headers=headers)
+        added = _filtered(found, filters, limit=None)
+        return JSONResponse(
+            {"html": rows(added), "cursor": after, "added": len(added)}, headers=headers
+        )
+
+    everything, now_cursor = await asyncio.to_thread(log.snapshot, owner_id=uid)
+    before = None
+    if params.get("before"):
+        try:
+            before = float(params["before"])
+        except ValueError:
+            before = None
+    shown = _filtered(everything, filters, limit=limit + 1, before=before)
+    return JSONResponse(
+        {
+            "html": rows(shown[:limit]),
+            "cursor": now_cursor,
+            "more": len(shown) > limit,
+            "count": min(len(shown), limit),
+        },
+        headers=headers,
+    )
+
+
+async def _log_statistics(request: Request, uid: str) -> Response:
+    params = request.query_params
     log = server.ACTIVITY
 
     def _gather():
-        # One read of the file, off the event loop, for every view.
+        # One read of the file, off the event loop, for every figure.
         now = time.time()
         everything = log.read(owner_id=uid, limit=None)
         oldest = activity.oldest_kept(everything)
@@ -2526,44 +2676,25 @@ async def logs(request: Request) -> Response:
         durations = sorted(entry.duration_ms for entry in shown)
         stats["median_ms"] = activity.quantile(durations, 0.5)
         stats["p95_ms"] = activity.quantile(durations, 0.95)
+        timings = activity.tool_timings(shown)
         return {
-            "overview": activity.overview(log, uid, entries=shown),
-            "entries": activity.select(
-                shown,
-                connection_id=filters["connection_id"] or None,
-                account=filters["account"] or None,
-                tool=filters["tool"] or None,
-                status=filters["status"] or None,
-                limit=limit,
-            ),
             "stats": stats,
             "period": period,
             "recorded": len(everything),
             "oldest": oldest,
             "unit": unit,
             "buckets": buckets,
-            "timings": activity.tool_timings(shown),
+            "timings": timings,
+            "tools": [(row["tool"], row["calls"])
+                      for row in sorted(timings, key=lambda row: -row["calls"])],
             "grid": activity.week_grid(shown),
         }
 
     view = await asyncio.to_thread(_gather)
-    entries, stats = view["entries"], view["stats"]
-    store = _store()
-    connections = [
-        (connection.connection_id, connection.label or connection.connection_id)
-        for connection in (store.list_connections(owner_id=uid) if store else [])
-    ]
     return HTMLResponse(
         ui.logs_page(
             request.session.get("email", ""),
-            [_entry_view(entry) for entry in entries],
-            connections=connections,
-            stats=stats,
-            filters=filters,
-            limit=limit,
-            truncated=len(entries) >= limit and stats["total"] > len(entries),
-            filtered=any(filters.values()),
-            overview=view["overview"],
+            stats=view["stats"],
             period=view["period"],
             recorded=view["recorded"],
             retention_label=activity.RETENTION[log.retention][0],
@@ -2571,8 +2702,9 @@ async def logs(request: Request) -> Response:
             unit=view["unit"],
             buckets=view["buckets"],
             timings=view["timings"],
+            tools=view["tools"],
             grid=view["grid"],
-            zone=time.strftime("%Z") or "the server's time zone",
+            zone=_zone(),
         )
     )
 
@@ -2691,6 +2823,101 @@ async def test_settings(request: Request) -> JSONResponse:
 # and one point a day of each kept next to the store.
 COUNTER = admin.MailCounter(history=admin.MailHistory())
 CAL_COUNTER = calstats.CalendarCounter()
+HEALTH = health.HealthMonitor()
+
+
+def _imap_probe(account: MailAccount):
+    async def probe() -> None:
+        client = ImapClient(account)
+        try:
+            await client.check()
+        finally:
+            await client.close()
+
+    return probe
+
+
+def _dav_probe(factory, account):
+    async def probe() -> None:
+        client = factory(account)
+        try:
+            await client.check()
+        finally:
+            await client.close()
+
+    return probe
+
+
+def _services(connections) -> list[health.Service]:
+    """Every server these connectors rely on, for :data:`HEALTH`.
+
+    SMTP only where the agent may send: a read-only mailbox never uses it.
+    """
+    found: list[health.Service] = []
+
+    def service(connection, account, kind: str, host: str, probe, *parts) -> health.Service:
+        return health.Service(
+            account_id=account.account_id, kind=kind, address=account.address, host=host,
+            owner_id=connection.owner_id, connection_id=connection.connection_id,
+            probe=probe, identity=health.fingerprint(kind, host, *parts),
+        )
+
+    for connection in connections:
+        for box in connection.accounts:
+            found.append(service(connection, box, "imap", f"{box.imap_host}:{box.imap_port}",
+                                 _imap_probe(box), box.imap_username, box.auth))
+            if connection.can_send and not box.read_only and not box.drafts_only:
+                found.append(service(
+                    connection, box, "smtp", f"{box.smtp_host}:{box.smtp_port}",
+                    lambda box=box: smtp_client.check(box), box.smtp_username, box.auth,
+                ))
+        for calendar in connection.calendars:
+            url = calendar.entry_point()
+            found.append(service(connection, calendar, "caldav", health.url_host(url),
+                                 _dav_probe(CalDavClient, calendar), url, calendar.username))
+        for book in connection.address_books:
+            url = book.entry_point()
+            found.append(service(connection, book, "carddav", health.url_host(url),
+                                 _dav_probe(CardDavClient, book), url, book.username))
+    return found
+
+
+def _every_service() -> list[health.Service]:
+    store = _store()
+    return _services(store.list_connections()) if store is not None else []
+
+
+def _health_view(uid: str) -> dict[str, Any]:
+    """The servers of one user's accounts, and how the last check of each went.
+
+    One never checked (just attached, or its settings just changed) is
+    checked now, in the background.
+    """
+    store = _store()
+    services = _services(store.list_connections(owner_id=uid) if store else [])
+    if HEALTH.enabled:
+        HEALTH.check_soon(
+            s for s in services if HEALTH.state(s) is None and not HEALTH.checking(s)
+        )
+    edit = {
+        "imap": "/mailboxes/edit?connection_id={c}&account_id={a}",
+        "smtp": "/mailboxes/edit?connection_id={c}&account_id={a}",
+        "caldav": "/calendars/edit?connection_id={c}&calendar_id={a}",
+        "carddav": "/contacts/edit?connection_id={c}&contacts_id={a}",
+    }
+    rows = []
+    for service, state in HEALTH.report(services):
+        rows.append({
+            "kind": service.kind,
+            "address": service.address,
+            "host": service.host,
+            "ok": state.ok if state is not None else None,
+            "problem": state.problem if state is not None else "",
+            "down_since": state.down_since if state is not None else 0.0,
+            "checked_at": state.checked_at if state is not None else 0.0,
+            "edit": edit[service.kind].format(c=service.connection_id, a=service.account_id),
+        })
+    return {"enabled": HEALTH.enabled, "services": rows, "interval": HEALTH.interval}
 THEMES = themes.ThemeCache()
 
 ADMIN_NOTICES = {
@@ -3392,6 +3619,29 @@ async def app_js(request: Request) -> Response:
     )
 
 
+async def _favicon(request: Request) -> Response:
+    """The favicon, at the paths browsers ask for on their own. A request that
+    names the current version (the links in each page do) is cached for good;
+    a bare one for a day, so a new icon still reaches the browsers that never
+    read the links."""
+    name = request.url.path.lstrip("/")
+    data, media_type = assets.FAVICONS[name]
+    version = assets.FAVICON_VERSIONS[name]
+    if request.query_params.get("v") == version:
+        return _asset(data, media_type, version, request)
+    if request.headers.get("if-none-match") == f'"{version}"':
+        return Response(status_code=304)
+    return Response(
+        data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400", "ETag": f'"{version}"'},
+    )
+
+
+for _path in assets.FAVICONS:
+    mcp.custom_route(f"/{_path}", methods=["GET"])(_favicon)
+
+
 @mcp.custom_route("/assets/fonts/{name}", methods=["GET"])
 async def app_font(request: Request) -> Response:
     """The typefaces, looked up by exact name: the path never reaches the disk."""
@@ -3528,6 +3778,7 @@ def _with_housekeeping(app) -> None:
                 await server.CAL_INDEXER.start()
             if server.WATCHER is not None:
                 await server.WATCHER.start()
+            await HEALTH.start(_every_service)
             try:
                 yield state
             finally:
@@ -3536,6 +3787,7 @@ def _with_housekeeping(app) -> None:
                     await task
                 if server.WATCHER is not None:
                     await server.WATCHER.stop()
+                await HEALTH.stop()
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()
                 if server.CAL_INDEXER is not None:

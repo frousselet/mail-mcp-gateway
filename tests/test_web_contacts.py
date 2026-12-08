@@ -73,7 +73,7 @@ async def test_the_form_is_reachable_and_the_card_lists_the_book(client, carddav
     page = await client.get("/connectors")
     assert "Add an address book" in page.text
     assert f"/contacts/edit?connection_id={connection_id}&amp;contacts_id={book_id}" in page.text
-    assert "1 address book" in page.text
+    assert f'<span class="row-title">{carddav_server.username}</span>' in page.text
     assert carddav_server.password not in page.text
 
 

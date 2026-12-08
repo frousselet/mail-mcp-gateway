@@ -71,10 +71,9 @@ async def test_the_form_offers_the_default_mailboxs_password(client, caldav_serv
     assert "Same password as" not in page.text
     connection_id, box_id = await _connector_with_mailbox(client, caldav_server)
     page = await client.get(f"/connections/{connection_id}/calendar")
-    assert f"Same password as {caldav_server.username}</strong>, the connector's default" in (
-        page.text
-    )
-    assert f'name="password_from"\n        value="{box_id}"' in page.text
+    assert f"Same password as {caldav_server.username}</span>" in page.text
+    assert "the connector&#x27;s default mailbox" in page.text
+    assert f'name="password_from" value="{box_id}"' in page.text
     assert caldav_server.password not in page.text
 
 

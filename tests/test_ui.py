@@ -8,6 +8,7 @@ from itertools import pairwise
 import pytest
 
 from mail_mcp import ui
+from mail_mcp.activity import parse_period
 
 PAGES_UNDER_TEST = "all pages this module can render"
 
@@ -111,15 +112,33 @@ def _every_page() -> dict[str, str]:
                 }
             ],
         ),
-        "logs": ui.logs_page(
+        "logs": ui.live_log_page(
             "owner@example.test",
             [entry],
             connections=[("con_1", "Work")],
-            stats={"total": 1, "errors": 0, "last_24h": 1, "tools": ["send_message"],
-                   "accounts": ["ada@example.test"]},
-            filters={"connection_id": "", "account": "", "tool": "", "status": ""},
+            tools=["send_message"],
+            accounts=["ada@example.test"],
+            filters={"q": "", "connection_id": "", "account": "", "tool": "", "status": ""},
             limit=100,
+            cursor="1.2",
+            more=False,
+            last_24h=1,
+            recorded=1,
         ),
+        "log_statistics": ui.logs_page(
+            "owner@example.test",
+            stats={"total": 1, "errors": 0, "last_24h": 1, "tools": ["send_message"],
+                   "accounts": ["ada@example.test"], "median_ms": 120, "p95_ms": 120},
+            period=parse_period("7d", "", "", now=NOW, oldest=None),
+            recorded=1,
+            buckets=[],
+            timings=[{"tool": "send_message", "calls": 1, "failed": 0, "median_ms": 120,
+                      "p95_ms": 120, "max_ms": 120}],
+            tools=[("send_message", 1)],
+            grid=[[0] * 24 for _ in range(7)],
+        ),
+        "new_connector": ui.new_connector_page("owner@example.test"),
+        "not_found": ui.not_found_page("owner@example.test"),
     }
 
 
@@ -252,33 +271,62 @@ def test_connectors_page_says_what_the_agent_may_do_in_words():
 def test_connectors_page_shows_last_use_and_flags_an_unfinished_connector():
     assert "3 minutes ago" in ui.connectors_page("owner@example.test", [_connection()])
     empty = ui.connectors_page("owner@example.test", [_connection(accounts=[])])
-    assert "Nothing is attached yet" in empty
+    assert "Nothing attached yet" in empty
 
 
 def test_the_home_page_is_a_dashboard():
     html = _home([_connection()])
     for expected in (
-        "Calls in 24 hours", "Succeeded, last 14 days", "Response time",
-        "Calls per day", "Last 14 days", "Needs attention", "Latest calls",
-        "Manage connectors",
+        "Calls, 24 hours", "Servers", "Response time",
+        "Calls per day", "Last 14 days", "Latest calls", "Manage",
     ):
         assert expected in html, expected
-    assert "IMAP login rejected" in html  # the failure is shown, with its reason
-    assert 'aria-current="page">Dashboard' in html
+    assert 'aria-current="page"><svg' in html.split('aria-label="Main"', 1)[1]
 
 
-def test_the_dashboard_title_does_not_count_failed_calls():
+def test_failed_calls_stay_in_the_activity_log():
     # _overview() has failed calls, and the connector failed one this week.
     html = _home([_connection()])
     title = html.split("<h1>", 1)[1].split("</h1>", 1)[0]
     assert title == "Everything is working."
-    assert "failed" not in title and "refused" not in title
-    assert "verdict-ok" in html
-    assert "IMAP login rejected" in html  # still listed under Needs attention
+    assert "IMAP login rejected" not in html
+    assert "Needs attention" not in html and "Some calls failed" not in html
+    assert 'class="seg seg-alert' not in html  # one series: calls
 
     unfinished = _home([_connection(), _connection(label="Empty", accounts=[])])
     assert "<h1>1 connector needs your attention.</h1>" in unfinished
-    assert "verdict-attn" in unfinished
+    assert 'class="orb tone-warn"' in unfinished
+
+
+def _services(**down):
+    rows = []
+    for kind, host in (("imap", "imap.example.test:993"), ("smtp", "smtp.example.test:587"),
+                       ("caldav", "dav.example.test")):
+        rows.append({
+            "kind": kind, "address": "ada@example.test", "host": host,
+            "ok": kind not in down, "problem": down.get(kind, ""),
+            "down_since": NOW - 900 if kind in down else 0.0, "checked_at": NOW - 60,
+            "edit": f"/mailboxes/edit?connection_id=con_1&account_id=box_1&k={kind}",
+        })
+    return {"enabled": True, "services": rows, "interval": 600}
+
+
+def test_a_server_that_does_not_answer_comes_first():
+    html = _home([_connection()], services=_services(smtp="Cannot reach the SMTP server."))
+    assert "<h1>A server is not answering.</h1>" in html
+    outage = html.split('id="outage"', 1)[1].split("</section>", 1)[0]
+    assert "smtp.example.test:587" in outage and "Outgoing mail of ada@example.test" in outage
+    assert "Cannot reach the SMTP server." in outage and "15 min" in outage
+    assert "imap.example.test" not in outage
+    assert "k=smtp" in outage  # the way to fix it
+    assert "2/3" in html  # the servers that answer
+
+    two = _home([_connection()], services=_services(smtp="x", caldav="y"))
+    assert "<h1>2 servers are not answering.</h1>" in two
+
+    fine = _home([_connection()], services=_services())
+    assert 'id="outage"' not in fine and "3/3" in fine
+    assert "<h1>Everything is working.</h1>" in fine
 
 
 def test_the_dashboard_names_what_each_connector_needs():
@@ -294,7 +342,7 @@ def test_the_dashboard_warns_about_open_sign_up_only_when_it_is_open():
 
 def test_a_first_visit_gets_a_guided_start():
     html = _home([])
-    assert "Get started" in html and 'action="/connections/new"' in html
+    assert "Create a connector" in html and 'href="/connectors/new"' in html
 
 
 def test_dashboard_values_are_escaped():
@@ -305,7 +353,7 @@ def test_dashboard_values_are_escaped():
 def test_connectors_page_without_connectors_explains_what_one_is():
     html = ui.connectors_page("owner@example.test", [])
     assert "No connector yet" in html
-    assert "the access of one agent" in html
+    assert 'href="/connectors/new"' in html
 
 
 def test_mailbox_form_has_the_fields_the_script_reads():
@@ -334,10 +382,9 @@ def test_read_only_is_not_buried_in_advanced():
         (ui.mailbox_form_page(_connection()), 'id="access_read"'),
         (ui.calendar_form_page(_connection()), 'id="read_only"'),
     ):
-        scope = re.search(r'<fieldset class="scope">.*?</fieldset>', html, re.S).group(0)
-        assert field in scope
-        advanced = re.search(r"<details.*?</details>", html, re.S)
-        assert advanced is None or field not in advanced.group(0)
+        assert field in html
+        for folded in re.findall(r"<details.*?</details>", html, re.S):
+            assert field not in folded
 
 
 @pytest.mark.parametrize(
@@ -378,7 +425,7 @@ def test_credentials_page_shows_or_hides_the_secret():
     assert "s3cr3t" in html
     assert '<code id="mcp-url">https://gateway.test/mcp/con_1</code>' in html
     assert 'data-copy="client-secret"' in html
-    assert "your passkey shows it again" in html
+    assert "Your passkey shows it again" in html
 
     hidden = ui.credentials_page("https://gateway.test", _connection(), None)
     assert 'id="client-secret"' not in hidden
@@ -407,41 +454,41 @@ def test_account_page_warns_while_there_is_only_one_passkey():
         "credential_id": "abc", "short_id": "abc...", "created_at": 1790000000,
         "added": "2026-09-22 16:00 UTC", "last_used": "never",
     }])
-    assert "only passkey" in single
+    assert "Only one passkey" in single
     assert "Add a passkey" in single
 
     two = ui.account_page("owner@example.test", [
         {"credential_id": "a", "short_id": "a...", "created_at": 1, "added": "x", "last_used": "never"},
         {"credential_id": "b", "short_id": "b...", "created_at": 2, "added": "y", "last_used": "never"},
     ])
-    assert "only passkey" not in two
+    assert "Only one passkey" not in two
     assert two.count("Remove") >= 2
 
 
+def _live(entries=(), filters=None, recorded=0):
+    return ui.live_log_page(
+        "o@x.test", list(entries), connections=[("con_1", "Work")], tools=[], accounts=[],
+        filters={"q": "", "connection_id": "", "account": "", "tool": "", "status": "",
+                 **(filters or {})},
+        limit=100, cursor="1.0", more=False, last_24h=0, recorded=recorded,
+    )
+
+
 def test_logs_page_distinguishes_empty_from_filtered_out():
-    common = dict(
-        connections=[("con_1", "Work")],
-        stats={"total": 0, "errors": 0, "last_24h": 0, "tools": [], "accounts": []},
-        limit=100,
-    )
-    nothing = ui.logs_page("o@x.test", [], filters={}, filtered=False, **common)
+    nothing = _live()
     assert "Nothing recorded yet" in nothing
+    assert 'id="live-reset"' in nothing and "is-hidden" in nothing.split('id="live-reset"')[0][-80:]
 
-    filtered = ui.logs_page(
-        "o@x.test", [], filters={"tool": "send_message"}, filtered=True,
-        **{**common, "stats": {"total": 9, "errors": 0, "last_24h": 0, "tools": [], "accounts": []}},
-    )
+    filtered = _live(filters={"tool": "send_message"}, recorded=9)
     assert "No call matches these filters" in filtered
-    assert "Clear filters" in filtered
+    assert 'is-hidden" href="/logs" id="live-reset"' not in filtered
 
 
-def test_log_filters_do_not_submit_on_change():
-    html = ui.logs_page(
-        "o@x.test", [], connections=[], stats={"total": 0, "errors": 0, "last_24h": 0,
-        "tools": [], "accounts": []}, filters={}, limit=50,
-    )
+def test_log_filters_work_without_scripting():
+    html = _live()
     assert "this.form.submit()" not in html
-    assert "Apply" in html
+    assert 'action="/logs"' in html and "Apply" in html  # the script hides it
+    assert 'id="live-toggle"' in html and "hidden" in html.split('id="live-toggle"', 1)[1][:200]
 
 
 @pytest.mark.parametrize(
@@ -493,7 +540,7 @@ def test_deep_pages_show_the_way_back_up():
     assert '<li aria-current="page">Add a mailbox</li>' in form
 
     rename = ui.rename_connector_page(_connection(label="<b>x</b>"))
-    assert '<a href="/connectors#c-con_1">&lt;b&gt;x&lt;/b&gt;</a>' in rename
+    assert "<h1>Rename &lt;b&gt;x&lt;/b&gt;</h1>" in rename
 
     edit = ui.admin_user_form_page(
         "owner@example.test", user_id="usr_1",
