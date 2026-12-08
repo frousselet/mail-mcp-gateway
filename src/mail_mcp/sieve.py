@@ -21,6 +21,7 @@ kept open.
 from __future__ import annotations
 
 import base64
+import errno
 import re
 import socket
 import ssl
@@ -301,6 +302,19 @@ def _unquote(token: str) -> str:
     return token
 
 
+def _reason(error: OSError, timeout: float) -> str:
+    """Why a connection failed, in a few words."""
+    if isinstance(error, TimeoutError):
+        return f"no answer within {timeout:.0f} s"
+    if isinstance(error, ConnectionRefusedError):
+        return "connection refused"
+    if error.errno == errno.ENETUNREACH:
+        return "network unreachable"
+    if isinstance(error, socket.gaierror):
+        return "the name does not resolve"
+    return error.strerror or str(error) or type(error).__name__
+
+
 class SieveClient:
     """One ManageSieve session for one mailbox, opened per call."""
 
@@ -333,9 +347,9 @@ class SieveClient:
             raise SieveError(str(e)) from e
         except OSError as e:
             raise SieveError(
-                f"Cannot reach the ManageSieve server at {self.host}:{self.port}. "
-                "This mail service may not offer server-side filters (iCloud and Gmail "
-                "do not).",
+                f"Cannot reach the ManageSieve server at {self.host}:{self.port} "
+                f"({_reason(e, account.timeout)}). This mail service may not offer "
+                "server-side filters (iCloud and Gmail do not).",
                 detail=str(e),
             ) from e
         context = ssl_context(account.verify_ssl)

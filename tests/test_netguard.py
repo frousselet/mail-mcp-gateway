@@ -162,7 +162,7 @@ def test_connect_is_plain_when_the_guard_is_off(monkeypatch):
     monkeypatch.setattr(
         netguard.socket,
         "create_connection",
-        lambda address, *args: opened.append(address) or "socket",
+        lambda address, *args, **kwargs: opened.append(address) or "socket",
     )
     netguard.connect("imap.example.test", 993)
     assert opened == [("imap.example.test", 993)]
@@ -253,3 +253,41 @@ async def test_http_clients_connect_to_the_checked_address(guarded, monkeypatch)
     finally:
         listener.close()
         await listener.wait_closed()
+
+
+@pytest.mark.parametrize("order", [("v4", "v6"), ("v6", "v4")])
+def test_connect_reports_the_error_that_says_why(guarded, monkeypatch, order):
+    """A refusal on IPv4 is not hidden by an unreachable IPv6 network."""
+    import errno
+
+    addresses = {"v4": "93.184.215.14", "v6": "2606:2800:21f:cb07:6820:80da:af6b:8b2c"}
+    monkeypatch.setattr(
+        netguard, "resolve_checked", lambda host, port: [addresses[k] for k in order]
+    )
+
+    def refuse(address, *args):
+        if ":" in address[0]:
+            raise OSError(errno.ENETUNREACH, "Network is unreachable")
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+
+    monkeypatch.setattr(netguard.socket, "create_connection", refuse)
+    with pytest.raises(ConnectionRefusedError):
+        netguard.connect("mail.example.test", 4190, 5)
+
+
+def test_connect_without_the_guard_reports_the_error_that_says_why(monkeypatch):
+    import errno
+
+    monkeypatch.setenv(netguard.ALLOW_ENV, "1")
+
+    def refuse(address, timeout=None, source_address=None, *, all_errors=False):
+        assert all_errors
+        raise ExceptionGroup(
+            "create_connection failed",
+            [OSError(errno.ENETUNREACH, "Network is unreachable"), TimeoutError("timed out")],
+        )
+
+    monkeypatch.setattr(netguard.socket, "create_connection", refuse)
+    with pytest.raises(TimeoutError):
+        netguard.connect("mail.example.test", 4190, 5)
+    assert isinstance(netguard.telling([OSError(errno.ENETUNREACH, "x")]), OSError)

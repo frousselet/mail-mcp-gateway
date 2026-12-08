@@ -182,7 +182,7 @@ def test_no_manage_sieve_server():
         sieve_port=closed_port(),
         timeout=5,
     )
-    with pytest.raises(SieveError, match="may not offer server-side filters"):
+    with pytest.raises(SieveError, match=r"\(connection refused\)\. This mail service may not"):
         SieveClient(box).open()
 
 
