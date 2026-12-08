@@ -1,11 +1,17 @@
-"""The gateway's own rules, run on new mail as it reaches the inbox.
+"""Watching each inbox for new mail: the gateway's own rules, and the index.
 
-For each mailbox whose owner turned on "Apply rules in the gateway", a task
-watches the inbox: with IMAP IDLE when the server offers it (the server says
-the moment mail arrives), otherwise by asking at a steady pace. Each new
+For each mailbox whose owner turned on "Apply rules in the gateway" or the
+full-text index, a task watches the inbox: with IMAP IDLE when the server
+offers it (the server says the moment mail arrives). For the rules, each new
 message is read (its header only, without marking it read), the mailbox's
 rules (:mod:`mail_mcp.rules`) decide, and the decision is carried out with
-IMAP: flags first, then copies, then the move.
+IMAP: flags first, then copies, then the move. Then the index is told, so the
+message is searchable at once (``on_mail``).
+
+A server without IDLE is asked at the mailbox's own pace
+(:mod:`mail_mcp.habits`): every minute when its mail usually pours in, every
+hour when it does not. For a mailbox that is only indexed, the index keeps
+that pace itself, and the watch has nothing to do.
 
 The last message the rules saw is kept in the store, per mailbox. Mail that
 arrives while the gateway is stopped is sorted when it starts again; rules
@@ -26,17 +32,19 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from mail_mcp import rules as rulebook
 from mail_mcp.accounts import MailAccount
+from mail_mcp.habits import HISTORY_DAYS, Habits
 from mail_mcp.idle import IDLE_SECONDS, IdleSession
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.xoauth2 import TokenError
 
 logger = logging.getLogger("mail-mcp.watch")
 
-POLL_SECONDS = 120  # between two looks at an inbox whose server has no IDLE
+POLL_SECONDS = 120  # between two looks at an inbox without IDLE, until its habits are known
 BATCH = 50  # messages read per FETCH
 RECENT = 50  # actions remembered per mailbox
 MAX_WAITING = 64  # mailboxes waiting with IDLE at once; the others are polled
@@ -62,7 +70,8 @@ class Action:
 class WatchState:
     """How the watch of one mailbox is going, for its page and for the agent."""
 
-    mode: str = ""  # "idle" or "poll"
+    mode: str = ""  # "idle", "poll", or "index" (no IDLE, the index keeps its own pace)
+    pace: float = 0.0  # seconds between two looks, when polling
     started_at: float = 0.0
     checked_at: float = 0.0
     problem: str = ""
@@ -99,8 +108,13 @@ class Watcher:
         poll_seconds: float = POLL_SECONDS,
         idle_seconds: float = IDLE_SECONDS,
         use_idle: bool = True,
+        habits: Habits | None = None,
+        on_mail=None,
     ):
         self._store = store
+        self.habits = habits
+        self._on_mail = on_mail
+        self._seeded: dict[str, float] = {}
         self._client_factory = client_factory
         self._idle_factory = idle_factory
         self.poll_seconds = poll_seconds
@@ -114,12 +128,19 @@ class Watcher:
 
     # --- which mailboxes ------------------------------------------------------
 
+    @staticmethod
+    def rules_apply(account: MailAccount) -> bool:
+        return account.rules_on and not account.read_only
+
+    def _watches(self, account: MailAccount) -> bool:
+        return self.rules_apply(account) or (account.index and self._on_mail is not None)
+
     def wanted(self) -> dict[str, tuple[str, MailAccount]]:
         """``{account_id: (connection_id, mailbox)}`` of the mailboxes to watch."""
         out: dict[str, tuple[str, MailAccount]] = {}
         for connection in self._store.list_connections():
             for account in connection.accounts:
-                if account.rules_on and not account.read_only:
+                if self._watches(account):
                     out[account.account_id] = (connection.connection_id, account)
         return out
 
@@ -128,9 +149,15 @@ class Watcher:
         if connection is None:
             return None
         for account in connection.accounts:
-            if account.account_id == account_id and account.rules_on and not account.read_only:
+            if account.account_id == account_id and self._watches(account):
                 return account
         return None
+
+    def pace(self, account: MailAccount) -> float:
+        """Seconds between two looks at an inbox whose server has no IDLE."""
+        if self.habits is None:
+            return self.poll_seconds
+        return self.habits.interval(account.account_id, self.poll_seconds)
 
     def state(self, account_id: str) -> WatchState | None:
         return self._states.get(account_id)
@@ -162,6 +189,7 @@ class Watcher:
         for account_id in list(self._states):
             if account_id not in wanted:
                 self._states.pop(account_id, None)
+                self._seeded.pop(account_id, None)
 
     async def stop(self) -> None:
         self._running = False
@@ -185,6 +213,7 @@ class Watcher:
         waiter: IdleSession | None = None
         retry_idle_at = 0.0
         failures = 0
+        noticed = False
         try:
             while True:
                 account = self._lookup(connection_id, account_id)
@@ -197,15 +226,28 @@ class Watcher:
                         waiter = await self._open_waiter(account)
                         if waiter is None:
                             retry_idle_at = time.time() + NO_IDLE_RETRY
-                    state.mode = "idle" if waiter is not None else "poll"
-                    await self.check(account, client)
+                    rules = self.rules_apply(account)
+                    if waiter is not None:
+                        state.mode = "idle"
+                    else:
+                        state.mode = "poll" if rules else "index"
+                    await self._seed(account, client)
+                    acted = await self.check(account, client) if rules else 0
+                    if account.index and self._on_mail is not None and (noticed or acted):
+                        self._on_mail(account.account_id)
                     state.checked_at = time.time()
                     state.problem = ""
                     failures = 0
                     if waiter is not None:
-                        await waiter.wait(self.idle_seconds)
+                        noticed = await waiter.wait(self.idle_seconds)
+                    elif rules:
+                        noticed = False
+                        state.pace = self.pace(account)
+                        await asyncio.sleep(state.pace)
                     else:
-                        await asyncio.sleep(self.poll_seconds)
+                        # Only indexed, and no IDLE: the index keeps its own pace.
+                        client = await _closed(client)
+                        await asyncio.sleep(max(1.0, retry_idle_at - time.time()))
                 except asyncio.CancelledError:
                     raise
                 except (ImapError, OSError, TokenError, rulebook.RuleError) as e:
@@ -215,16 +257,37 @@ class Watcher:
                     state.problem = message
                     state.problem_at = time.time()
                     logger.warning(
-                        "Rules for %s paused: %s %s", account.address, message, detail
+                        "Watching the inbox of %s paused: %s %s", account.address, message, detail
                     )
                     waiter = await _closed(waiter)
                     client = await _closed(client)
+                    noticed = True  # what came meanwhile is looked for once back
                     await asyncio.sleep(BACKOFF[min(failures, len(BACKOFF)) - 1])
         finally:
             with contextlib.suppress(Exception):
                 await asyncio.shield(_closed(waiter))
             with contextlib.suppress(Exception):
                 await asyncio.shield(_closed(client))
+
+    async def _seed(self, account: MailAccount, client: Any) -> None:
+        """Read when mail reached the inbox lately, for a mailbox the index does not hold.
+
+        An indexed mailbox's history comes from the index, all folders
+        included. Read again once a day, or every hour while too short.
+        """
+        if self.habits is None or account.index or not self.rules_apply(account):
+            return
+        now = time.time()
+        known = self.habits.known(account.account_id, now)
+        last = self._seeded.get(account.account_id, 0.0)
+        if now - last < (86400 if known else 3600):
+            return
+        since = now - HISTORY_DAYS * 86400
+        stamps = await client.received_since(
+            "INBOX", datetime.fromtimestamp(since, UTC).date()
+        )
+        self.habits.set(account.account_id, stamps, since=since, now=now)
+        self._seeded[account.account_id] = now
 
     async def _open_waiter(self, account: MailAccount) -> IdleSession | None:
         if self._executor is None:
@@ -237,8 +300,7 @@ class Watcher:
             await _closed(waiter)
             raise
         await _closed(waiter)
-        logger.info("%s offers no IDLE: its inbox is checked every %d s",
-                    account.address, int(self.poll_seconds))
+        logger.info("%s offers no IDLE: its inbox is checked at its own pace", account.address)
         return None
 
     def _rules(self, account: MailAccount) -> rulebook.Rules:
@@ -274,6 +336,8 @@ class Watcher:
             return 0
         if not new:
             return 0
+        if self.habits is not None and not account.index:
+            self.habits.add(account.account_id, [time.time()] * len(new))
         if rules.empty:
             await self._store.set_rules_mark(account.account_id, validity, new[-1])
             return 0

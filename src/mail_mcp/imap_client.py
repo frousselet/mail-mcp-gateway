@@ -16,6 +16,7 @@ command must never share a socket that still has someone else's reply on it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import imaplib
 import logging
 import re
@@ -832,6 +833,83 @@ class ImapClient:
             if text.strip().isdigit():
                 uidvalidity = int(text.strip())
         return uidvalidity, sorted(int(u) for u in (data[0] or b"").split())
+
+    async def folder_states(self, raws: list[str]) -> dict[str, tuple[int, int, int]]:
+        """``{raw: (UIDVALIDITY, UIDNEXT, MESSAGES)}``, from STATUS, nothing selected.
+
+        Unchanged figures mean an unchanged list of messages: none came (the
+        next UID is the same), none went (the count is the same). A folder
+        the server will not report on is left out.
+        """
+
+        def _states(conn: imaplib.IMAP4):
+            if conn.state == "SELECTED" and self._selected is not None:
+                # STATUS on the selected folder may lag (RFC 3501, 6.3.10), so
+                # leave it first. CLOSE only after a read-only selection: on a
+                # folder opened for writing it would expunge.
+                with contextlib.suppress(imaplib.IMAP4.error):
+                    if self._selected[1]:
+                        conn.close()
+                        self._selected = None
+                    elif self._advertises(conn, "UNSELECT"):
+                        conn.unselect()
+                        self._selected = None
+            out: dict[str, tuple[int, int, int]] = {}
+            for raw in raws:
+                try:
+                    status, data = conn.status(quote(raw), "(UIDVALIDITY UIDNEXT MESSAGES)")
+                except imaplib.IMAP4.error:
+                    continue
+                if status != "OK" or not data or not data[0]:
+                    continue
+                head = data[0]
+                text = head.decode(errors="replace") if isinstance(head, bytes) else str(head)
+                found = {
+                    key: int(match.group(1))
+                    for key in ("UIDVALIDITY", "UIDNEXT", "MESSAGES")
+                    if (match := re.search(rf"{key}\s+(\d+)", text))
+                }
+                if len(found) == 3:
+                    out[raw] = (found["UIDVALIDITY"], found["UIDNEXT"], found["MESSAGES"])
+            return out
+
+        return await self._call(_states)
+
+    async def received_since(self, raw: str, since: date) -> list[float]:
+        """When the server received each message of a folder since a day (INTERNALDATE)."""
+        day = f"{since.day:02d}-{_MONTHS[since.month - 1]}-{since.year:04d}"
+
+        def _search(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            status, data = conn.uid("SEARCH", "SINCE", day)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not search {mutf7.decode(raw)!r} by date.", detail=_first(data)
+                )
+            uids = sorted(int(u) for u in (data[0] or b"").split() if u.isdigit())
+            if not uids:
+                return []
+            status, data = conn.uid("FETCH", _uid_ranges(uids), "(UID INTERNALDATE)")
+            if status != "OK":
+                raise ImapError("Could not read when messages arrived.", detail=_first(data))
+            return data
+
+        data = await self._call(_search)
+        stamps: list[float] = []
+        for item in data or []:
+            line = item[0] if isinstance(item, tuple) else item
+            if not isinstance(line, bytes):
+                continue
+            match = _INTERNALDATE_RE.search(line)
+            stamp = _internaldate(match.group(1)) if match else None
+            if stamp is not None:
+                stamps.append(stamp)
+        return sorted(stamps)
 
     async def fetch_for_index(
         self, raw: str, uids: list[int], max_bytes: int

@@ -250,8 +250,10 @@ mailbox's **Filters** page (with a button to try them on the 20 newest
 messages first), or the agent writes them with `set_rules`.
 
 - **When**: with IMAP IDLE, on a second connection to the server, the gateway
-  hears of new mail the moment it arrives; a server without IDLE is asked
-  every two minutes. The last message the rules saw is kept per mailbox, so
+  hears of new mail the moment it arrives; a server without IDLE is asked at
+  the mailbox's own pace, from every minute when its mail usually pours in to
+  every hour when it does not (every two minutes until a few days of history
+  are known). The last message the rules saw is kept per mailbox, so
   mail that arrives while the gateway is stopped is sorted when it starts
   again, and no message is sorted twice. Rules apply to mail that arrives
   after they are saved, never to mail already in the inbox; rules turned off
@@ -321,19 +323,29 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
   for tens of thousands of messages), and a whole-file write of the snapshot at
   most once an hour, when the gateway stops, and right away when a mailbox
   leaves the index.
-- **How it stays current**: every `MAIL_INDEX_INTERVAL` seconds (900 by
-  default) and right after a mailbox is added, changed or removed, the UIDs of
-  each folder are compared with the index. New UIDs are fetched, 500 messages
-  per mailbox and per round until the backlog is read; vanished UIDs are
-  dropped; a new UIDVALIDITY re-reads the folder. Mail that arrived since the
-  last round is not in it yet, which the tool says.
+- **How it stays current**: the inbox is watched with IMAP IDLE, on a
+  connection of its own, so new mail is indexed the moment the server
+  announces it. Every folder is also looked at, each mailbox at its own pace:
+  the gateway notes when its mail arrived over the last four weeks, and looks
+  every minute in the half hours that usually bring fifteen messages or more,
+  every fifteen minutes for one an hour, every hour when nothing comes (and
+  sooner during a burst, or just before the usual rush). Until a mailbox has
+  three days and ten messages of history, and for a server without IDLE, the
+  pace is `MAIL_INDEX_INTERVAL` seconds (900 by default). A look costs one
+  STATUS per folder: only a folder whose next UID, message count or
+  UIDVALIDITY changed is listed again; its new UIDs are fetched (500 messages
+  per mailbox and per round until the backlog is read), vanished UIDs are
+  dropped, a new UIDVALIDITY re-reads it. Adding, changing or removing a
+  mailbox brings the index up to date at once.
 - **Turning it off** deletes that mailbox's mail from memory and from the
   snapshot at once (the file itself goes when no mailbox is indexed). A
   snapshot the key cannot open is replaced, and the index is rebuilt from the
   mail servers: it is a cache, so it can be left out of backups.
 
 The connectors page shows, under each indexed mailbox, how many messages the
-index holds, what is left to read and when it last ran.
+index holds, what is left to read, when it last ran and its pace at this time
+of day. The pace follows the gateway's time zone (`TZ`), and only arrival times
+are kept for it, in memory.
 
 ## Dashboard
 
@@ -672,7 +684,8 @@ picks the one to act on.
 | `sieve.py`          | ManageSieve client, and what a filter script may do        |
 | `unsubscribe.py`    | Mailing list ranking, List-Unsubscribe and one-click POST  |
 | `rules.py`          | The gateway's rules: a Sieve subset, checked and evaluated |
-| `watch.py`          | Runs each mailbox's rules on its new mail, with IMAP       |
+| `watch.py`          | Watches each inbox: the gateway's rules, the index told    |
+| `habits.py`         | When mail usually arrives, and so how often to look        |
 | `idle.py`           | IMAP IDLE on a connection of its own, to hear of new mail  |
 | `message.py`        | Parsing: encoded headers, multipart, HTML, attachments     |
 | `composer.py`       | Building new mail, replies and forwards                    |

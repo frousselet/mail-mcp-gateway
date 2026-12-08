@@ -166,9 +166,21 @@ def _index_view(account: MailAccount) -> str:
         text += f", {status['backlog']:,} still to read"
     if status["synced_at"]:
         text += f", updated {activity.humanise_age(status['synced_at'], time.time())}"
+    text += _pace_view(account)
     if status["error"]:
         text += f". Last round failed: {status['error']}"
     return text + "."
+
+
+def _pace_view(account: MailAccount) -> str:
+    """How soon new mail reaches the index of a mailbox, at this time of day."""
+    if server.INDEXER is None:
+        return ""
+    minutes = max(1, round(server.INDEXER.cadence(account) / 60))
+    watch = server.WATCHER.state(account.account_id) if server.WATCHER is not None else None
+    if watch is not None and watch.mode == "idle":
+        return f", inbox at once, other folders every {minutes} min"
+    return f", checked every {minutes} min"
 
 
 def _base_url(request: Request) -> str:
@@ -1446,7 +1458,7 @@ def _watch_view(box: MailAccount) -> dict[str, Any]:
         return {}
     return {
         "mode": state.mode,
-        "poll_seconds": watcher.poll_seconds,
+        "poll_seconds": state.pace or watcher.poll_seconds,
         "checked_at": state.checked_at,
         "problem": state.problem,
         "recent": [
@@ -3327,6 +3339,10 @@ async def _maintenance() -> None:
             if server.WATCHER is not None:
                 # Mailboxes changed elsewhere (another process, a restored store).
                 server.WATCHER.reconcile()
+            if server.HABITS is not None and server.STORE is not None:
+                server.HABITS.forget_except(
+                    {account.account_id for account, _ in _every_mailbox(server.STORE)}
+                )
             if server.REGISTRY is not None:
                 closed = await server.REGISTRY.reap_idle()
                 if closed:
