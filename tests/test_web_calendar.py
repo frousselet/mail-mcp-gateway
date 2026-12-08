@@ -223,3 +223,24 @@ async def test_passkeys_of_other_users_cannot_be_removed(client, monkeypatch):
 
     await client.post("/account/passkeys/delete", data={"credential_id": "victim-one"})
     assert store.get_credential("victim-one") is not None
+
+
+async def test_the_test_endpoint_lists_the_task_lists_apart(client, caldav_server):
+    payload = (await client.post("/test-calendar", json=_form(caldav_server))).json()
+    assert "Task lists found: Reminders." in payload["message"]
+    assert [c["name"] for c in payload["task_lists"]] == ["Reminders"]
+    assert "Reminders" not in {c["name"] for c in payload["calendars"]}
+
+
+async def test_the_default_task_list_is_kept(client, caldav_server):
+    connection_id = await _new_connector(client)
+    form_page = await client.get(f"/connections/{connection_id}/calendar")
+    assert 'name="default_task_list"' in form_page.text
+    assert "Task lists found" in form_page.text
+
+    await client.post(
+        f"/connections/{connection_id}/calendars",
+        data=_form(caldav_server, default_task_list="Reminders"),
+    )
+    stored = server.STORE.get_connection(connection_id).calendars[0]
+    assert stored.default_task_list == "Reminders"

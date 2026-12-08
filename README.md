@@ -3,9 +3,9 @@
 An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox,
 any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
-sort and send mail, leave mailing lists, read and write calendars, find
+sort and send mail, leave mailing lists, read and write calendars and tasks, find
 people and sort arriving mail with the server's own filters or with rules the
-gateway runs itself, through **43 tools**.
+gateway runs itself, through **49 tools**.
 
 It is built to be run once and shared:
 
@@ -145,6 +145,31 @@ occurrences applied. For an all-day event, `end` is the last day, inclusive.
 Times are forgiving on input: `2026-09-24T10:00`, `2026-09-24`, `today`,
 `tomorrow`, `+7d`. A time written without an offset is read in the calendar
 account's own timezone, which is set per account.
+
+### Tasks (CalDAV)
+
+| Tool                | Description                                                      |
+| ------------------- | ---------------------------------------------------------------- |
+| `list_tasks`        | Open (or done) tasks of a list, or of every list, soonest due first |
+| `get_task`          | One task in full, with its notes                                 |
+| `create_task`       | Add a task: due day or time, start, priority, notes, repeat rule |
+| `update_task`       | Change only the fields you pass, on a conditional write          |
+| `complete_task`     | Tick a task off, or open it again                                |
+| `delete_task`       | Delete a task (`dry_run` shows which one)                        |
+
+Tasks are the `VTODO` entries of the calendar accounts: a task list is a CalDAV
+collection whose `supported-calendar-component-set` takes `VTODO` (Nextcloud
+Tasks, Thunderbird, Radicale, DAVx⁵ with an Android task app). Without
+a name, the tools use the account's **default task list** (set on the calendar
+form, which lists the task lists the server has), else the first list that
+holds only tasks. A read-only calendar account cannot change tasks either.
+
+A due date given as a day (`2026-12-15`, `tomorrow`, `+3d`) stays a day, as task
+apps write it; one with a time stays a time. Priorities are `high` (1), `medium`
+(5), `low` (9) or a number from 1 to 9 (RFC 5545). Completing a repeating task
+completes this occurrence: its dates move to the next one and it stays open;
+once its rule has no next occurrence, it is completed for good. Changes keep
+what the agent does not know about (alarms, categories, sub-task links).
 
 ### Contacts (CardDAV)
 
@@ -657,7 +682,7 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp/<id>     43 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     49 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  │                                          │───▶ CardDAV

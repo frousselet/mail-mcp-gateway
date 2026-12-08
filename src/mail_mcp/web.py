@@ -1737,6 +1737,7 @@ def _calendar_from_form(form: Any) -> CalendarAccount:
         password_from=field("password_from"),
         timezone=field("timezone", "UTC") or "UTC",
         default_calendar=field("default_calendar"),
+        default_task_list=field("default_task_list"),
         read_only=bool(form.get("read_only")),
     )
 
@@ -1783,10 +1784,12 @@ async def _probe_calendar(account: CalendarAccount) -> dict[str, Any]:
         await client.close()
 
     names = ", ".join(c["name"] for c in report["calendars"]) or "none"
+    lists = ", ".join(c["name"] for c in report["task_lists"]) or "none"
     return {
         "ok": True,
-        "message": f"Connected. Calendars found: {names}.",
+        "message": f"Connected. Calendars found: {names}. Task lists found: {lists}.",
         "calendars": report["calendars"],
+        "task_lists": report["task_lists"],
     }
 
 
@@ -1873,6 +1876,7 @@ def _calendar_values(calendar: CalendarAccount) -> dict[str, Any]:
         "username": "" if calendar.username == calendar.address else calendar.username,
         "timezone": calendar.timezone,
         "default_calendar": calendar.default_calendar,
+        "default_task_list": calendar.default_task_list,
         "read_only": calendar.read_only,
         "password_from": calendar.password_from,
     }

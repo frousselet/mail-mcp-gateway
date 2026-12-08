@@ -213,7 +213,7 @@ def access_badge(read_only: bool, drafts_only: bool = False) -> str:
 
 def calendar_badge(read_only: bool) -> str:
     """What the agent may do with a calendar account, in words."""
-    return _badge("Read only", "read") if read_only else _badge("Can change events", "write")
+    return _badge("Read only", "read") if read_only else _badge("Can change events and tasks", "write")
 
 
 def _option_list(options: list[tuple[str, str]], selected: str) -> str:
@@ -1690,18 +1690,25 @@ def calendar_form_page(
         first one is used otherwise.</span>
         <input id="default_calendar" name="default_calendar" autocomplete="off"
         placeholder="Personal" value="{_value(values, 'default_calendar')}"></label>
+      <label class="field" for="default_task_list">Default task list<span class="hint">Optional;
+        otherwise the first list that holds only tasks.</span>
+        <input id="default_task_list" name="default_task_list" autocomplete="off"
+        placeholder="Tasks" value="{_value(values, 'default_task_list')}"></label>
     </div>
     <label class="field" for="default_calendar_pick" id="default_calendar_pick_label" data-js-hidden="1">
       Calendars found<span class="hint">Pick one to use as the default.</span>
       <select id="default_calendar_pick"></select></label>
+    <label class="field" for="default_task_list_pick" id="default_task_list_pick_label" data-js-hidden="1">
+      Task lists found<span class="hint">Pick one to use as the default.</span>
+      <select id="default_task_list_pick"></select></label>
   </div>
 
   <fieldset class="scope">
     <legend>What the agent may do with these calendars</legend>
     <label class="check" for="read_only">
       <input type="checkbox" id="read_only" name="read_only" value="1"{_checked(values, "read_only")}>
-      <span><strong>Read only.</strong> The agent can read events and find free time,
-      but never create, change, delete or answer invitations.</span>
+      <span><strong>Read only.</strong> The agent can read events and tasks and find
+      free time, but never create, change or delete them, nor answer invitations.</span>
     </label>
   </fieldset>
 
