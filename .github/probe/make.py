@@ -9,7 +9,7 @@ LINES = [
 ]
 image = Image.new("L", (2480, 1200), 255)  # A4 width at 300 dpi
 draw = ImageDraw.Draw(image)
-font = ImageFont.load_default(size=56)
+font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 56)
 for i, line in enumerate(LINES):
     draw.text((150, 150 + i * 120), line, fill=0, font=font)
 image.save("/tmp/scan.png")
