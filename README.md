@@ -584,11 +584,21 @@ administrator made one. Every other account gets a "page not found" there.
   elsewhere. They run in the background, three mailboxes at a time, and are
   kept in memory for an hour; the page reloads itself once they are in.
   **Count messages again** forces a new count.
-- **Full-text index**: messages indexed and still to read, size in memory, size
-  and date of the encrypted file, unsaved changes, the last round and how long
-  it took, the round interval and workers, then each indexed mailbox with its
-  owner, messages, folders, date range, last update and state.
-  **Update the index now** starts a round.
+- **Full-text index**: first, in a sentence, what is left (mailboxes waiting
+  for their first round or failing, messages left to read, messages left to
+  read by meaning) or that it is up to date. Then each indexed mailbox with its
+  owner, what it reads (messages only, attachments, attachments and OCR) and
+  its folders, a bar and a count for each step (**Text**: messages read out of
+  those on the server, 5,200 of 12,600, 41%; **By meaning**: messages with a
+  vector, or Off), its date range, last update and state. Below, the size in
+  memory, the encrypted file, the last round and how long it took, the round
+  interval, and the search by meaning overall. **Update the index now** starts
+  a round.
+- **Calendar index**: the same for the events and tasks of each indexed
+  calendar account: how many, how many read by meaning, when last read.
+- While an index still has something to read, both sections update by
+  themselves every 10 seconds (the page asks `/admin/indexes`, the sections
+  alone), and stop once nothing is left.
 - **Mailbox pages**: each mailbox's address opens its own page. The gateway
   counts every mailbox every 6 hours, page visits or not, and keeps one point a
   day for three years (`mail_counts.json` next to the store: numbers keyed by

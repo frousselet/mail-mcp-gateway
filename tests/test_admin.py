@@ -94,6 +94,7 @@ async def test_the_owner_sees_every_user(client, gateway):
         ("POST", "/admin/users/{owner}/invite"),
         ("POST", "/admin/activity"),
         ("GET", "/admin/mailboxes/box_anything"),
+        ("GET", "/admin/indexes"),
     ],
 )
 async def test_other_users_get_not_found(client, gateway, method, path):
@@ -236,13 +237,167 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
         await asyncio.sleep(0.05)
     page = await client.get("/admin")
     assert "Full-text index" in page.text
-    assert "Up to date" in page.text
+    assert "Up to date: 3 messages in 1 mailbox." in page.text
     assert account.address in page.text
+    assert "All 3" in page.text  # the text read in full
     assert "Messages indexed" in page.text
     assert "Not written yet" in page.text  # no file for an in-memory index
+    assert "data-refresh" not in page.text  # nothing left to read: no updates
+
+    # The sections alone, as the page fetches them while reading, with the
+    # form token in their form.
+    part = await client.get("/admin/indexes")
+    assert part.status_code == 200
+    assert part.text.startswith('<div id="indexes">')
+    assert "Up to date: 3 messages in 1 mailbox." in part.text
+    assert re.search(r'action="/admin/index/round"><input type="hidden" name="csrf"', part.text)
 
     response = await client.post("/admin/index/round", data={})
     assert response.headers["location"] == "/admin?notice=index_round"
+
+
+def _box(**changes):
+    box = {
+        "account_id": "box_1", "address": "me@example.test", "owner": "owner@example.test",
+        "attachments": True, "ocr": True, "semantic": True, "vectors": (900, 3000),
+        "status": {"messages": 1200, "backlog": 2800, "synced_at": 0, "error": ""},
+        "detail": {"folders": 7, "messages": 1200, "bytes": 0, "oldest": None, "newest": None},
+    }
+    return {**box, **changes}
+
+
+def _view(boxes, calendars=None, **changes):
+    statuses = [box["status"] for box in boxes if box["status"]]
+    view = {
+        "enabled": True, "available": True, "problem": "", "memory_bytes": 0,
+        "snapshot_bytes": None, "saved_at": 0, "interval": 900, "running": False,
+        "round_finished_at": 0, "round_seconds": 0, "mailboxes": boxes,
+        "messages": sum(status["messages"] for status in statuses),
+        "backlog": sum(status["backlog"] for status in statuses),
+        "failing": sum(1 for status in statuses if status["error"]),
+        "waiting": sum(1 for box in boxes if box["status"] is None),
+        "meaning": {"enabled": True, "available": True, "problem": "", "mailboxes": 1,
+                    "done": 900, "total": 3000, "model": "e5-small", "threads": 2},
+        "meaning_left": sum(t - d for box in boxes if box["vectors"] for d, t in [box["vectors"]]),
+        "calendars": calendars or {"enabled": False},
+    }
+    return {**view, **changes}
+
+
+def test_the_index_section_shows_how_far_each_step_has_read():
+    view = _view([
+        _box(),
+        _box(account_id="box_2", address="old@example.test", ocr=False, semantic=False,
+             vectors=None, status={"messages": 500, "backlog": 0, "synced_at": 0, "error": ""}),
+        _box(account_id="box_3", address="new@example.test", status=None, detail=None,
+             vectors=None),
+    ])
+    assert admin.index_busy(view)
+    html = ui.index_sections(view, time.time(), busy=True)
+    # What is left, in one place.
+    assert ("1 mailbox waiting for their first round. 2,800 messages left to read in "
+            "1 mailbox. 2,100 messages left to read by meaning.") in html
+    assert ui._badge("Reading", "attn") in html
+    # Each mailbox, each step: the text, then the meaning.
+    assert "1,200 of 4,000, 30%" in html and '<span class="bar w30">' in html
+    assert "900 of 3,000, 30%" in html
+    assert "All 500" in html
+    assert "Attachments and OCR, 7 folders" in html
+    assert "Attachments, 7 folders" in html
+    assert '<span class="label">By meaning</span><span class="muted">Off</span>' in html
+    assert "Waiting for its first round." in html
+    # While reading, the sections come again every 10 seconds.
+    assert '<div id="indexes" data-refresh="/admin/indexes">' in html
+    assert "Updates by itself every 10 seconds while reading." in html
+
+    done = _view([_box(vectors=(3000, 3000),
+                       status={"messages": 4000, "backlog": 0, "synced_at": 0, "error": ""})])
+    assert not admin.index_busy(done)
+    html = ui.index_sections(done, time.time(), busy=False)
+    assert "Up to date: 4,000 messages in 1 mailbox." in html
+    assert "All 4,000" in html and "All 3,000" in html
+    assert "data-refresh" not in html and "Updates by itself" not in html
+
+    stopped = _view([_box()], meaning={"enabled": True, "available": False, "problem": "x"})
+    assert ui._badge("Stopped", "bad") in ui.index_sections(stopped, time.time(), busy=True)
+    # Never 100% before the end.
+    assert "9,999 of 10,000, 99%" in ui._progress(9999, 10000)
+
+
+def test_the_calendar_index_has_its_own_section():
+    calendars = {
+        "enabled": True, "available": True, "problem": "", "entries": 15, "waiting": 1,
+        "failing": 0, "meaning_left": 5,
+        "calendars": [
+            {"account_id": "cal_1", "address": "me@icloud.test", "owner": "owner@example.test",
+             "semantic": True, "vectors": (10, 15),
+             "status": {"events": 12, "tasks": 3, "synced_at": 0, "error": ""}},
+            {"account_id": "cal_2", "address": "work@caldav.test", "owner": "bob@example.test",
+             "semantic": False, "vectors": None, "status": None},
+        ],
+    }
+    view = _view([], calendars=calendars)
+    assert admin.index_busy(view)  # a calendar still reading
+    html = ui.index_sections(view, time.time(), busy=True)
+    assert '<h2 id="calendar-index">Calendar index</h2>' in html
+    assert ("1 calendar account waiting for their first round. 5 events and tasks left "
+            "to read by meaning.") in html
+    assert "12 events, 3 tasks" in html and "10 of 15, 66%" in html
+    assert "work@caldav.test" in html and "Waiting for its first round." in html
+    assert ui.index_sections(_view([]), time.time(), busy=False).count("<section") == 1
+
+
+def test_the_index_view_reads_each_step_and_each_calendar():
+    from mail_mcp.calendars import CalendarAccount
+
+    class Index:
+        available, problem, path, dirty = True, "", None, False
+
+        def status(self, account_id):
+            return {"messages": 10, "backlog": 5, "synced_at": 1.0, "error": ""}
+
+        def detail(self, account_id):
+            return {"folders": 2, "messages": 10, "bytes": 0, "oldest": None, "newest": None}
+
+        def vector_status(self, account_id):
+            return (4, 10)
+
+        def snapshot_info(self):
+            return None
+
+        def size_bytes(self):
+            return 0
+
+    class CalIndex:
+        available, problem = True, ""
+
+        def status(self, account_id):
+            return None if account_id == "cal_2" else {
+                "events": 3, "tasks": 1, "synced_at": 1.0, "error": ""}
+
+        def vector_status(self, account_id):
+            return (1, 4)
+
+    embedder = SimpleNamespace(info=None, available=True, problem="", running=False,
+                               threads=1, computed=0, busy_seconds=0)
+    semantic = SimpleNamespace(embedder=embedder)
+    account = SimpleNamespace(account_id="box_1", address="a@x.test", index=True,
+                              index_attachments=True, index_ocr=True, index_semantic=True)
+    calendar = dataclasses.replace(
+        CalendarAccount(account_id="cal_1", address="c@x.test", url="https://dav.x.test/"),
+        index=True, index_semantic=True,
+    )
+    other = dataclasses.replace(calendar, account_id="cal_2", index_semantic=False)
+    view = admin.index_view(Index(), None, [(account, "o@x.test")], semantic,
+                            calendars=[(calendar, "o@x.test"), (other, "o@x.test")],
+                            calendar_index=CalIndex())
+    box = view["mailboxes"][0]
+    assert box["ocr"] and box["semantic"] and box["vectors"] == (4, 10)
+    assert view["backlog"] == 5 and view["meaning_left"] == 6
+    cal = view["calendars"]
+    assert [row["vectors"] for row in cal["calendars"]] == [(1, 4), None]
+    assert cal["entries"] == 4 and cal["waiting"] == 1 and cal["meaning_left"] == 3
+    assert admin.index_busy(view)
 
 
 # --- managing users -----------------------------------------------------------
