@@ -56,6 +56,7 @@ class CalendarAccount:
     timeout: float = 30.0
 
     default_calendar: str = ""  # display name or href of the preferred calendar
+    default_task_list: str = ""  # display name or href of the preferred task list
     timezone: str = "UTC"  # how to read times given without an offset
     created_at: int = 0
     discovered_home: str = ""  # calendar-home-set, cached after discovery
@@ -136,6 +137,7 @@ class CalendarAccount:
             "url": self.entry_point(),
             "read_only": self.read_only,
             "default_calendar": self.default_calendar,
+            "default_task_list": self.default_task_list,
             "timezone": self.timezone,
         }
 

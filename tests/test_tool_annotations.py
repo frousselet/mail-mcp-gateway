@@ -10,19 +10,19 @@ READ_ONLY = {
     "search_trash", "get_message", "search_contacts", "get_contact",
     "get_thread", "get_attachment", "list_calendars", "list_events",
     "search_events", "get_event", "find_free_time", "list_filters", "get_filter",
-    "list_subscriptions", "get_rules",
+    "list_subscriptions", "get_rules", "list_tasks", "get_task",
 }
 SENDS = {"send_message", "reply_message", "forward_message", "send_draft", "unsubscribe"}
 DESTRUCTIVE = {
     "edit_message", "update_draft", "move_messages", "delete_messages",
     "update_event", "delete_event", "set_filter", "delete_filter", "set_rules",
-    "delete_folder",
+    "delete_folder", "update_task", "delete_task",
 }
 
 
 async def test_every_tool_says_what_it_can_do():
     tools = {tool.name: tool for tool in await server.mcp.list_tools()}
-    assert len(tools) == 43
+    assert len(tools) == 49
     for name, tool in tools.items():
         hints = tool.annotations
         assert hints is not None, name

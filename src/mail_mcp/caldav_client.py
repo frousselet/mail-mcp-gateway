@@ -37,6 +37,7 @@ from mail_mcp.events import (
     parse_events,
     zone,
 )
+from mail_mcp.tasks import TaskRecord, master_task, parse_tasks, sort_key
 
 logger = logging.getLogger("mail-mcp.caldav")
 
@@ -90,6 +91,16 @@ _REPORT_BY_UID = """<?xml version="1.0" encoding="utf-8"?>
   </c:filter>
 </c:calendar-query>"""
 
+_REPORT_TASKS = """<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><d:getetag/><c:calendar-data/></d:prop>
+  <c:filter>
+    <c:comp-filter name="VCALENDAR">
+      <c:comp-filter name="VTODO"/>
+    </c:comp-filter>
+  </c:filter>
+</c:calendar-query>"""
+
 
 # Every entry of a calendar, with only its UIDs (RFC 4791 9.6): what is left to
 # find an entry by UID on a server that refuses UID filters. A server that
@@ -127,6 +138,12 @@ class CalendarInfo:
     description: str = ""
     color: str = ""
     read_only: bool = False
+    # What it may hold (VEVENT, VTODO...); empty when the server does not
+    # say, which means anything (RFC 4791 5.2.3).
+    components: frozenset[str] = frozenset()
+
+    def holds(self, component: str) -> bool:
+        return not self.components or component in self.components
 
     def matches(self, selector: str) -> bool:
         wanted = selector.strip().lower().rstrip("/")
@@ -181,7 +198,7 @@ class CalDavClient:
             event_hooks={"request": [_guard]},
         )
         self._home: str = account.discovered_home or ""
-        self._calendars: list[CalendarInfo] | None = None
+        self._collections: list[CalendarInfo] | None = None
         # iCloud answers every calendar-query with a UID filter with 412
         # (python-caldav issue 783): once a server has refused one, entries
         # are found by UID without it.
@@ -265,7 +282,7 @@ class CalDavClient:
             )
         if response.status_code == 404:
             raise CalDavError(
-                "That calendar or entry no longer exists on the server.", status=404
+                "That calendar, list or entry no longer exists on the server.", status=404
             )
         if response.status_code not in expected:
             # The body stays in the log: echoing it would let a connection
@@ -338,10 +355,10 @@ class CalDavClient:
         logger.info("CalDAV home for %s: %s", self.account.address, self._home)
         return self._home
 
-    async def list_calendars(self, refresh: bool = False) -> list[CalendarInfo]:
-        """List the calendars that can hold events."""
-        if self._calendars is not None and not refresh:
-            return self._calendars
+    async def _list_collections(self, refresh: bool = False) -> list[CalendarInfo]:
+        """Every calendar collection of the account: events, tasks or both."""
+        if self._collections is not None and not refresh:
+            return self._collections
         home = await self.calendar_home()
         response = await self._request(
             "PROPFIND",
@@ -350,7 +367,7 @@ class CalDavClient:
             headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
             what="calendar listing",
         )
-        calendars: list[CalendarInfo] = []
+        collections: list[CalendarInfo] = []
         for entry in self._tree(response).findall(".//d:response", NS):
             href_node = entry.find("d:href", NS)
             if href_node is None or not href_node.text:
@@ -359,9 +376,7 @@ class CalDavClient:
             if entry.find(".//d:resourcetype/c:calendar", NS) is None:
                 continue
             components = entry.findall(".//c:supported-calendar-component-set/c:comp", NS)
-            names = {c.get("name", "").upper() for c in components}
-            if names and "VEVENT" not in names:
-                continue  # task or journal collection
+            names = frozenset(c.get("name", "").upper() for c in components) - {""}
             privileges = entry.findall(".//d:current-user-privilege-set/d:privilege", NS)
             can_write = not privileges or any(
                 privilege.find("d:write", NS) is not None
@@ -372,7 +387,7 @@ class CalDavClient:
             display = entry.find(".//d:displayname", NS)
             description = entry.find(".//c:calendar-description", NS)
             color = entry.find(".//a:calendar-color", NS)
-            calendars.append(
+            collections.append(
                 CalendarInfo(
                     href=href,
                     name=(display.text or "").strip()
@@ -385,11 +400,20 @@ class CalDavClient:
                     if color is not None and color.text
                     else "",
                     read_only=not can_write,
+                    components=names,
                 )
             )
-        calendars.sort(key=lambda c: c.name.lower())
-        self._calendars = calendars
-        return calendars
+        collections.sort(key=lambda c: c.name.lower())
+        self._collections = collections
+        return collections
+
+    async def list_calendars(self, refresh: bool = False) -> list[CalendarInfo]:
+        """List the calendars that can hold events."""
+        return [c for c in await self._list_collections(refresh) if c.holds("VEVENT")]
+
+    async def list_task_lists(self, refresh: bool = False) -> list[CalendarInfo]:
+        """List the collections that can hold tasks (VTODO)."""
+        return [c for c in await self._list_collections(refresh) if c.holds("VTODO")]
 
     async def resolve_calendar(self, selector: str | None = None) -> CalendarInfo:
         """Pick the calendar a call is about, by name or href."""
@@ -407,15 +431,44 @@ class CalDavClient:
             )
         return calendars[0]
 
+    async def resolve_task_list(self, selector: str | None = None) -> CalendarInfo:
+        """Pick the task list a call is about, by name or href.
+
+        Without a name: the account's default task list, else the first list
+        that holds tasks only (a calendar that also takes tasks is rarely
+        where a person keeps them), else the first one.
+        """
+        lists = await self.list_task_lists()
+        if not lists:
+            raise CalDavError(
+                f"{self.account.address} has no task list: none of its calendar "
+                "collections takes tasks (VTODO)."
+            )
+        wanted = (selector or self.account.default_task_list or "").strip()
+        if wanted:
+            for task_list in lists:
+                if task_list.matches(wanted):
+                    return task_list
+            known = ", ".join(t.name for t in lists)
+            raise CalDavError(f"No task list named {wanted!r}. Available: {known}.")
+        only_tasks = [t for t in lists if t.components == frozenset({"VTODO"})]
+        return (only_tasks or lists)[0]
+
     async def check(self) -> dict[str, Any]:
         """Log in and report what was found, for the connection test."""
-        calendars = await self.list_calendars(refresh=True)
+        collections = await self._list_collections(refresh=True)
         return {
             "ok": True,
             "home": self._home,
             "calendars": [
                 {"name": c.name, "href": c.href, "read_only": c.read_only}
-                for c in calendars
+                for c in collections
+                if c.holds("VEVENT")
+            ],
+            "task_lists": [
+                {"name": c.name, "href": c.href, "read_only": c.read_only}
+                for c in collections
+                if c.holds("VTODO")
             ],
         }
 
@@ -496,7 +549,7 @@ class CalDavClient:
         """
         guess = target.href.rstrip("/") + f"/{_safe_name(uid)}.ics"
         try:
-            raw, etag = await self._get(guess, "event fetch")
+            raw, etag = await self._get(guess, "entry fetch")
         except CalDavError as e:
             if e.status in (0, 401):
                 raise
@@ -540,7 +593,7 @@ class CalDavClient:
         if match is None:
             return None
         href = match[0]
-        raw, etag = await self._get(href, "event fetch")
+        raw, etag = await self._get(href, "entry fetch")
         return href, raw, etag
 
     def _entries(
@@ -593,6 +646,70 @@ class CalDavClient:
             raise CalDavError("That calendar entry holds no event.")
         return master
 
+    # --- tasks ---------------------------------------------------------------
+
+    def _parse_tasks(self, response: httpx.Response, task_list: CalendarInfo) -> list[TaskRecord]:
+        tasks: list[TaskRecord] = []
+        for entry in self._tree(response).findall(".//d:response", NS):
+            href_node = entry.find("d:href", NS)
+            data_node = entry.find(".//c:calendar-data", NS)
+            if href_node is None or data_node is None or not data_node.text:
+                continue
+            etag_node = entry.find(".//d:getetag", NS)
+            try:
+                records = parse_tasks(
+                    data_node.text,
+                    href=href_node.text.strip(),
+                    etag=usable_etag(etag_node.text or "") if etag_node is not None else "",
+                    task_list=task_list.name,
+                )
+            except ValueError as e:
+                # One unreadable entry should not hide the whole list.
+                logger.info("Skipping a task in %s: %s", task_list.name, e)
+                continue
+            master = master_task(records)
+            if master is not None:
+                tasks.append(master)
+        return tasks
+
+    async def tasks_in(self, task_list: str | None = None) -> tuple[list[TaskRecord], CalendarInfo]:
+        """Every task of a list, open ones first, the soonest due first."""
+        target = await self.resolve_task_list(task_list)
+        response = await self._request(
+            "REPORT",
+            self.absolute(target.href),
+            body=_REPORT_TASKS,
+            headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+            what="task query",
+        )
+        tasks = self._parse_tasks(response, target)
+        tasks.sort(key=lambda t: sort_key(t, self.account.timezone))
+        return tasks, target
+
+    async def find_task(
+        self, uid: str, *, task_list: str | None = None
+    ) -> tuple[TaskRecord | None, CalendarInfo]:
+        """Find one task by its UID inside a list."""
+        target = await self.resolve_task_list(task_list)
+        found = await self._resource_by_uid(target, uid, "VTODO")
+        if found is None:
+            return None, target
+        href, raw, etag = found
+        tasks = [
+            t
+            for t in parse_tasks(raw, href=href, etag=etag, task_list=target.name)
+            if t.uid == uid
+        ]
+        return master_task(tasks), target
+
+    async def fetch_task(self, href: str, task_list: str = "") -> TaskRecord:
+        """Read one task by its href."""
+        raw, etag = await self._get(href, "task fetch")
+        master = master_task(parse_tasks(raw, href=href, etag=etag, task_list=task_list))
+        if master is None:
+            raise CalDavError("That calendar entry holds no task.")
+        return master
+
     # --- writing -------------------------------------------------------------
 
     def _guard_read_only(self, action: str) -> None:
@@ -612,6 +729,19 @@ class CalDavClient:
         target = await self.resolve_calendar(calendar)
         if target.read_only:
             raise CalDavError(f"The calendar {target.name!r} is read-only on the server.")
+        return await self._put_new(target, ics, uid, "new event"), target
+
+    async def create_task(
+        self, ics: bytes, uid: str, *, task_list: str | None = None
+    ) -> tuple[str, CalendarInfo]:
+        """PUT a new task; returns its href."""
+        self._guard_read_only("creating tasks")
+        target = await self.resolve_task_list(task_list)
+        if target.read_only:
+            raise CalDavError(f"The task list {target.name!r} is read-only on the server.")
+        return await self._put_new(target, ics, uid, "new task"), target
+
+    async def _put_new(self, target: CalendarInfo, ics: bytes, uid: str, what: str) -> str:
         href = target.href.rstrip("/") + f"/{_safe_name(uid)}.ics"
         await self._request(
             "PUT",
@@ -622,13 +752,15 @@ class CalDavClient:
                 "If-None-Match": "*",
             },
             expected=(200, 201, 204),
-            what="new event",
+            what=what,
         )
-        return href, target
+        return href
 
-    async def replace(self, href: str, ics: bytes, etag: str = "") -> None:
+    async def replace(
+        self, href: str, ics: bytes, etag: str = "", *, action: str = "changing events"
+    ) -> None:
         """PUT over an existing event, refusing to clobber a newer version."""
-        self._guard_read_only("changing events")
+        self._guard_read_only(action)
         headers = {"Content-Type": "text/calendar; charset=utf-8"}
         if etag:
             headers["If-Match"] = etag
@@ -648,7 +780,9 @@ class CalDavClient:
         *,
         calendar: str = "",
         attempts: int = 2,
-    ) -> EventRecord:
+        read=None,
+        action: str = "changing events",
+    ) -> Any:
         """Read a resource, apply ``transform`` to its bytes, write it back.
 
         The validator comes from **this** GET, not from the REPORT that found
@@ -661,14 +795,18 @@ class CalDavClient:
         replayed once against the newer version before giving up, so a change
         the agent asked for is not dropped because of a concurrent edit it
         could not have known about.
+
+        ``read`` turns an href into a record (events by default, or
+        ``fetch_task``); the record read before the write is returned.
         """
-        self._guard_read_only("changing events")
+        self._guard_read_only(action)
+        read = read or self.fetch
         last_error: CalDavError | None = None
         for attempt in range(max(1, attempts)):
-            current = await self.fetch(href, calendar)
+            current = await read(href, calendar)
             updated = transform(current.raw)
             try:
-                await self.replace(href, updated, etag=current.etag)
+                await self.replace(href, updated, etag=current.etag, action=action)
                 return current
             except CalDavError as e:
                 if e.status != 412:
@@ -679,18 +817,25 @@ class CalDavClient:
                     href,
                     attempt + 1,
                 )
-        raise last_error or CalDavError("The event could not be updated.")
+        raise last_error or CalDavError("The entry could not be updated.")
 
     async def delete_resource(
-        self, href: str, *, calendar: str = "", attempts: int = 2
-    ) -> EventRecord:
+        self,
+        href: str,
+        *,
+        calendar: str = "",
+        attempts: int = 2,
+        read=None,
+        action: str = "deleting events",
+    ) -> Any:
         """Delete a resource, conditional on the version just read."""
-        self._guard_read_only("deleting events")
+        self._guard_read_only(action)
+        read = read or self.fetch
         last_error: CalDavError | None = None
         for attempt in range(max(1, attempts)):
-            current = await self.fetch(href, calendar)
+            current = await read(href, calendar)
             try:
-                await self.delete(href, etag=current.etag)
+                await self.delete(href, etag=current.etag, action=action)
                 return current
             except CalDavError as e:
                 if e.status != 412:
@@ -701,10 +846,10 @@ class CalDavClient:
                     href,
                     attempt + 1,
                 )
-        raise last_error or CalDavError("The event could not be deleted.")
+        raise last_error or CalDavError("The entry could not be deleted.")
 
-    async def delete(self, href: str, etag: str = "") -> None:
-        self._guard_read_only("deleting events")
+    async def delete(self, href: str, etag: str = "", *, action: str = "deleting events") -> None:
+        self._guard_read_only(action)
         headers = {"If-Match": etag} if etag else {}
         await self._request(
             "DELETE",

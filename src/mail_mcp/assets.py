@@ -984,7 +984,26 @@ function onAuthChange() {
 
 // --- calendar form ---------------------------------------------------------
 const CALENDAR_FIELDS = ['address', 'secret', 'url', 'username', 'timezone', 'default_calendar',
-  'connection_id', 'calendar_id'];
+  'default_task_list', 'connection_id', 'calendar_id'];
+
+// Offer what the server listed as choices for a default (calendar, task list).
+function fillPicker(id, items, blank) {
+  const picker = $(id);
+  if (!picker || !(items || []).length) return;
+  picker.innerHTML = '';
+  const empty = document.createElement('option');
+  empty.value = ''; empty.textContent = blank;
+  picker.appendChild(empty);
+  for (const item of items) {
+    const option = document.createElement('option');
+    option.value = item.name;
+    option.textContent = item.name + (item.read_only ? ' (read-only on the server)' : '');
+    picker.appendChild(option);
+  }
+  picker.hidden = false;
+  const wrapper = $(id + '_label');
+  if (wrapper) wrapper.hidden = false;
+}
 
 async function testCalendar(button) {
   const restore = busy(button, 'Testing');
@@ -995,21 +1014,9 @@ async function testCalendar(button) {
     payload.password_from = link && link.checked ? link.value : '';
     const result = await postJSON('/test-calendar', payload);
     setStatus('probe', result.message, result.ok ? 'ok' : 'error');
-    const picker = $('default_calendar_pick');
-    if (result.ok && picker && (result.calendars || []).length) {
-      picker.innerHTML = '';
-      const blank = document.createElement('option');
-      blank.value = ''; blank.textContent = '(first calendar)';
-      picker.appendChild(blank);
-      for (const calendar of result.calendars) {
-        const option = document.createElement('option');
-        option.value = calendar.name;
-        option.textContent = calendar.name + (calendar.read_only ? ' (read-only on the server)' : '');
-        picker.appendChild(option);
-      }
-      picker.hidden = false;
-      const wrapper = $('default_calendar_pick_label');
-      if (wrapper) wrapper.hidden = false;
+    if (result.ok) {
+      fillPicker('default_calendar_pick', result.calendars, '(first calendar)');
+      fillPicker('default_task_list_pick', result.task_lists, '(first task list)');
     }
   } catch (error) {
     setStatus('probe', error.message, 'error');
@@ -1207,8 +1214,8 @@ document.addEventListener('change', function (event) {
   if (event.target.id === 'auth') onAuthChange();
   if (event.target.name === 'access' || event.target.id === 'index') onScopeChange();
   if (event.target.id === 'password_from') onPasswordLinkChange();
-  if (event.target.id === 'default_calendar_pick') {
-    const target = $('default_calendar');
+  if (event.target.id === 'default_calendar_pick' || event.target.id === 'default_task_list_pick') {
+    const target = $(event.target.id.replace(/_pick$/, ''));
     if (target) target.value = event.target.value;
   }
   // Typing a date on the activity page means "these dates", not the preset.
@@ -1252,7 +1259,7 @@ document.addEventListener('DOMContentLoaded', function () {
   watchSections();
   // These panels render visible so the form still works without scripting;
   // hide them only once we know scripting is available to bring them back.
-  for (const id of ['oauth_fields', 'default_calendar_pick_label']) {
+  for (const id of ['oauth_fields', 'default_calendar_pick_label', 'default_task_list_pick_label']) {
     const node = $(id);
     if (node && node.dataset.jsHidden === '1') node.hidden = true;
   }

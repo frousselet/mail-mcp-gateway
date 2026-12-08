@@ -190,8 +190,8 @@ def _propfind(state: FakeCalDAVState, path: str, body: str, depth: str) -> Respo
             "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
             f"<d:displayname>{calendar.name}</d:displayname>"
             "<c:supported-calendar-component-set>"
-            f'<c:comp name="{calendar.component}"/>'
-            "</c:supported-calendar-component-set>"
+            + "".join(f'<c:comp name="{name}"/>' for name in calendar.component.split(","))
+            + "</c:supported-calendar-component-set>"
             f"<d:current-user-privilege-set>{privileges}</d:current-user-privilege-set>"
             '<a:calendar-color>#FF2968</a:calendar-color>'
             "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"

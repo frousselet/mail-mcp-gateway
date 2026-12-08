@@ -34,6 +34,7 @@ from mcp.types import ToolAnnotations
 
 from mail_mcp import activity, formatting, mailstats, mutf7, smtp_client
 from mail_mcp import rules as rulebook
+from mail_mcp import tasks as todo
 from mail_mcp import unsubscribe as lists
 from mail_mcp.accounts import AccountConfigError, AccountSet, MailAccount
 from mail_mcp.activity import ActivityEntry, ActivityLog
@@ -100,8 +101,9 @@ WATCHER = None  # type: ignore[assignment]
 HABITS = None  # type: ignore[assignment]
 
 INSTRUCTIONS = (
-    "Read and send email (IMAP/SMTP) and read and write calendars (CalDAV, "
-    "including Apple iCloud) for the accounts attached to this connection.\n\n"
+    "Read and send email (IMAP/SMTP) and read and write calendars and tasks "
+    "(CalDAV, including Apple iCloud) for the accounts attached to this "
+    "connection.\n\n"
     "Start with `list_accounts` to see which mailboxes and calendar accounts "
     "are available: every tool takes an optional `account` (an address, a label "
     "or an id) and falls back to the connection's default.\n\n"
@@ -121,6 +123,9 @@ INSTRUCTIONS = (
     "`get_event`, `find_free_time`.\n"
     "Calendars, writing: `create_event`, `update_event`, `delete_event`, "
     "`respond_to_event`.\n"
+    "Tasks (to-dos kept in the calendar accounts, in CalDAV task lists): "
+    "`list_tasks`, `get_task`, `create_task`, `update_task`, `complete_task`, "
+    "`delete_task`.\n"
     "Contacts, reading: `search_contacts`, `get_contact` (every address book of "
     "the connection at once). Look a person up there before searching the mail "
     "for their address.\n"
@@ -139,7 +144,7 @@ INSTRUCTIONS = (
     "shared between folders: after a move, list again to get the new UID. "
     "Editing a message rewrites it, so `update_draft` and `edit_message` "
     "return a new UID too.\n\n"
-    "Events are identified by their UID, which does not change. Times may be "
+    "Events and tasks are identified by their UID, which does not change. Times may be "
     "given as 2026-09-24T10:00, a plain date, \'today\', \'tomorrow\' or an "
     "offset such as \'+7d\'; a time written without an offset is read in the "
     "calendar account\'s own timezone.\n\n"
@@ -255,6 +260,7 @@ def _calendar_from_env() -> CalendarAccount | None:
         secret=os.environ.get("MAIL_CALDAV_PASSWORD", ""),
         timezone=os.environ.get("MAIL_CALDAV_TIMEZONE", "UTC").strip() or "UTC",
         default_calendar=os.environ.get("MAIL_CALDAV_DEFAULT_CALENDAR", "").strip(),
+        default_task_list=os.environ.get("MAIL_CALDAV_DEFAULT_TASK_LIST", "").strip(),
         verify_ssl=_bool_env("MAIL_VERIFY_SSL", True),
         read_only=_bool_env("MAIL_CALDAV_READ_ONLY", False),
         timeout=float(os.environ.get("MAIL_TIMEOUT", "30")),
@@ -3395,6 +3401,381 @@ def _free_slots(
             slots.append((cursor, day_end))
         day += timedelta(days=1)
     return slots
+
+
+# ---------------------------------------------------------------------------
+# Tools: tasks (CalDAV VTODO, in the calendar accounts)
+# ---------------------------------------------------------------------------
+
+_TASK_VIEWS = ("open", "done", "all")
+
+
+async def _find_task(client: CalDavClient, uid: str, task_list: str | None):
+    """Locate a task by UID: the named list first, then the others."""
+    record, target = await client.find_task(uid, task_list=task_list)
+    if record is not None:
+        return record, target
+    if task_list:
+        raise CalDavError(
+            f"No task with UID {uid} in {target.name!r}. "
+            "List the tasks again, or pass another task_list."
+        )
+    for candidate in await client.list_task_lists():
+        if candidate.href == target.href:
+            continue
+        record, found = await client.find_task(uid, task_list=candidate.href)
+        if record is not None:
+            return record, found
+    raise CalDavError(f"No task with UID {uid} in this account. It may have been deleted.")
+
+
+def _due_text(value: date | datetime | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M")
+    return value.isoformat()
+
+
+@mcp.tool(annotations=READ)
+async def list_tasks(
+    task_list: str | None = None,
+    show: str = "open",
+    due_before: str | None = None,
+    query: str | None = None,
+    all_lists: bool = False,
+    limit: int = 50,
+    account: str | None = None,
+) -> str:
+    """List the tasks (to-dos) of a task list: open ones first, soonest due first.
+
+    Tasks live in the calendar accounts, in the CalDAV lists that hold to-dos
+    (Nextcloud Tasks, Thunderbird, Radicale...). The answer names the other
+    lists of the account.
+
+    Args:
+        task_list: Which list to read, by name; omit for the account's default.
+        show: 'open' (to do and in progress, the default), 'done' (completed or
+            cancelled) or 'all'.
+        due_before: Only tasks due by then: 'today', '+7d', '2026-12-31'.
+        query: Only tasks whose title, notes or categories contain this text.
+        all_lists: Read every task list of the account instead of one.
+        limit: How many tasks to return in all (default 50).
+        account: Which calendar account to read (address, label or id).
+    """
+    try:
+        calendar_account, client = _resolve_calendar(account)
+        view = show.strip().lower()
+        if view not in _TASK_VIEWS:
+            return "Error: show must be open, done or all."
+        tz = calendar_account.timezone
+        now = datetime.now(event_zone(tz))
+        deadline = None
+        if due_before:
+            cutoff = todo.parse_due(due_before, tz)
+            deadline = todo.TaskRecord(due=cutoff).due_moment(tz)
+        wanted = (query or "").strip().lower()
+        lists = await client.list_task_lists()
+        targets = lists if all_lists and lists else [await client.resolve_task_list(task_list)]
+
+        budget = _limit(limit)
+        groups = []
+        for target in targets:
+            tasks, _ = await client.tasks_in(target.href)
+            kept = []
+            for task in tasks:
+                if view == "open" and not task.is_open:
+                    continue
+                if view == "done" and task.is_open:
+                    continue
+                if deadline is not None:
+                    moment = task.due_moment(tz)
+                    if moment is None or moment > deadline:
+                        continue
+                if wanted and wanted not in " ".join(
+                    [task.summary, task.description, " ".join(task.categories)]
+                ).lower():
+                    continue
+                kept.append(task)
+            groups.append((target, kept[:budget]))
+            budget = max(0, budget - len(kept))
+        return formatting.format_tasks(
+            groups,
+            account=calendar_account,
+            lists=lists,
+            shown="" if view == "all" else view,
+            now=now,
+            query=query or "",
+            due_by=_due_text(todo.parse_due(due_before, tz)) if due_before else "",
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def get_task(uid: str, task_list: str | None = None, account: str | None = None) -> str:
+    """Read one task in full, with its notes, by its UID.
+
+    Args:
+        uid: The task UID, as shown by list_tasks.
+        task_list: Which list it is in; omit to search the account's lists.
+        account: Which calendar account to read (address, label or id).
+    """
+    try:
+        calendar_account, client = _resolve_calendar(account)
+        task, target = await _find_task(client, uid, task_list)
+        return formatting.format_task(
+            task,
+            account=calendar_account,
+            task_list=target.name,
+            now=datetime.now(event_zone(calendar_account.timezone)),
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=ADD)
+async def create_task(
+    summary: str,
+    due: str | None = None,
+    start: str | None = None,
+    description: str = "",
+    priority: str | None = None,
+    recurrence: str = "",
+    task_list: str | None = None,
+    account: str | None = None,
+) -> str:
+    """Add a task (to-do) to a task list.
+
+    Args:
+        summary: What there is to do.
+        due: When it is due: a day ('2026-09-24', 'tomorrow', '+3d') or a time
+            ('2026-09-24T18:00'). Omit for no due date.
+        start: When it can be started, same formats. Optional.
+        description: Longer notes.
+        priority: high, medium, low, or 1 (highest) to 9 (lowest).
+        recurrence: 'daily', 'weekly', 'monthly', 'yearly', or a full rule such
+            as 'FREQ=WEEKLY;BYDAY=MO'. Needs a due or start date.
+        task_list: Which list to add it to; omit for the account's default.
+        account: Which calendar account to use (address, label or id).
+    """
+    try:
+        calendar_account, client = _resolve_calendar(account)
+        _ensure_calendar_writable(calendar_account, "creating tasks")
+        tz = calendar_account.timezone
+        dues = todo.parse_due(due, tz) if due else None
+        starts = todo.parse_due(start, tz) if start else None
+        level = todo.parse_priority(priority) if priority else 0
+        uid, ics = todo.build_task(
+            summary=summary,
+            due=dues,
+            start=starts,
+            description=description,
+            priority=level,
+            recurrence=recurrence,
+            tz=tz,
+        )
+        _, target = await client.create_task(ics, uid, task_list=task_list)
+        return formatting.format_action(
+            f"Added **{summary.strip()}** to {target.name} ({calendar_account.address}).",
+            due=_due_text(dues),
+            priority=todo.priority_word(level),
+            repeats=recurrence,
+            uid=uid,
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def update_task(
+    uid: str,
+    summary: str | None = None,
+    due: str | None = None,
+    start: str | None = None,
+    description: str | None = None,
+    priority: str | None = None,
+    status: str | None = None,
+    progress: int | None = None,
+    recurrence: str | None = None,
+    task_list: str | None = None,
+    account: str | None = None,
+) -> str:
+    """Change a task. Only the fields you pass are touched.
+
+    The task is re-read before writing and the write is conditional, so a
+    change made elsewhere in the meantime is reported rather than lost. To
+    tick a task off, complete_task is simpler.
+
+    Args:
+        uid: The UID of the task to change.
+        summary: New title.
+        due: New due date or time; "" removes the due date.
+        start: New start date or time; "" removes it.
+        description: New notes; "" removes them.
+        priority: high, medium, low, none, or 1 (highest) to 9 (lowest).
+        status: needs-action, in-process, completed or cancelled.
+        progress: Percentage done, 0 to 100.
+        recurrence: New repeat rule, or "" to stop it repeating.
+        task_list: Which list it is in; omit to search the account's lists.
+        account: Which calendar account to use (address, label or id).
+    """
+    try:
+        calendar_account, client = _resolve_calendar(account)
+        _ensure_calendar_writable(calendar_account, "changing tasks")
+        task, target = await _find_task(client, uid, task_list)
+        tz = calendar_account.timezone
+        dues = todo.parse_due(due, tz) if due else None
+        starts = todo.parse_due(start, tz) if start else None
+        level = todo.parse_priority(priority) if priority is not None and priority != "" else None
+        state = todo.parse_status(status) if status else None
+
+        def apply(raw: bytes) -> bytes:
+            return todo.edit_task(
+                raw,
+                summary=summary,
+                description=description,
+                due=dues,
+                clear_due=due == "",
+                start=starts,
+                clear_start=start == "",
+                priority=level,
+                status=state,
+                percent=progress,
+                recurrence=recurrence,
+                tz=tz,
+            )
+
+        task = await client.update_resource(
+            task.href,
+            apply,
+            calendar=target.name,
+            read=client.fetch_task,
+            action="changing tasks",
+        )
+        changed = [
+            name
+            for name, value in (
+                ("title", summary),
+                ("due", due),
+                ("start", start),
+                ("notes", description),
+                ("priority", priority),
+                ("status", status),
+                ("progress", progress),
+                ("recurrence", recurrence),
+            )
+            if value is not None
+        ]
+        return formatting.format_action(
+            f"Updated **{summary or task.summary}** in {target.name} "
+            f"({calendar_account.address}).",
+            changed=", ".join(changed) or "nothing",
+            uid=uid,
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=ADD)
+async def complete_task(
+    uid: str,
+    done: bool = True,
+    task_list: str | None = None,
+    account: str | None = None,
+) -> str:
+    """Tick a task off, or open it again with done=false.
+
+    A repeating task is done for this occurrence only: its dates move to the
+    next one and it stays open, as task apps do. Once its rule has no next
+    occurrence, it is completed for good.
+
+    Args:
+        uid: The UID of the task.
+        done: True to mark it done (the default), false to open it again.
+        task_list: Which list it is in; omit to search the account's lists.
+        account: Which calendar account to use (address, label or id).
+    """
+    try:
+        calendar_account, client = _resolve_calendar(account)
+        _ensure_calendar_writable(calendar_account, "changing tasks")
+        task, target = await _find_task(client, uid, task_list)
+        title = task.summary or uid
+        if done and task.done and not task.recurrence:
+            return f"**{title}** is already done ({target.name})."
+        if not done and task.is_open:
+            return f"**{title}** is already open ({target.name})."
+
+        moved: list = []
+
+        def apply(raw: bytes) -> bytes:
+            updated, next_due = todo.complete_task(raw, done=done)
+            moved[:] = [next_due]
+            return updated
+
+        await client.update_resource(
+            task.href,
+            apply,
+            calendar=target.name,
+            read=client.fetch_task,
+            action="changing tasks",
+        )
+        where = f"{target.name} ({calendar_account.address})"
+        if not done:
+            return formatting.format_action(f"Opened **{title}** again in {where}.", uid=uid)
+        if moved and moved[0] is not None:
+            return formatting.format_action(
+                f"Done: **{title}** in {where}. It repeats, so it stays open for "
+                "the next time.",
+                next=_due_text(moved[0]),
+                uid=uid,
+            )
+        return formatting.format_action(f"Done: **{title}** in {where}.", uid=uid)
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def delete_task(
+    uid: str,
+    task_list: str | None = None,
+    dry_run: bool = False,
+    account: str | None = None,
+) -> str:
+    """Delete a task. This cannot be undone: to tick it off, use complete_task.
+
+    Args:
+        uid: The UID of the task to delete.
+        task_list: Which list it is in; omit to search the account's lists.
+        dry_run: Show which task would be deleted, and delete nothing.
+        account: Which calendar account to use (address, label or id).
+    """
+    try:
+        calendar_account, client = _resolve_calendar(account)
+        _ensure_calendar_writable(calendar_account, "deleting tasks")
+        task, target = await _find_task(client, uid, task_list)
+        if dry_run:
+            return "Dry run: nothing was deleted. This task would be:\n\n" + (
+                formatting.format_task(
+                    task,
+                    account=calendar_account,
+                    task_list=target.name,
+                    now=datetime.now(event_zone(calendar_account.timezone)),
+                )
+            )
+        task = await client.delete_resource(
+            task.href,
+            calendar=target.name,
+            read=client.fetch_task,
+            action="deleting tasks",
+        )
+        return formatting.format_action(
+            f"Deleted **{task.summary or uid}** from {target.name} "
+            f"({calendar_account.address}). This cannot be undone.",
+            uid=uid,
+        )
+    except Exception as e:
+        return _handle(e)
 
 
 # ---------------------------------------------------------------------------
