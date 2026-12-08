@@ -85,6 +85,22 @@ async def test_an_indexed_mailbox_is_read_in_the_background_and_shown(client, im
     assert server.INDEX.status(box.account_id) is None
 
 
+async def test_the_mailbox_line_says_what_its_files_and_ocr_gave(client, imap_server):
+    connection_id = await _new_connector(client, "Indexed with files")
+    response = await client.post(
+        f"/connections/{connection_id}/mailboxes",
+        data={**_mailbox_form(imap_server), "index": "1", "index_attachments": "1",
+              "index_ocr": "1"},
+    )
+    assert response.status_code == 303, response.text
+    box = server.STORE.get_connection(connection_id).accounts[0]
+    await _indexed(box.account_id, 3)
+    page = await client.get("/connectors")
+    assert ("Attached files: 0 read, 0 failed; OCR: 0 pictures and scans with text, "
+            "0 without, 0 failed.") in page.text
+    await server.STORE.delete_connection(connection_id)
+
+
 async def test_unticking_the_box_deletes_the_index(client, imap_server):
     connection_id = await _new_connector(client, "Unindexed")
     await client.post(

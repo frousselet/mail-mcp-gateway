@@ -551,9 +551,17 @@ def index_view(
                 ),
                 "status": status,
                 "detail": index.detail(account.account_id) if status is not None else None,
+                # What reading the attached files gave (extract.FileCounts, summed).
+                "files": (
+                    index.file_figures(account.account_id)
+                    if account.index_attachments and status is not None
+                    else None
+                ),
             }
         )
     statuses = [box["status"] for box in boxes if box["status"]]
+    counted = [box["files"] for box in boxes if box["files"]]
+    ocr_on = [box["files"] for box in boxes if box["files"] and box["ocr"]]
     snapshot = index.snapshot_info()
     return {
         "enabled": True,
@@ -579,6 +587,15 @@ def index_view(
             total - done for box in boxes if box["vectors"] for done, total in [box["vectors"]]
         ),
         "calendars": calendar_index_view(calendar_index, calendars or [], semantic),
+        "files": {
+            "mailboxes": len(counted),
+            "files": sum(figures["files"] for figures in counted),
+            "failed": sum(figures["failed"] for figures in counted),
+            "ocr_mailboxes": len(ocr_on),
+            "ocr": sum(figures["ocr"] for figures in ocr_on),
+            "ocr_blank": sum(figures["ocr_blank"] for figures in ocr_on),
+            "ocr_failed": sum(figures["ocr_failed"] for figures in ocr_on),
+        },
     }
 
 

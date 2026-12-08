@@ -35,6 +35,7 @@ import sys
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, fields
 from email import message_from_bytes, policy
 from email.message import Message
 
@@ -51,6 +52,9 @@ MEMORY_BYTES = 1024 * 1024 * 1024
 MAX_PAGES = 200  # PDF pages read
 MAX_SLIDES = 300
 MEMBER_BYTES = 32 * 1024 * 1024  # decompressed bytes read from one archive member
+# What the reader process says on stderr about its OCR: "start" before, then
+# "done <pages> <characters>" or "failed".
+OCR_REPORT = "mail-mcp-ocr:"
 
 TEXT_TYPES = frozenset(
     {
@@ -172,6 +176,38 @@ def refused_content(data: bytes) -> bool:
     return head.startswith(EXECUTABLE_MAGIC) or any(mark in data[:4096] for mark in _ARMOURED)
 
 
+@dataclass
+class Reading:
+    """What reading one attached file gave."""
+
+    text: str = ""
+    failed: bool = False  # its reader stopped on an error, or ran out of time
+    ocr: bool = False  # OCR ran on it: a picture, or the scanned pages of a PDF
+    ocr_text: bool = False  # and found text
+    ocr_failed: bool = False  # OCR started (or was due) and did not finish
+
+
+@dataclass
+class FileCounts:
+    """What reading the attached files of one message gave, file by file."""
+
+    files: int = 0  # files that gave text, by any reader
+    failed: int = 0  # files whose reader failed or ran out of time
+    ocr: int = 0  # pictures and scans in which OCR found text
+    ocr_blank: int = 0  # pictures and scans in which OCR found none
+    ocr_failed: int = 0  # files whose OCR failed or ran out of time
+
+    def add(self, reading: Reading) -> None:
+        self.files += bool(reading.text.strip())
+        self.failed += reading.failed
+        self.ocr += reading.ocr and reading.ocr_text
+        self.ocr_blank += reading.ocr and not reading.ocr_text and not reading.ocr_failed
+        self.ocr_failed += reading.ocr_failed
+
+    def values(self) -> tuple[int, ...]:
+        return tuple(getattr(self, field.name) for field in fields(self))
+
+
 def file_text(
     kind: str,
     data: bytes,
@@ -184,34 +220,73 @@ def file_text(
 ) -> str:
     """The text of one attached file, or "" when it is not to be read.
     ``ocr``: read pictures, and the pages of a PDF without text."""
+    return read_file(
+        kind, data, charset=charset, content_type=content_type, filename=filename,
+        max_chars=max_chars, ocr=ocr,
+    ).text
+
+
+def read_file(
+    kind: str,
+    data: bytes,
+    *,
+    charset: str,
+    content_type: str,
+    filename: str,
+    max_chars: int,
+    ocr: bool = False,
+) -> Reading:
+    """:func:`file_text`, with what happened to the file."""
     if not data or max_chars <= 0 or refused_content(data):
-        return ""
+        return Reading()
     if kind == "image":
         if not ocr or len(data) < OCR_MIN_BYTES or not data.startswith(IMAGE_MAGIC):
-            return ""
+            return Reading()
         return _sandboxed(kind, data, max_chars, ocr=True)
     if kind == "text":
         if b"\x00" in data[:4096]:
-            return ""  # binary after all
+            return Reading()  # binary after all
         try:
             text = data.decode(charset or "utf-8", errors="replace")
         except LookupError:
             text = data.decode("utf-8", errors="replace")
         if content_type.lower() == "text/html" or filename.lower().endswith((".html", ".htm")):
             text = html_to_text(text)
-        return text[:max_chars]
+        return Reading(text[:max_chars])
     if kind == "pdf":
         if b"%PDF-" not in data[:1024] or b"/Encrypt" in data:
-            return ""
+            return Reading()
     elif kind in ("docx", "xlsx", "pptx", "odf"):
         if not data.startswith(b"PK\x03\x04"):
-            return ""  # legacy binary Office, an encrypted OOXML container, or junk
+            return Reading()  # legacy binary Office, an encrypted OOXML container, or junk
     else:
-        return ""
+        return Reading()
     return _sandboxed(kind, data, max_chars, ocr=ocr and kind == "pdf")
 
 
-def _sandboxed(kind: str, data: bytes, max_chars: int, *, ocr: bool = False) -> str:
+def _ocr_report(stderr: bytes | str | None, kind: str, finished: bool) -> dict[str, bool]:
+    """What the reader process said about its OCR: see :data:`OCR_REPORT`."""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    started = done = failed = False
+    chars = 0
+    for line in (stderr or "").splitlines():
+        if not line.startswith(OCR_REPORT):
+            continue
+        words = line[len(OCR_REPORT):].split()
+        if words[:1] == ["start"]:
+            started = True
+        elif words[:1] == ["done"]:
+            done = True
+            chars += int(words[2]) if len(words) > 2 and words[2].isdigit() else 0
+        elif words[:1] == ["failed"]:
+            failed = True
+    # A picture is OCR alone: a reader that stopped early failed its OCR.
+    failed = failed or (started and not done) or (kind == "image" and not finished)
+    return {"ocr": done or failed, "ocr_text": done and chars > 0, "ocr_failed": failed}
+
+
+def _sandboxed(kind: str, data: bytes, max_chars: int, *, ocr: bool = False) -> Reading:
     timeout = OCR_TIMEOUT if ocr else TIMEOUT
     command = [sys.executable, "-I", "-m", "mail_mcp.extract", kind, str(int(max_chars))]
     try:
@@ -224,16 +299,17 @@ def _sandboxed(kind: str, data: bytes, max_chars: int, *, ocr: bool = False) -> 
             env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "OMP_THREAD_LIMIT": "1"},
             check=False,
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
         logger.info("Gave up reading a %s attachment after %d s.", kind, timeout)
-        return ""
+        return Reading(failed=True, **_ocr_report(e.stderr, kind, False))
     except OSError as e:
         logger.warning("Could not start the attachment reader: %s", e)
-        return ""
+        return Reading(failed=True)
     if done.returncode != 0:
         logger.debug("The %s reader failed: %s", kind, done.stderr[-300:])
-        return ""
-    return done.stdout.decode("utf-8", errors="replace")[:max_chars]
+        return Reading(failed=True, **_ocr_report(done.stderr, kind, False))
+    text = done.stdout.decode("utf-8", errors="replace")[:max_chars]
+    return Reading(text, **_ocr_report(done.stderr, kind, True))
 
 
 File = tuple[str, str, bytes, str, str]  # kind, filename, content, charset, content type
@@ -298,7 +374,15 @@ def files_text(files: list[File], max_chars: int, *, ocr: bool = False) -> str:
 def read_many(
     messages: list[list[File]], max_chars: int, workers: int = 1, *, ocr: bool = False
 ) -> list[str]:
-    """:func:`files_text` for each message, reading up to ``workers`` files at a time.
+    """:func:`files_text` for each message: see :func:`read_counted`."""
+    return [text for text, _ in read_counted(messages, max_chars, workers, ocr=ocr)]
+
+
+def read_counted(
+    messages: list[list[File]], max_chars: int, workers: int = 1, *, ocr: bool = False
+) -> list[tuple[str, FileCounts]]:
+    """:func:`files_text` for each message, with what reading its files gave,
+    reading up to ``workers`` files at a time.
 
     Files are started in order, message after message, so at most ``workers``
     reader processes run at once. A file is skipped when the files before it
@@ -306,6 +390,7 @@ def read_many(
     worker that is always known, and nothing is read in vain.
     """
     texts: list[list[str | None]] = [[None] * len(files) for files in messages]
+    counts = [FileCounts() for _ in messages]
     lock = threading.Lock()
 
     def read(i: int, j: int) -> None:
@@ -313,18 +398,20 @@ def read_many(
             before = texts[i][:j]
             known = None not in before
             left = _gather(before, max_chars)[1] if known else max_chars
-        text = ""
+        reading = Reading()
         if left > 0:
             kind, filename, data, charset, content_type = messages[i][j]
             try:
-                text = file_text(
+                reading = read_file(
                     kind, data, charset=charset, content_type=content_type,
                     filename=filename, max_chars=left, ocr=ocr,
                 )
             except Exception as e:
                 logger.debug("Could not read the attached file %r: %s", filename, e)
+                reading = Reading(failed=True)
         with lock:
-            texts[i][j] = text
+            texts[i][j] = reading.text
+            counts[i].add(reading)
 
     jobs = [(i, j) for i, files in enumerate(messages) for j in range(len(files))]
     if workers <= 1 or len(jobs) <= 1:
@@ -334,7 +421,10 @@ def read_many(
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="attachment") as pool:
             for future in [pool.submit(read, i, j) for i, j in jobs]:
                 future.result()
-    return ["\n\n".join(_gather(found, max_chars)[0])[:max_chars] for found in texts]
+    return [
+        ("\n\n".join(_gather(found, max_chars)[0])[:max_chars], count)
+        for found, count in zip(texts, counts, strict=True)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -383,19 +473,33 @@ def _pdf(data: bytes, max_chars: int, ocr: bool = False) -> str:
     if scanned:
         from mail_mcp import ocr as engine
 
+        _say_ocr("start")
         try:
-            for index, text in engine.read_pages(data, scanned).items():
-                pieces[index] = text
+            found = engine.read_pages(data, scanned)
         except engine.OcrError as e:
             print(f"OCR unavailable: {e}", file=sys.stderr)
+            _say_ocr("failed")
+        else:
+            for index, text in found.items():
+                pieces[index] = text
+            _say_ocr(f"done {len(found)} {sum(len(t.strip()) for t in found.values())}")
     return "\n".join(pieces)
+
+
+def _say_ocr(words: str) -> None:
+    """Tell the gateway how the OCR goes (:data:`OCR_REPORT`), at once: the
+    process may be killed before it ends."""
+    print(f"{OCR_REPORT} {words}", file=sys.stderr, flush=True)
 
 
 def _image(data: bytes) -> str:
     from mail_mcp import ocr as engine
 
+    _say_ocr("start")
     with engine.Engine() as reader:
-        return reader.picture(data)
+        text = reader.picture(data)
+    _say_ocr(f"done 1 {len(text.strip())}")
+    return text
 
 
 def _office(kind: str, data: bytes) -> str:

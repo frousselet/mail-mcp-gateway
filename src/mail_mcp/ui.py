@@ -2541,6 +2541,42 @@ def _meaning_fact(meaning: dict[str, Any]) -> str:
     )
 
 
+def _files_words(figures: dict[str, Any], ocr: bool, backlog: int = 0) -> list[str]:
+    """What reading the attached files of a mailbox gave, a sentence a line:
+    files, then OCR, then how many messages the counts cover."""
+    lines = [f"{_number(figures['files'])} read, {_number(figures['failed'])} failed"]
+    if ocr:
+        line = (
+            f"OCR: {_number(figures['ocr'])} with text, "
+            f"{_number(figures['ocr_blank'])} without, {_number(figures['ocr_failed'])} failed"
+        )
+        if backlog:
+            line += f", {_number(backlog)} messages left"
+        lines.append(line)
+    if figures["counted"] < figures["readable"]:
+        lines.append(
+            f"Counted on {_number(figures['counted'])} of {_number(figures['readable'])} "
+            "messages: the others were read before the counts began."
+        )
+    return lines
+
+
+def _files_fact(files: dict[str, Any]) -> str:
+    """The attached files read in all mailboxes, for the admin's index facts."""
+    if not files or not files["mailboxes"]:
+        return ""
+    return esc(f"{_number(files['files'])} read, {_number(files['failed'])} failed")
+
+
+def _ocr_fact(files: dict[str, Any]) -> str:
+    if not files or not files["ocr_mailboxes"]:
+        return ""
+    return esc(
+        f"{_number(files['ocr'])} with text, {_number(files['ocr_blank'])} without, "
+        f"{_number(files['ocr_failed'])} failed"
+    )
+
+
 def _progress(done: int, total: int) -> str:
     """How far a reading has gone: a bar, and the count in words."""
     if total <= 0:
@@ -2620,6 +2656,8 @@ def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str
         ("Last round", last_round),
         ("Round every", esc(_duration(index["interval"])) if index["interval"] else ""),
         ("Search by meaning", _meaning_fact(meaning)),
+        ("Attached files", _files_fact(index.get("files") or {})),
+        ("Pictures and scans (OCR)", _ocr_fact(index.get("files") or {})),
     ]
     facts_html = "".join(
         f"<div><dt>{esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts if value
@@ -2664,6 +2702,19 @@ def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str
             by_meaning = '<span class="muted">Waiting</span>'
         else:
             by_meaning = _progress(*box["vectors"])
+        if not box["attachments"]:
+            files = '<span class="muted">Off</span>'
+        elif not box.get("files"):
+            files = '<span class="muted">Waiting</span>'
+        else:
+            lines = _files_words(
+                box["files"], box["ocr"], status["backlog"] if status else 0
+            )
+            files = esc(lines[0]) + "".join(
+                f'<span class="block small-text{" muted" if line.startswith("Counted") else ""}">'
+                f"{esc(line)}</span>"
+                for line in lines[1:]
+            )
         rows.append(
             "<tr>"
             f'<td><span class="label">Mailbox</span><a class="strong" '
@@ -2674,6 +2725,7 @@ def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str
             + "</td>"
             f'<td><span class="label">Text</span>{words}</td>'
             f'<td><span class="label">By meaning</span>{by_meaning}</td>'
+            f'<td><span class="label">Files</span>{files}</td>'
             f'<td><span class="label">Dates</span>{esc(span)}</td>'
             f'<td><span class="label">Updated</span>'
             f'{_ago(status["synced_at"], now) if status else ""}</td>'
@@ -2684,7 +2736,7 @@ def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str
         '<div class="table-wrap"><table class="stack register">'
         '<caption class="sr-only">Indexed mailboxes</caption>'
         '<thead><tr><th scope="col">Mailbox</th><th scope="col">Text</th>'
-        '<th scope="col">By meaning</th><th scope="col">Dates</th>'
+        '<th scope="col">By meaning</th><th scope="col">Files</th><th scope="col">Dates</th>'
         '<th scope="col">Updated</th><th scope="col">State</th>'
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
         if rows
@@ -2712,6 +2764,8 @@ def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str
   <div class="actions form-foot">{action}
     <p class="muted small-text">Text: messages read, with their attachments as each
     mailbox asks. By meaning: messages the search by meaning has read, newest first.
+    Files: attached files that gave text, and readers that failed or ran out of time;
+    OCR: pictures and scans read, with or without text found.
     The encrypted file is saved at most once an hour, and when the gateway stops.</p>
   </div>
 </section>"""

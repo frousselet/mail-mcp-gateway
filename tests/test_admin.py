@@ -362,6 +362,10 @@ def test_the_index_view_reads_each_step_and_each_calendar():
         def vector_status(self, account_id):
             return (4, 10)
 
+        def file_figures(self, account_id):
+            return {"counted": 9, "readable": 10, "files": 12, "failed": 1, "ocr": 7,
+                    "ocr_blank": 2, "ocr_failed": 1}
+
         def snapshot_info(self):
             return None
 
@@ -398,6 +402,22 @@ def test_the_index_view_reads_each_step_and_each_calendar():
     assert [row["vectors"] for row in cal["calendars"]] == [(1, 4), None]
     assert cal["entries"] == 4 and cal["waiting"] == 1 and cal["meaning_left"] == 3
     assert admin.index_busy(view)
+    assert box["files"]["ocr"] == 7
+    assert view["files"] == {"mailboxes": 1, "files": 12, "failed": 1, "ocr_mailboxes": 1,
+                             "ocr": 7, "ocr_blank": 2, "ocr_failed": 1}
+    page = ui._index_section(view, time.time())
+    assert '<th scope="col">Files</th>' in page
+    assert "12 read, 1 failed" in page
+    assert "OCR: 7 with text, 2 without, 1 failed, 5 messages left" in page
+    assert "Counted on 9 of 10 messages: the others were read before the counts began." in page
+    assert "<dt>Pictures and scans (OCR)</dt><dd>7 with text, 2 without, 1 failed</dd>" in page
+
+    plain = SimpleNamespace(**{**vars(account), "index_attachments": False, "index_ocr": False})
+    view = admin.index_view(Index(), None, [(plain, "o@x.test")], semantic)
+    assert view["mailboxes"][0]["files"] is None and view["files"]["mailboxes"] == 0
+    page = ui._index_section(view, time.time())
+    assert '<span class="label">Files</span><span class="muted">Off</span>' in page
+    assert "Attached files" not in page and "(OCR)</dt>" not in page
 
 
 # --- managing users -----------------------------------------------------------

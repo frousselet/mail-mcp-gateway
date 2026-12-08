@@ -440,7 +440,7 @@ def _slow_reader(monkeypatch, delay: float = 0.05):
         time.sleep(delay)
         with lock:
             state["running"] -= 1
-        return data.decode()[8:][:max_chars]
+        return extract.Reading(data.decode()[8:][:max_chars])
 
     monkeypatch.setattr(extract, "_sandboxed", fake)
     return state
@@ -488,28 +488,30 @@ def test_files_past_the_budget_are_not_read_by_a_single_worker(monkeypatch):
 
 
 def test_a_file_that_fails_does_not_lose_the_others(monkeypatch):
-    real = extract.file_text
+    real = extract.read_file
 
     def flaky(kind, data, **kw):
         if b"boom" in data:
             raise RuntimeError("parser crash")
         return real(kind, data, **kw)
 
-    monkeypatch.setattr(extract, "file_text", flaky)
+    monkeypatch.setattr(extract, "read_file", flaky)
     files = [("text", "a.txt", b"boom", "", ""), ("text", "b.txt", b"Versailles", "", "")]
     assert extract.read_many([files], 1000, workers=2) == ["Versailles"]
     assert extract.files_text(files, 1000) == "Versailles"
+    [(text, counts)] = extract.read_counted([files], 1000)
+    assert (text, counts.files, counts.failed) == ("Versailles", 1, 1)
 
 
 async def test_the_indexer_reads_files_with_its_workers(index, box, imap_server, monkeypatch):
     seen: list[int] = []
-    real = extract.read_many
+    real = extract.read_counted
 
     def spy(messages, max_chars, workers=1, *, ocr=False):
         seen.append(workers)
         return real(messages, max_chars, workers, ocr=ocr)
 
-    monkeypatch.setattr(extract, "read_many", spy)
+    monkeypatch.setattr(extract, "read_counted", spy)
     uid = imap_server.state.folders["INBOX"].add(_mail(FILES), set())
     await Indexer(index, lambda: [box], workers=3).run_once()
     assert seen == [3]
