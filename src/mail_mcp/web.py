@@ -147,6 +147,8 @@ def _reindex() -> None:
     """A mailbox changed: the index and the rules catch up now, not later."""
     if server.INDEXER is not None:
         server.INDEXER.wake()
+    if server.SEMANTIC is not None:
+        server.SEMANTIC.wake()
     if server.WATCHER is not None:
         server.WATCHER.reconcile()
 
@@ -169,7 +171,22 @@ def _index_view(account: MailAccount) -> str:
     text += _pace_view(account)
     if status["error"]:
         text += f". Last round failed: {status['error']}"
-    return text + "."
+    return text + "." + _meaning_view(account)
+
+
+def _meaning_view(account: MailAccount) -> str:
+    """Where the search by meaning of a mailbox stands, as a second sentence."""
+    if not account.index_semantic or server.SEMANTIC is None or server.INDEX is None:
+        return ""
+    embedder = server.SEMANTIC.embedder
+    if not embedder.available:
+        return f" Search by meaning stopped: {embedder.problem or 'no model'}."
+    done, total = server.INDEX.vector_status(account.account_id)
+    if not total:
+        return ""
+    if done >= total:
+        return f" Search by meaning: all {total:,} messages."
+    return f" Search by meaning: {done:,} of {total:,} messages, newest first."
 
 
 def _pace_view(account: MailAccount) -> str:
@@ -1263,6 +1280,7 @@ def _account_from_form(form: Any) -> MailAccount:
         send_limit_minute=count("send_limit_minute"),
         index=bool(form.get("index")),
         index_attachments=bool(form.get("index_attachments")),
+        index_semantic=bool(form.get("index_semantic")),
         sieve=bool(form.get("sieve")),
         sieve_host=field("sieve_host"),
         sieve_port=port("sieve_port", 4190),
@@ -1357,6 +1375,7 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "send_limit_minute": box.send_limit_minute,
         "index": box.index,
         "index_attachments": box.index_attachments,
+        "index_semantic": box.index_semantic,
         "sieve": box.sieve,
         "sieve_host": box.sieve_host,
         "sieve_port": box.sieve_port,
@@ -2682,7 +2701,7 @@ async def admin_home(request: Request) -> Response:
             _email_of(uid),
             me=uid,
             users=await _users_view(store, entries=entries),
-            index=admin.index_view(server.INDEX, server.INDEXER, mailboxes),
+            index=admin.index_view(server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC),
             signup=_signup_state(store),
             now=time.time(),
             notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
@@ -2863,7 +2882,7 @@ async def admin_user_new(request: Request) -> Response:
                 _email_of(uid),
                 me=uid,
                 users=await _users_view(store),
-                index=admin.index_view(server.INDEX, server.INDEXER, mailboxes),
+                index=admin.index_view(server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC),
                 signup=_signup_state(store),
                 now=time.time(),
                 error=message,
@@ -3373,6 +3392,8 @@ def _with_housekeeping(app) -> None:
             task = asyncio.create_task(_maintenance())
             if server.INDEXER is not None:
                 await server.INDEXER.start()
+            if server.SEMANTIC is not None:
+                await server.SEMANTIC.start()
             if server.WATCHER is not None:
                 await server.WATCHER.start()
             try:
@@ -3385,6 +3406,9 @@ def _with_housekeeping(app) -> None:
                     await server.WATCHER.stop()
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()
+                if server.SEMANTIC is not None:
+                    # Before the index is saved: no vector arrives after it.
+                    await server.SEMANTIC.stop()
                 if server.INDEXER is not None:
                     # Last: it writes the index snapshot if anything changed.
                     await server.INDEXER.stop()

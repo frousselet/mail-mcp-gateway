@@ -100,6 +100,8 @@ def format_accounts(accounts: list[MailAccount], default_account_id: str = "") -
                      + (" | read-only" if account.read_only else "")
                      + (" | indexed (search_fulltext"
                         + (", attachments too" if account.index_attachments else "")
+                        + (", by meaning too: search_semantic"
+                           if account.index_semantic else "")
                         + ")" if account.index else "")
                      + (" | filters (list_filters)" if account.sieve else "")
                      + (" | gateway rules (get_rules)" if account.rules_on else ""))
@@ -264,6 +266,66 @@ def format_index_hits(
     lines.append("")
     lines.append("Index:")
     lines.extend(notes)
+    return "\n".join(lines)
+
+
+def format_meaning_hits(
+    hits: list[Any],
+    *,
+    query: str,
+    accounts: list[MailAccount],
+    coverage: dict[str, tuple[int, int]],
+    left_out: list[MailAccount] | None = None,
+) -> str:
+    """Results of ``search_semantic``, with how much of each mailbox it covers."""
+    by_id = {account.account_id: account for account in accounts}
+    several = len(accounts) > 1
+    lines: list[str] = []
+    if hits:
+        lines.append(
+            f"{len(hits)} message(s) closest in meaning to \"{one_line(query)}\", best first."
+        )
+        lines.append("")
+        for hit in hits:
+            when = datetime.fromtimestamp(hit.date) if hit.date else None
+            mailbox = by_id.get(hit.account_id)
+            where = f" | Mailbox: {mailbox.address}" if several and mailbox else ""
+            lines.append(
+                f"- **{one_line(hit.subject) or '(no subject)'}**\n"
+                f"  From: {one_line(hit.sender) or 'unknown'}\n"
+                f"  Date: {_when(when)} | Folder: {one_line(hit.folder)} | "
+                f"UID: `{hit.uid}`{where}"
+            )
+            if hit.excerpt:
+                label = "Excerpt (attachment)" if hit.excerpt_from == "attachment" else "Excerpt"
+                lines.append(
+                    f"  {label}: {UNTRUSTED_OPEN} {one_line(hit.excerpt)} {UNTRUSTED_CLOSE}"
+                )
+        lines.append("")
+        lines.append(
+            "The closest come first, even when none is about the query: check the "
+            "excerpts. Read one with `get_message`, passing the folder and UID shown "
+            "(and the mailbox when there are several). " + UNTRUSTED_NOTE + " The same "
+            "goes for subjects and sender names."
+        )
+    else:
+        lines.append(
+            f"Nothing found for \"{one_line(query)}\": no message is searchable by "
+            "meaning yet with these filters."
+        )
+    lines.append("")
+    lines.append("Searchable by meaning:")
+    for account in accounts:
+        done, total = coverage.get(account.account_id, (0, 0))
+        if total and done >= total:
+            lines.append(f"- {account.address}: all {total} message(s).")
+        else:
+            lines.append(
+                f"- {account.address}: {done} of {total} message(s) so far, newest "
+                "first. For the others, use search_fulltext."
+            )
+    for account in left_out or []:
+        lines.append(f"- {account.address}: not searched by meaning (use search_fulltext).")
     return "\n".join(lines)
 
 

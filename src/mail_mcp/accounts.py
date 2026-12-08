@@ -111,6 +111,8 @@ class MailAccount:
     index: bool = False
     # Read the attached text, PDF and office files into that index too.
     index_attachments: bool = False
+    # Search that index by meaning too (search_semantic): a vector per message.
+    index_semantic: bool = False
     # Let the agent read and change the server-side filters (Sieve), over
     # ManageSieve. Empty host: the IMAP host.
     sieve: bool = False
@@ -299,6 +301,7 @@ class MailAccount:
             "read_only": self.read_only,
             "index": self.index,
             "index_attachments": self.index_attachments,
+            "index_semantic": self.index_semantic,
             "filters": self.sieve,
             "rules": self.rules_on,
             "settings_source": self.settings_source,

@@ -5,7 +5,7 @@ any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
 sort and send mail, leave mailing lists, read and write calendars and tasks, find
 people and sort arriving mail with the server's own filters or with rules the
-gateway runs itself, through **49 tools**.
+gateway runs itself, through **50 tools**.
 
 It is built to be run once and shared:
 
@@ -35,6 +35,7 @@ them.
 | `list_messages`    | The most recent messages in a folder, newest first              |
 | `search_messages`  | Search by sender, recipient, subject, body, date, flags, size   |
 | `search_fulltext`  | Search the gateway's own index: every folder, accents ignored   |
+| `search_semantic`  | Search the same index by meaning, in any language, with a local model |
 | `search_spam`      | Search Junk in the same index, or list its newest messages      |
 | `search_trash`     | Search Trash in the same index, or list its newest messages     |
 | `get_message`      | Read one message in full, with its attachment list              |
@@ -372,6 +373,43 @@ index holds, what is left to read, when it last ran and its pace at this time
 of day. The pace follows the gateway's time zone (`TZ`), and only arrival times
 are kept for it, in memory.
 
+### Search by meaning
+
+`search_fulltext` finds the words of a query. Tick **Search by meaning too** on
+an indexed mailbox (off by default) and `search_semantic` also finds messages
+by what they are about, whatever their words and in any language: "retard
+d'avion" finds "Your flight has been delayed", "ramassage des vieux meubles" a
+notice about bulky waste collection.
+
+- **The model**: [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
+  (MIT licence, multilingual, French included), quantized to 8
+  bits (118 MB), run with ONNX Runtime on the processor: no GPU, no service
+  outside, nothing sent anywhere. The image carries it, fetched at build time at
+  a pinned commit and checked against its SHA-256; `MAIL_SEMANTIC_MODEL`
+  (`/opt/mail-mcp/model`) points elsewhere if you build your own.
+- **What it reads**: for each message, the first 256 tokens of its subject and
+  text, turned into one vector of 384
+  numbers stored one byte each, in the full-text index and sealed with it.
+  Trash and Junk are left out. A search compares the query with every vector
+  of the mailboxes asked, then fuses that ranking with the words' ranking
+  (reciprocal rank fusion), so a message both close in meaning and holding
+  the words comes first.
+- **Where it runs**: in a child process of its own (`python -m
+  mail_mcp.semantic --serve`), at low priority (nice 10), on
+  `MAIL_SEMANTIC_THREADS` threads (2 by default, 1 to 16). The gateway never
+  loads the model itself: if that process crashes, for example on a processor
+  that lacks an instruction the engine needs, only the search by meaning stops,
+  and the admin page and the connectors page say why. It starts again an hour
+  later, except after an illegal instruction.
+- **How long it takes**: the vectors are computed in the background, newest
+  messages first, as the full-text index reads them, so new mail goes to the
+  front of the queue. The connectors page and `search_semantic` itself say how
+  much of each mailbox is covered so far. Turning the option off drops the
+  vectors; a new model computes them all again.
+- **Older processors**: every image build runs the model on an emulated AMD
+  Piledriver (QEMU's `Opteron_G5`: AVX, no AVX2) and checks its answers, so a
+  home server of that age keeps working.
+
 ## Dashboard
 
 The home page answers two questions: is everything working, and what have the
@@ -682,7 +720,7 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp/<id>     49 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     50 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  │                                          │───▶ CardDAV
@@ -722,6 +760,7 @@ picks the one to act on.
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
 | `fulltext.py`       | The full-text index, its sealed snapshot and its rounds    |
+| `semantic.py`       | Search by meaning: the model process and the vectors       |
 | `extract.py`        | Text of attached files, PDF and office in a confined child |
 | `bodystructure.py`  | IMAP BODYSTRUCTURE parsing, to fetch only those files      |
 | `discovery.py`      | Provider settings lookup                                   |
@@ -812,6 +851,10 @@ picks the one to act on.
   results only ever come from the mailboxes of the connector asking. SQLite
   tokenizes text written by strangers there: pull a recent image regularly to
   pick up its security fixes (the image is rebuilt at each push to `main`).
+- The model of the search by meaning runs in a process of its own, at low
+  priority, which the gateway gives text and which gives back numbers. The
+  model files come from a pinned commit and are checked against their SHA-256
+  when the image is built; nothing is downloaded while the gateway runs.
 - Attached PDF and office files are parsed in a child process started for each
   file (`python -I -m mail_mcp.extract`), which caps its own CPU time (20 s),
   memory (1 GiB) and file writes (none), drops root for `nobody` before reading

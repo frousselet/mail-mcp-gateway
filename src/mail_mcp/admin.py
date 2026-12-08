@@ -512,11 +512,15 @@ def user_view(
 
 
 def index_view(
-    index: Any, indexer: Any, accounts: list[tuple[MailAccount, str]]
+    index: Any,
+    indexer: Any,
+    accounts: list[tuple[MailAccount, str]],
+    semantic: Any = None,
 ) -> dict[str, Any]:
     """Where the full-text index stands, overall and for each indexed mailbox.
 
-    ``accounts`` are every mailbox with its owner's address.
+    ``accounts`` are every mailbox with its owner's address; ``semantic`` the
+    search by meaning (:class:`mail_mcp.semantic.SemanticIndexer`), if any.
     """
     if index is None:
         return {"enabled": False}
@@ -556,6 +560,32 @@ def index_view(
         "backlog": sum(status["backlog"] for status in statuses),
         "failing": sum(1 for status in statuses if status["error"]),
         "waiting": sum(1 for box in boxes if box["status"] is None),
+        "meaning": _meaning_view(index, semantic, [account for account, _ in accounts]),
+    }
+
+
+def _meaning_view(index: Any, semantic: Any, accounts: list[MailAccount]) -> dict[str, Any]:
+    """The search by meaning, for the index section of the admin page."""
+    covered = [a for a in accounts if a.index and a.index_semantic]
+    if semantic is None or not index.available:
+        return {"enabled": False}
+    embedder = semantic.embedder
+    done = total = 0
+    for account in covered:
+        have, of = index.vector_status(account.account_id)
+        done, total = done + have, total + of
+    return {
+        "enabled": True,
+        "model": embedder.info.short_name if embedder.info is not None else "",
+        "available": embedder.available,
+        "problem": embedder.problem,
+        "running": embedder.running,
+        "threads": embedder.threads,
+        "mailboxes": len(covered),
+        "done": done,
+        "total": total,
+        "computed": embedder.computed,
+        "busy_seconds": embedder.busy_seconds,
     }
 
 

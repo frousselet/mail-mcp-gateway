@@ -137,6 +137,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
     tokenize = 'unicode61 remove_diacritics 2'
 );
 """
+# Search by meaning (mail_mcp.semantic): one vector per message, added to
+# snapshots of the same schema version, so an index written before it keeps
+# its mail and only the vectors are computed.
+_VECTORS = """
+CREATE TABLE IF NOT EXISTS vectors (doc_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS docs_date ON docs (date);
+"""
+VECTOR_CHUNK = 8192  # rows scored at a time, so the search stays small in memory
+RRF_K = 60  # reciprocal rank fusion of the meaning and the words
+FUSED = 100  # candidates taken from each ranking
 
 
 class QueryError(ValueError):
@@ -342,6 +352,8 @@ class MailIndex:
         self.dirty = False
         self.saved_at = time.time()
         self.loaded = False
+        self._vectors_version = 0
+        self._matrix: tuple[int, Any, Any] | None = None
         self.db = self._fresh()
 
     @staticmethod
@@ -354,7 +366,7 @@ class MailIndex:
     def _fresh(self) -> sqlite3.Connection:
         db = self._connect()
         try:
-            db.executescript(_SCHEMA)
+            db.executescript(_SCHEMA + _VECTORS)
             db.execute(
                 "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
                 (SCHEMA_VERSION,),
@@ -405,6 +417,10 @@ class MailIndex:
             row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
             if not row or row[0] != SCHEMA_VERSION:
                 raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
+            db.executescript(_VECTORS)
+            # Left by a release that dropped mail without its vectors.
+            db.execute("DELETE FROM vectors WHERE doc_id NOT IN (SELECT id FROM docs)")
+            db.commit()
         except sqlite3.DatabaseError as e:
             db.close()
             logger.warning("Discarding an index snapshot of another format (%s).", e)
@@ -412,6 +428,7 @@ class MailIndex:
             return "unreadable"
         self.db.close()
         self.db = db
+        self._vectors_changed()
         # Sealed under an older key: write it again under the current one.
         self.dirty = position > 0
         count = self.db.execute("SELECT count(*) FROM docs").fetchone()[0]
@@ -626,8 +643,154 @@ class MailIndex:
             chunk = ids[start : start + 500]
             marks = ",".join("?" * len(chunk))
             self.db.execute(f"DELETE FROM fts WHERE rowid IN ({marks})", chunk)
+            self.db.execute(f"DELETE FROM vectors WHERE doc_id IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM docs WHERE id IN ({marks})", chunk)
+        if ids:
+            self._vectors_changed()
         return len(ids)
+
+    # --- vectors, for the search by meaning (mail_mcp.semantic) ---------------
+
+    def _vectors_changed(self) -> None:
+        self._vectors_version += 1
+        self._matrix = None
+
+    def vector_model(self) -> str:
+        row = self.db.execute("SELECT value FROM info WHERE key = 'vectors_model'").fetchone()
+        return row[0] if row else ""
+
+    def set_vector_model(self, model_id: str) -> None:
+        """The model the vectors come from; another one's vectors are dropped."""
+        if self.vector_model() == model_id:
+            return
+        dropped = self.db.execute("DELETE FROM vectors").rowcount
+        self.db.execute(
+            "INSERT OR REPLACE INTO info (key, value) VALUES ('vectors_model', ?)", (model_id,)
+        )
+        self.db.commit()
+        self.dirty = True
+        self._vectors_changed()
+        if dropped:
+            logger.info("The model changed: computing %d vector(s) again.", dropped)
+
+    def pending_vectors(self, account_ids: list[str], limit: int) -> list[tuple[int, str, str]]:
+        """``(doc id, subject, text)`` of messages without a vector, newest first.
+
+        Trash and Junk are left out: the search by meaning does not cover them.
+        """
+        if not account_ids:
+            return []
+        marks = ",".join("?" * len(account_ids))
+        return [
+            (int(doc_id), subject or "", body or "")
+            for doc_id, subject, body in self.db.execute(
+                "SELECT d.id, d.subject, fts.body FROM docs d "
+                "JOIN fts ON fts.rowid = d.id "
+                f"WHERE d.account_id IN ({marks}) AND {_NOT_APART} "
+                "AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.doc_id = d.id) "
+                "ORDER BY d.date IS NULL, d.date DESC, d.id DESC LIMIT ?",
+                [*account_ids, max(0, limit)],
+            )
+        ]
+
+    def add_vectors(self, rows: list[tuple[int, str, bytes]]) -> int:
+        """Store ``(doc id, subject, vector)``; a message gone meanwhile is skipped.
+
+        The subject must still match: the id of a message dropped while its
+        vector was computed may already belong to another one.
+        """
+        added = 0
+        for doc_id, subject, vector in rows:
+            added += self.db.execute(
+                "INSERT OR REPLACE INTO vectors (doc_id, vec) SELECT ?, ? "
+                "WHERE EXISTS (SELECT 1 FROM docs WHERE id = ? AND subject = ?)",
+                (doc_id, vector, doc_id, subject),
+            ).rowcount
+        self.db.commit()
+        if added:
+            self.dirty = True
+            self._vectors_changed()
+        return added
+
+    def keep_vectors(self, account_ids: set[str]) -> int:
+        """Drop the vectors of every mailbox not in ``account_ids``."""
+        marks = ",".join("?" * len(account_ids))
+        outside = f"WHERE account_id NOT IN ({marks})" if account_ids else ""
+        removed = self.db.execute(
+            f"DELETE FROM vectors WHERE doc_id IN (SELECT id FROM docs {outside})",
+            sorted(account_ids),
+        ).rowcount
+        self.db.commit()
+        if removed:
+            self.dirty = True
+            self._vectors_changed()
+        return removed
+
+    def vector_status(self, account_id: str) -> tuple[int, int]:
+        """``(messages with a vector, messages the search by meaning covers)``."""
+        row = self.db.execute(
+            "SELECT count(*), count(v.doc_id) FROM docs d "
+            "LEFT JOIN vectors v ON v.doc_id = d.id "
+            f"WHERE d.account_id = ? AND {_NOT_APART}",
+            (account_id,),
+        ).fetchone()
+        return int(row[1] or 0), int(row[0] or 0)
+
+    def vector_count(self) -> int:
+        return int(self.db.execute("SELECT count(*) FROM vectors").fetchone()[0])
+
+    def _vector_matrix(self) -> tuple[Any, Any]:
+        """``(doc ids, int8 matrix)`` of every vector, kept until one changes."""
+        import numpy as np
+
+        if self._matrix is not None and self._matrix[0] == self._vectors_version:
+            return self._matrix[1], self._matrix[2]
+        ids: list[int] = []
+        blobs: list[bytes] = []
+        width = 0
+        for doc_id, vector in self.db.execute("SELECT doc_id, vec FROM vectors ORDER BY doc_id"):
+            if width == 0:
+                width = len(vector)
+            if len(vector) != width:
+                continue
+            ids.append(int(doc_id))
+            blobs.append(vector)
+        matrix = (
+            np.frombuffer(b"".join(blobs), dtype=np.int8).reshape(len(blobs), width)
+            if blobs
+            else np.zeros((0, 0), dtype=np.int8)
+        )
+        doc_ids = np.array(ids, dtype=np.int64)
+        self._matrix = (self._vectors_version, doc_ids, matrix)
+        return doc_ids, matrix
+
+    def nearest(
+        self, vector: Any, clause: str, params: list[Any], limit: int
+    ) -> list[tuple[int, float]]:
+        """``(doc id, similarity)`` of the messages closest to ``vector`` that
+        ``clause`` (over ``docs d``) keeps, closest first."""
+        import numpy as np
+
+        doc_ids, matrix = self._vector_matrix()
+        if not len(doc_ids) or limit <= 0 or matrix.shape[1] != len(vector):
+            return []
+        allowed = np.fromiter(
+            (row[0] for row in self.db.execute(f"SELECT d.id FROM docs d WHERE {clause}", params)),
+            dtype=np.int64,
+        )
+        keep = np.isin(doc_ids, allowed)
+        ids, rows = doc_ids[keep], matrix[keep]
+        if not len(ids):
+            return []
+        query = np.asarray(vector, dtype=np.float32)
+        scores = np.empty(len(ids), dtype=np.float32)
+        for start in range(0, len(ids), VECTOR_CHUNK):
+            chunk = rows[start : start + VECTOR_CHUNK].astype(np.float32)
+            scores[start : start + VECTOR_CHUNK] = chunk @ query / 127.0
+        count = min(limit, len(ids))
+        best = np.argpartition(-scores, count - 1)[:count]
+        best = best[np.argsort(-scores[best], kind="stable")]
+        return [(int(ids[i]), float(scores[i])) for i in best]
 
     # --- reading ------------------------------------------------------------
 
@@ -811,29 +974,10 @@ class MailIndex:
             return [], 0
         listing = scope != "mail" and not (query or "").strip()
         expression = "" if listing else fts_query(query or "")
-        where = [f"d.account_id IN ({','.join('?' * len(account_ids))})"]
-        params: list[Any] = [*account_ids]
-        if scope != "mail":
-            where.append(f"{_ROLE_OF} = ?")
-            params.append(scope)
-        elif not folder:
-            where.append(_NOT_APART)
-        if folder:
-            pairs = self.matching_folders(account_ids, folder)
-            if not pairs:
-                return [], 0
-            where.append(
-                "(" + " OR ".join("(d.account_id = ? AND d.folder = ?)" for _ in pairs) + ")"
-            )
-            for pair in pairs:
-                params.extend(pair)
-        if since is not None:
-            where.append("d.date >= ?")
-            params.append(since)
-        if before is not None:
-            where.append("d.date < ?")
-            params.append(before)
-        clause = " AND ".join(where)
+        filters = self._filters(account_ids, folder, scope, since, before)
+        if filters is None:
+            return [], 0
+        clause, params = filters
         if listing:
             return self._newest(clause, params, limit)
         weights = ", ".join(str(weight) for weight in WEIGHTS)
@@ -882,6 +1026,129 @@ class MailIndex:
         except sqlite3.OperationalError as e:
             raise QueryError(f"That query cannot be run: {e}.") from e
         return hits, int(total)
+
+    def _filters(
+        self,
+        account_ids: list[str],
+        folder: str | None,
+        scope: str,
+        since: float | None,
+        before: float | None,
+    ) -> tuple[str, list[Any]] | None:
+        """The WHERE clause over ``docs d`` of a search, or None when ``folder``
+        names no indexed folder."""
+        where = [f"d.account_id IN ({','.join('?' * len(account_ids))})"]
+        params: list[Any] = [*account_ids]
+        if scope != "mail":
+            where.append(f"{_ROLE_OF} = ?")
+            params.append(scope)
+        elif not folder:
+            where.append(_NOT_APART)
+        if folder:
+            pairs = self.matching_folders(account_ids, folder)
+            if not pairs:
+                return None
+            where.append(
+                "(" + " OR ".join("(d.account_id = ? AND d.folder = ?)" for _ in pairs) + ")"
+            )
+            for pair in pairs:
+                params.extend(pair)
+        if since is not None:
+            where.append("d.date >= ?")
+            params.append(since)
+        if before is not None:
+            where.append("d.date < ?")
+            params.append(before)
+        return " AND ".join(where), params
+
+    def search_meaning(
+        self,
+        query: str,
+        vector: Any,
+        account_ids: list[str],
+        *,
+        folder: str | None = None,
+        since: float | None = None,
+        before: float | None = None,
+        limit: int = 20,
+    ) -> list[Hit]:
+        """The messages closest in meaning to ``query``, best first.
+
+        Two rankings are fused (reciprocal rank fusion): by meaning, from the
+        vectors, and by words, from the full-text index, so that a message
+        both close in meaning and holding the words comes first. Trash and
+        Junk are left out unless ``folder`` names them (they have no
+        vectors: only their words count there).
+        """
+        if not account_ids or limit <= 0:
+            return []
+        filters = self._filters(account_ids, folder, "mail", since, before)
+        if filters is None:
+            return []
+        clause, params = filters
+        by_meaning = [doc_id for doc_id, _ in self.nearest(vector, clause, params, FUSED)]
+        by_words: list[int] = []
+        snippets: dict[int, tuple[str, str]] = {}
+        try:
+            expression = fts_query(query)
+        except QueryError:
+            expression = ""
+        if expression:
+            weights = ", ".join(str(weight) for weight in WEIGHTS)
+            try:
+                for doc_id, text, files in self.db.execute(
+                    "SELECT d.id, snippet(fts, 3, '**', '**', '…', 24), "
+                    "snippet(fts, 5, '**', '**', '…', 24) "
+                    "FROM fts CROSS JOIN docs d ON d.id = fts.rowid "
+                    f"WHERE fts MATCH ? AND {clause} ORDER BY bm25(fts, {weights}) LIMIT ?",
+                    [expression, *params, FUSED],
+                ):
+                    by_words.append(int(doc_id))
+                    snippets[int(doc_id)] = (text or "", files or "")
+            except sqlite3.OperationalError:
+                by_words = []
+        fused: dict[int, float] = {}
+        for ranking in (by_meaning, by_words):
+            for rank, doc_id in enumerate(ranking):
+                fused[doc_id] = fused.get(doc_id, 0.0) + 1.0 / (RRF_K + rank + 1)
+        chosen = sorted(fused, key=lambda doc_id: -fused[doc_id])[:limit]
+        return self._hits(chosen, snippets)
+
+    def _hits(self, doc_ids: list[int], snippets: dict[int, tuple[str, str]]) -> list[Hit]:
+        """Hits for these messages, in this order: the snippet where the words
+        matched, else the start of the text."""
+        hits = []
+        for doc_id in doc_ids:
+            row = self.db.execute(
+                "SELECT d.account_id, coalesce(f.name, d.folder), d.uid, d.subject, d.sender, "
+                "d.date, coalesce(f.role, ''), substr(fts.body, 1, 400) FROM docs d "
+                "JOIN fts ON fts.rowid = d.id "
+                "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+                "WHERE d.id = ?",
+                (doc_id,),
+            ).fetchone()
+            if row is None:
+                continue
+            text, files = snippets.get(doc_id, ("", ""))
+            from_file = "**" not in text and "**" in files
+            excerpt = (files if from_file else text) if "**" in text + files else ""
+            if not excerpt:
+                start = " ".join((row[7] or "").split())
+                excerpt = start[:240] + ("…" if len(start) > 240 else "")
+            hits.append(
+                Hit(
+                    account_id=row[0],
+                    folder=row[1],
+                    uid=int(row[2]),
+                    subject=row[3],
+                    sender=row[4],
+                    date=row[5],
+                    excerpt=excerpt,
+                    excerpt_from="attachment" if from_file else "text",
+                    role=row[6],
+                )
+            )
+        return hits
 
     def _newest(self, clause: str, params: list[Any], limit: int) -> tuple[list[Hit], int]:
         """The newest messages that ``clause`` keeps, without excerpts."""
@@ -985,8 +1252,10 @@ class Indexer:
         workers: int = DEFAULT_WORKERS,
         client_factory: Callable[[MailAccount], ImapClient] = ImapClient,
         habits: Habits | None = None,
+        on_added: Callable[[], None] | None = None,
     ):
         self.index = index
+        self.on_added = on_added  # new mail went in (the search by meaning follows)
         self._accounts = accounts
         self.interval = max(30.0, float(interval))
         self.workers = max(1, min(MAX_WORKERS, int(workers)))
@@ -1203,7 +1472,8 @@ class Indexer:
             if files:
                 await self._fetch_files(client, raw, items)
             documents = await asyncio.to_thread(_documents, items, files, self.workers)
-            index.add(account_id, raw, documents)
+            if index.add(account_id, raw, documents) and self.on_added is not None:
+                self.on_added()
             if self.habits is not None and folder.role not in NOT_ARRIVALS:
                 floor = time.time() - HISTORY_DAYS * 86400
                 self.habits.add(

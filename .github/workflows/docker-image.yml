@@ -10,8 +10,9 @@
 #                        latest even when no commit lands; same uv.lock
 #
 # Every run first passes the test suite on the versions in uv.lock, then
-# starts the image and asks the web service for its OAuth metadata, before
-# anything is pushed.
+# starts the image and asks the web service for its OAuth metadata, and checks
+# the model of the search by meaning (also on an emulated processor without
+# AVX2), before anything is pushed.
 name: Docker image
 
 on:
@@ -114,6 +115,20 @@ jobs:
           done
           docker logs start-up
           exit 1
+
+      # The model of the search by meaning must load and rank a few texts
+      # right, here and on a processor without AVX2: QEMU's Opteron_G5 (AMD
+      # Piledriver, the generation before the Steamroller of an A10-7850K)
+      # runs the image's own Python, ONNX Runtime and model.
+      - name: Search by meaning, native and without AVX2
+        run: |
+          docker run --rm --entrypoint python mail-mcp-gateway:test -m mail_mcp.semantic --check
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-user-static >/dev/null 2>&1 \
+            || sudo apt-get -qq install -y qemu-user >/dev/null
+          QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
+          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
+            -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.semantic --check
 
       - name: Log in to ghcr.io
         if: github.event_name != 'pull_request'

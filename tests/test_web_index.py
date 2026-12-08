@@ -107,3 +107,44 @@ async def test_unticking_the_box_deletes_the_index(client, imap_server):
     page = await client.get("/connectors")
     assert "Full-text index" not in page.text
     await server.STORE.delete_connection(connection_id)
+
+
+async def test_search_by_meaning_is_ticked_computed_and_shown(monkeypatch, client, imap_server):
+    from test_semantic import LocalEmbedder
+
+    monkeypatch.setattr(server.SEMANTIC, "embedder", LocalEmbedder())
+    connection_id = await _new_connector(client, "By meaning")
+    page = await client.get(f"/connections/{connection_id}")
+    assert 'id="index_semantic" name="index_semantic" value="1">' in page.text  # not ticked
+    response = await client.post(
+        f"/connections/{connection_id}/mailboxes",
+        data={**_mailbox_form(imap_server), "index": "1", "index_semantic": "1"},
+    )
+    assert response.status_code == 303, response.text
+    box = server.STORE.get_connection(connection_id).accounts[0]
+    assert box.index_semantic is True
+    await _indexed(box.account_id, 3)
+    for _ in range(100):
+        if server.INDEX.vector_status(box.account_id) == (3, 3):
+            break
+        await asyncio.sleep(0.05)
+    assert server.INDEX.vector_status(box.account_id) == (3, 3)
+    page = await client.get("/connectors")
+    assert "Search by meaning: all 3 messages." in page.text
+
+    edit = await client.get(
+        f"/mailboxes/edit?connection_id={connection_id}&account_id={box.account_id}"
+    )
+    assert 'id="index_semantic" name="index_semantic" value="1" checked' in edit.text
+
+    # Unticked: the vectors go, the mail stays.
+    form = {**_mailbox_form(imap_server), "connection_id": connection_id,
+            "account_id": box.account_id, "secret": "", "index": "1"}
+    response = await client.post("/mailboxes/update", data=form)
+    assert response.status_code == 303, response.text
+    for _ in range(100):
+        if server.INDEX.vector_status(box.account_id) == (0, 3):
+            break
+        await asyncio.sleep(0.05)
+    assert server.INDEX.vector_status(box.account_id) == (0, 3)
+    await server.STORE.delete_connection(connection_id)

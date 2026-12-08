@@ -18,6 +18,11 @@ dependencies = [
     "recurring-ical-events>=3.3",
     # Text of attached PDF files, for the full-text index (pure Python, BSD).
     "pypdf>=7.3.0",
+    # Search by meaning: the embedding model, run on the processor (MIT,
+    # Apache 2.0, BSD). The model itself ships in the Docker image.
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
