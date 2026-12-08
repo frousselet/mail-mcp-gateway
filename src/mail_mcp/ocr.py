@@ -212,9 +212,12 @@ def check() -> int:
     results = {
         "picture": in_process,
         "scanned PDF page": pages.get(0, ""),
-        "picture, sandboxed": sandboxed,
+        "picture, sandboxed": sandboxed.text,
     }
-    failed = 0
+    # What the sandbox says of its OCR feeds the counts of the admin page.
+    counted = sandboxed.ocr and sandboxed.ocr_text and not sandboxed.failed
+    print(f"sandbox report: {'ok' if counted else 'WRONG'} {sandboxed}"[:300])
+    failed = 0 if counted else 1
     for name, text in results.items():
         missing = [word for word in EXPECTED if not any(word in w for w in _words(text))]
         print(f"{name}: {'ok' if not missing else 'MISSING ' + ', '.join(missing)}")
