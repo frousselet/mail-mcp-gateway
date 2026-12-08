@@ -156,9 +156,9 @@ def inertia(x, assigned):
 lex = themes._word_matrix([m[1] for m in messages])
 hybrid = np.hstack([centred, lex])
 hybrid /= np.maximum(np.linalg.norm(hybrid, axis=1), 1e-6)[:, None]
-k = max(themes.MIN_GROUPS, min(themes.MAX_GROUPS, round((len(messages) / 2) ** 0.5)))
+k = max(themes.MIN_GROUPS, min(themes.MAX_GROUPS, round(len(messages) ** 0.5)))
 for name, x in (("meaning alone", centred), ("meaning and words", hybrid)):
-    for groups in (k, 10, 20):
+    for groups in (k, 10, 14):
         a, _ = max((themes._cluster(x, groups, seed) for seed in range(themes.TRIES)),
                    key=lambda r: r[1])
         print(f"{name}, {groups} groups: purity {purity(a):.3f}")

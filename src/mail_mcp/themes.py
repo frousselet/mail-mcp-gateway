@@ -37,7 +37,7 @@ SHOWN = 10  # rows of the heatmap: the 9 biggest themes, then "Other"
 MAX_GROUPS = 20  # finer groups are each about one thing; the smallest go to "Other"
 MIN_GROUPS = 3
 ITERATIONS = 30
-TRIES = 3  # starts of the grouping; the tightest is kept
+TRIES = 5  # starts of the grouping; the tightest is kept
 VOCABULARY = 1000  # subject words weighed, the most common ones
 LABEL_WORDS = 3
 MAX_AGE = 3600  # seconds a result is shown before it is worked out again
@@ -212,7 +212,7 @@ def find_themes(
     # their group with both, 68% with the meaning alone, at 20 groups).
     x = np.hstack([x, _word_matrix(kept_subjects)])
     x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
-    k = max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(keep) / 2))))
+    k = max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(keep)))))
     assigned, _ = max(
         (_cluster(x, k, seed) for seed in range(TRIES)), key=lambda result: result[1]
     )
