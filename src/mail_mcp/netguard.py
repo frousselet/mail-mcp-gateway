@@ -189,15 +189,17 @@ class _PinnedBackend:
         await self._inner.sleep(seconds)
 
 
-def pinned_transport(*, verify=True):
+def pinned_transport(*, verify=True, always=False):
     """An httpx transport whose connections go to checked addresses only.
 
     None when the guard is off, so the client keeps httpx's default transport
-    (and its proxy settings). Passing a transport turns httpx's environment
-    proxies off, which is what is wanted here: the check is about where the
-    gateway itself connects.
+    (and its proxy settings), unless ``always``: for an address a stranger
+    chose (an unsubscribe link in a message), which no operator setting
+    vouches for. Passing a transport turns httpx's environment proxies off,
+    which is what is wanted here: the check is about where the gateway itself
+    connects.
     """
-    if not enforced():
+    if not (enforced() or always):
         return None
     import httpx
 
