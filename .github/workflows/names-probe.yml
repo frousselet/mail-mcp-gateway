@@ -1,0 +1,28 @@
+# Temporary: readable theme names from a list, with the real model. Removed
+# before merging.
+name: Theme names probe
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Probe
+        run: |
+          mkdir probe
+          cp .github/probe/names_probe.py probe/
+          docker run --rm -v "$PWD/probe:/probe:ro" --entrypoint python \
+            ghcr.io/frousselet/mail-mcp-gateway:sha-94f8dee /probe/names_probe.py
