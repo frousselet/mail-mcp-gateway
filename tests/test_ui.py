@@ -267,6 +267,20 @@ def test_the_home_page_is_a_dashboard():
     assert 'aria-current="page">Dashboard' in html
 
 
+def test_the_dashboard_title_does_not_count_failed_calls():
+    # _overview() has failed calls, and the connector failed one this week.
+    html = _home([_connection()])
+    title = html.split("<h1>", 1)[1].split("</h1>", 1)[0]
+    assert title == "Everything is working."
+    assert "failed" not in title and "refused" not in title
+    assert "verdict-ok" in html
+    assert "IMAP login rejected" in html  # still listed under Needs attention
+
+    unfinished = _home([_connection(), _connection(label="Empty", accounts=[])])
+    assert "<h1>1 connector needs your attention.</h1>" in unfinished
+    assert "verdict-attn" in unfinished
+
+
 def test_the_dashboard_names_what_each_connector_needs():
     html = _home([_connection(label="Empty", accounts=[])])
     assert "Not finished" in html and "Attach a mailbox, a calendar or an address book" in html

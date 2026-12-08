@@ -858,22 +858,18 @@ within the limits you set, and keeps a record of everything it does.</p>
         body = f"{tabs}{poll}{_calendar_view(figures, now=now)}"
         return page(body, title="Your calendars", wide=True, email=email, current="home")
 
-    # --- the one-line answer, stamped
-    if o.failed_24h:
+    # --- the one-line answer, stamped. Failed calls stay out of it: they are
+    # in the Succeeded figure and under Needs attention.
+    unfinished = [item for item in troubled if item[1] == "Not finished"]
+    if unfinished:
         verdict, tone = (
-            f"{_plural(o.failed_24h, 'call')} failed or {'was' if o.failed_24h == 1 else 'were'} "
-            "refused in the last 24 hours."
-        ), "attn"
-        follow = "See Needs attention below."
-    elif troubled:
-        verdict, tone = (
-            f"{_plural(len(troubled), 'connector')} need{'s' if len(troubled) == 1 else ''} "
+            f"{_plural(len(unfinished), 'connector')} need{'s' if len(unfinished) == 1 else ''} "
             "your attention."
         ), "attn"
         follow = "See Needs attention below."
     else:
         verdict, tone = "Everything is working.", "ok"
-        follow = f"{_plural(o.last_24h, 'call')} in the last 24 hours, none failed."
+        follow = f"{_plural(o.last_24h, 'call')} in the last 24 hours."
     headline = f"""<section class="verdict verdict-{tone}" aria-label="Status">
   {_postmark(now)}
   <div>
