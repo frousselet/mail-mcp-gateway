@@ -254,3 +254,24 @@ def test_the_overview_shows_the_themes_or_says_why_not():
     assert "still reading your mail" in ui._themes_chart(
         _figures(themes=few, themes_reading=True)
     )
+
+
+def test_past_nine_themes_the_rest_is_other():
+    words = ["pomme", "poire", "cerise", "prune", "fraise", "melon", "orange", "citron",
+             "banane", "mangue", "kiwi", "figue", "raisin", "abricot", "ananas"]
+    rng = np.random.default_rng(2)
+    centres = rng.normal(size=(len(words), 48))
+    starts = week_starts(NOW)
+    dates, subjects, vectors = [], [], []
+    for t, word in enumerate(words):
+        for i in range(20 + t):
+            vector = centres[t] + rng.normal(scale=0.1, size=48)
+            vectors.append(np.rint(vector / np.linalg.norm(vector) * 127))
+            subjects.append(f"Panier {word} {word}s")
+            dates.append(starts[i % 12] + 60 * t)
+    found = find_themes(dates, subjects, np.array(vectors, dtype=np.int8), now=NOW)
+    assert len(found.labels) == themes.SHOWN
+    assert found.labels[-1] == "Other"
+    assert sum(map(sum, found.counts)) == found.messages == len(subjects)
+    named = [sum(row) for row in found.counts[:-1]]
+    assert named == sorted(named, reverse=True)

@@ -152,49 +152,26 @@ def inertia(x, assigned):
     return sum(float((x[assigned == c] @ (x[assigned == c].sum(0))).sum()) for c in set(assigned.tolist()))
 
 
-# Words of the subjects, TF-IDF, for a mix of meaning and words.
-vocab = {}
-rows = []
-for m in messages:
-    keys = [key for key, _ in themes._words(m[1])]
-    rows.append(keys)
-    for key in keys:
-        vocab.setdefault(key, len(vocab))
-df = np.zeros(len(vocab))
-for keys in rows:
-    for key in set(keys):
-        df[vocab[key]] += 1
-lex = np.zeros((len(messages), len(vocab)), np.float32)
-for r, keys in enumerate(rows):
-    for key in keys:
-        lex[r, vocab[key]] = np.log(len(messages) / df[vocab[key]])
-lex /= np.maximum(np.linalg.norm(lex, axis=1), 1e-6)[:, None]
-
-
-def best_of(x, k, tries=5):
-    best = None
-    for seed in range(tries):
-        a = themes._cluster(x, k, seed)
-        score = inertia(x, a)
-        if best is None or score > best[0]:
-            best = (score, a)
-    return best[1]
-
-
-for name, x in (
-    ("centred", centred),
-    ("hybrid", np.hstack([centred, lex]) / np.sqrt(2)),
-    ("hybrid-meaning-heavy", np.hstack([centred * 0.85, lex * 0.53])),
-):
-    for k in (10, 15, 20, 25):
-        a = best_of(x, k)
-        print(f"{name} k={k}: purity {purity(a):.3f}")
-a = best_of(centred, 20)
-labels = themes._labels([m[1] for m in messages], a, 20)
+# The production grouping, and the same with the meaning alone.
+lex = themes._word_matrix([m[1] for m in messages])
+hybrid = np.hstack([centred, lex])
+hybrid /= np.maximum(np.linalg.norm(hybrid, axis=1), 1e-6)[:, None]
+k = max(themes.MIN_GROUPS, min(themes.MAX_GROUPS, round((len(messages) / 2) ** 0.5)))
+for name, x in (("meaning alone", centred), ("meaning and words", hybrid)):
+    for groups in (k, 10, 20):
+        a, _ = max((themes._cluster(x, groups, seed) for seed in range(themes.TRIES)),
+                   key=lambda r: r[1])
+        print(f"{name}, {groups} groups: purity {purity(a):.3f}")
+a, _ = max((themes._cluster(hybrid, k, seed) for seed in range(themes.TRIES)),
+           key=lambda r: r[1])
+labels = themes._labels([m[1] for m in messages], a, k)
 for c in sorted(set(a.tolist()), key=lambda c: -(a == c).sum()):
     held = Counter(topics[a == c].tolist())
     print(f"  {labels[c]!r}: {dict(held.most_common())}")
 for i in (0, 50, 100):
     order = np.argsort(-(centred @ centred[i]))[:12]
     print(messages[i][1], "->", [messages[j][1][:30] for j in order[1:12] if templates[j] != templates[i]][:5])
+print("shown:")
+for label, row in zip(found.labels, found.counts, strict=True):
+    print(f"  {label}: {sum(row)}")
 sys.exit(0)

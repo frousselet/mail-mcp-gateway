@@ -467,28 +467,34 @@ agents been doing? It has three views, as tabs at the top.
 The page reloads itself once a first reading is in. Charts carry no table of
 numbers: each bar, cell and point gives its exact value in a tooltip.
 
+Long pages (the Mail view, a mailbox's statistics, the administration page)
+keep an index of their sections at the top of the window while scrolling, with
+the section on screen marked. Pages further down (a mailbox form, a statistics
+page, a user) show the way back up above their title: Connectors, then the
+connector, for instance.
+
 ### Themes of your mail
 
 Under **Your mail**, a heatmap shows what your mail of the last 12 weeks is
 about: one row per theme, one column per week, darker where more messages
 came. Nothing is chosen in advance. The gateway takes the vectors of the
 search by meaning (so only the mailboxes with **Search by meaning too**), of
-the mail received (Sent, Drafts, Junk and Trash left out), and groups them
-into 3 to 10 themes with spherical k-means. Each theme is named by the three
-words of its subjects that set it apart from the other themes (class-based
-TF-IDF); two themes named by the same words are shown as one. The names are
-only as good as the subjects: a theme of messages without a telling subject
-is named "Other".
+the mail received (Sent, Drafts, Junk and Trash left out), adds the words of
+the subjects, weighed alike, and groups the messages with spherical k-means
+into up to 20 groups. Each group is named by the three words of its subjects
+that set it apart from the others (class-based TF-IDF); groups named by the
+same words are one theme. The 9 biggest themes have a row each, the rest
+shares a row named "Other", as do messages without a telling subject.
+
+The words matter: on a made-up mailbox of 9 topics (bills, parcels, trips,
+co-ownership, bank, health, work, newsletters, family; 405 messages), run
+with the real model, the meaning alone put 68% of the messages in a group
+mostly of their own topic, meaning and words together 82%. The names are
+only as good as the subjects.
 
 It needs 40 messages with a vector. The grouping runs in a thread at most
 once an hour per user, and again when a new week starts; the page shows the
 last result.
-
-Long pages (the Mail view, a mailbox's statistics, the administration page)
-keep an index of their sections at the top of the window while scrolling, with
-the section on screen marked. Pages further down (a mailbox form, a statistics
-page, a user) show the way back up above their title: Connectors, then the
-connector, for instance.
 
 ## Statistics
 
