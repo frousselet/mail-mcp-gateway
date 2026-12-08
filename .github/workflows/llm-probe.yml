@@ -1,0 +1,45 @@
+# Temporary: theme names given by a small local language model, built for a
+# processor without AVX2. Removed before merging.
+name: LLM names probe
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build llama-cpp-python without AVX2, then name made-up groups of mail
+        run: |
+          mkdir -p probe hf
+          cp .github/probe/*.py probe/
+          docker run --name llm -v "$PWD/probe:/probe:ro" -v "$PWD/hf:/root/.cache/huggingface" \
+            python:3.12-slim bash -c '
+            set -e
+            apt-get -qq update
+            apt-get -qq install -y --no-install-recommends build-essential cmake >/dev/null
+            export CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=OFF -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=OFF -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF"
+            began=$(date +%s)
+            pip install -q llama-cpp-python==0.3.38 huggingface_hub
+            echo "llama-cpp-python built in $(( $(date +%s) - began )) s"
+            du -sh /usr/local/lib/python3.12/site-packages/llama_cpp
+            grep -m1 "model name" /proc/cpuinfo
+            THREADS=2 python /probe/llm_probe.py
+            python /probe/llm_emulated.py | tee /probe-native.txt
+          '
+          docker commit llm llm-probe >/dev/null
+      - name: The smallest model, on an emulated processor without AVX2
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-user-static >/dev/null 2>&1 \
+            || sudo apt-get -qq install -y qemu-user >/dev/null
+          QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
+          docker run --rm -v "$QEMU:/qemu:ro" -v "$PWD/hf:/root/.cache/huggingface" \
+            -v "$PWD/probe:/probe:ro" --entrypoint /qemu llm-probe \
+            -cpu Opteron_G5 /usr/local/bin/python /probe/llm_emulated.py
