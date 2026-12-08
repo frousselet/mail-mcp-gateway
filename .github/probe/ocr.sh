@@ -20,7 +20,7 @@ python -c "import pypdfium2, pypdfium2.raw as r; print(pypdfium2.V_PYPDFIUM2, py
 python /probe/make.py
 export OMP_THREAD_LIMIT=1
 for f in /tmp/scan.png /tmp/scan.jpg; do
-  echo "== native $f"; /usr/bin/time -f "%e s, %M KB" tesseract "$f" - -l fra+eng --psm 3 2>&1
+  echo "== native $f"; time tesseract "$f" - -l fra+eng --psm 3 2>&1
 done
 echo "== native stdin png"; tesseract - - -l fra+eng < /tmp/scan.png 2>&1
 python /probe/render.py /tmp/scan.pdf /tmp/page.pgm
@@ -28,7 +28,7 @@ echo "== native pdf page"; tesseract /tmp/page.pgm - -l fra+eng 2>&1
 echo "== native stdin pgm"; tesseract - - -l fra+eng < /tmp/page.pgm 2>&1
 if [ -x /qemu ]; then
   echo "== emulated Opteron_G5: tesseract"
-  /usr/bin/time -f "%e s" /qemu -cpu Opteron_G5 /usr/bin/tesseract /tmp/scan.png - -l fra+eng 2>&1
+  time /qemu -cpu Opteron_G5 /usr/bin/tesseract /tmp/scan.png - -l fra+eng 2>&1
   echo "== emulated Opteron_G5: pdfium"
   /qemu -cpu Opteron_G5 /usr/local/bin/python /probe/render.py /tmp/scan.pdf /tmp/page2.pgm
   cmp /tmp/page.pgm /tmp/page2.pgm && echo "same page, native and emulated"
