@@ -115,7 +115,7 @@ INSTRUCTIONS = (
     "`search_fulltext` searches the gateway's own index (every indexed folder "
     "at once, accents ignored, Trash and Junk left out) for the mailboxes "
     "`list_accounts` marks as indexed; `search_semantic` searches the same mail "
-    "by meaning, in any language, where `list_accounts` says so: use it when the "
+    "by meaning, where `list_accounts` says so: use it when the "
     "exact words are unknown; `search_spam` and `search_trash` search "
     "Junk and Trash in the same index; `search_messages` asks the mail server, "
     "one folder at a time.\n"
@@ -1125,18 +1125,21 @@ async def search_semantic(
 ) -> str:
     """Search the indexed mail by meaning: what a message is about, not its exact words.
 
-    "retard d'avion" finds "Your flight has been delayed"; "ramassage des
-    vieux meubles" finds a notice about bulky waste collection. Works across
-    languages. Use it when `search_fulltext` finds nothing or the words of
-    the message are unknown; describe what you are looking for in a short
-    phrase. Messages that also contain the words of the query rank higher.
+    "facture EDF à payer" finds "Votre facture d'électricité de novembre est
+    disponible"; "réunion des copropriétaires" finds a reminder of the
+    co-owners' general meeting. Write the query in the language of the
+    messages looked for: across languages it is weaker, and a French query
+    can rank a French message on a nearby subject above an English message
+    on the very subject. Use it when `search_fulltext` finds nothing or the
+    words of the message are unknown; describe what you are looking for in a
+    short phrase. Messages that also contain the words of the query rank higher.
     Only mailboxes `list_accounts` marks "by meaning too" are covered, newest
     messages first: the answer says how much of each is covered yet. Trash
     and Junk are left out.
 
     Args:
         query: What the message is about, in a few words or a sentence, in
-            any language.
+            the language of the message.
         folder: Only this folder (name, or a role such as sent or archive).
         since: Only messages on or after this date (YYYY-MM-DD, 'today',
             'yesterday', or an age such as '7d', '2w', '6m').

@@ -1489,7 +1489,7 @@ def mailbox_form_page(
     <label class="check" for="index_semantic" id="index_semantic_label"{"" if _checked(values, "index") else " data-inactive"}>
       <input type="checkbox" id="index_semantic" name="index_semantic" value="1"{_checked(values, "index_semantic")}>
       <span><strong>Search by meaning too.</strong> The agent also finds messages by what
-      they are about, in any language, not only by their words. Computed on this server,
+      they are about, not only by their words. Computed on this server,
       newest messages first. Nothing is sent elsewhere.</span>
     </label>
   </fieldset>

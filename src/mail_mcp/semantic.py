@@ -1,8 +1,9 @@
 """Search by meaning: local embeddings of the indexed mail.
 
 The full-text index finds the words of a query. This finds the messages whose
-meaning is close to it, whatever their words and in any language the model
-knows: "retard d'avion" finds "Your flight has been delayed".
+meaning is close to it, whatever their words: "facture EDF à payer" finds an
+electricity bill. Across languages it is weaker: write the query in the
+language of the messages.
 
 The model: a small multilingual sentence-embedding model, run with ONNX
 Runtime on the processor (no GPU). The Docker image carries it, in
