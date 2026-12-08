@@ -590,10 +590,16 @@ administrator made one. Every other account gets a "page not found" there.
   owner, what it reads (messages only, attachments, attachments and OCR) and
   its folders, a bar and a count for each step (**Text**: messages read out of
   those on the server, 5,200 of 12,600, 41%; **By meaning**: messages with a
-  vector, or Off), its date range, last update and state. Below, the size in
-  memory, the encrypted file, the last round and how long it took, the round
-  interval, and the search by meaning overall. **Update the index now** starts
-  a round.
+  vector, or Off), what reading its attached files gave (**Files**: files that
+  gave text and readers that failed or ran out of time; with OCR, pictures and
+  scans in which it found text, those without, OCR that failed, and messages
+  left to read), its date range, last update and state. The files are counted
+  message by message as they are read: mail read by an earlier release is not
+  in the counts, and the page says on how many messages they stand. Below, the
+  size in memory, the encrypted file, the last round and how long it took, the
+  round interval, the search by meaning overall, and the files and OCR of every
+  mailbox in all. **Update the index now** starts a round. The line of each
+  mailbox on the connectors page gives the same figures in a sentence.
 - **Calendar index**: the same for the events and tasks of each indexed
   calendar account: how many, how many read by meaning, when last read.
 - While an index still has something to read, both sections update by

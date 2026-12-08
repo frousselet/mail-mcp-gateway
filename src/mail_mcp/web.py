@@ -176,7 +176,25 @@ def _index_view(account: MailAccount) -> str:
     text += _pace_view(account)
     if status["error"]:
         text += f". Last round failed: {status['error']}"
-    return text + "." + _meaning_view(account)
+    return text + "." + _files_view(account) + _meaning_view(account)
+
+
+def _files_view(account: MailAccount) -> str:
+    """What reading the attached files of a mailbox gave, as a second sentence."""
+    if not account.index_attachments or server.INDEX is None:
+        return ""
+    figures = server.INDEX.file_figures(account.account_id)
+    if not figures["counted"]:
+        return ""
+    text = f" Attached files: {figures['files']:,} read, {figures['failed']:,} failed"
+    if account.index_ocr:
+        text += (
+            f"; OCR: {figures['ocr']:,} pictures and scans with text, "
+            f"{figures['ocr_blank']:,} without, {figures['ocr_failed']:,} failed"
+        )
+    if figures["counted"] < figures["readable"]:
+        text += f" (counted on {figures['counted']:,} of {figures['readable']:,} messages)"
+    return text + "."
 
 
 def _meaning_view(account: MailAccount) -> str:

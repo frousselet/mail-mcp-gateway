@@ -112,8 +112,8 @@ class _NoEngine:
 
 
 def test_without_tesseract_a_picture_gives_nothing(monkeypatch):
-    # The child process cannot load the library: no text, no failure.
-    assert extract._sandboxed("image", b"not a picture", 100, ocr=True) == ""
+    # The child process cannot load the library: no text, and the gateway goes on.
+    assert extract._sandboxed("image", b"not a picture", 100, ocr=True).text == ""
 
 
 def test_message_files_lists_pictures_with_ocr_only():
@@ -199,7 +199,7 @@ async def test_turning_ocr_on_reads_the_mailbox_again_and_keeps_the_vectors(
 
     read = []
     monkeypatch.setattr(extract, "_sandboxed", lambda kind, data, chars, ocr=False: (
-        read.append((kind, ocr)) or "Facture d'électricité lue"))
+        read.append((kind, ocr)) or extract.Reading("Facture d'électricité lue")))
     boxes[0] = box  # OCR on
     await indexer.run_once()
     assert ("pdf", True) in read  # the files were read again, with OCR
@@ -230,3 +230,105 @@ def test_the_ocr_option_only_marks_the_fingerprint(account):
     # Without attachments, OCR changes nothing: there is nothing to read.
     bare = replace(account, index=True)
     assert fulltext.fingerprint(replace(bare, index_ocr=True)) == fulltext.fingerprint(bare)
+
+
+# --- what reading gave, counted -----------------------------------------------------
+
+
+def _white_png(width: int = 300, height: int = 120) -> bytes:
+    """A white picture, without a word on it, as large as a scan."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    rows = b"".join(b"\x00" + b"\xff" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+            + b"\0" * extract.OCR_MIN_BYTES)
+
+
+def test_the_reader_process_says_what_its_ocr_gave():
+    report = extract._ocr_report
+    nothing = {"ocr": False, "ocr_text": False, "ocr_failed": False}
+    assert report(b"", "pdf", True) == nothing  # a PDF with its text: no OCR
+    assert report(b"some warning\n", "pdf", False) == nothing  # failed before any OCR
+    assert report(b"mail-mcp-ocr: start\nmail-mcp-ocr: done 2 140\n", "pdf", True) == {
+        "ocr": True, "ocr_text": True, "ocr_failed": False}
+    assert report("mail-mcp-ocr: start\nmail-mcp-ocr: done 1 0\n", "image", True) == {
+        "ocr": True, "ocr_text": False, "ocr_failed": False}
+    killed = report(b"mail-mcp-ocr: start\n", "pdf", False)  # out of time during OCR
+    assert killed == {"ocr": True, "ocr_text": False, "ocr_failed": True}
+    assert report(None, "image", False)["ocr_failed"]  # a picture is OCR alone
+    unavailable = b"OCR unavailable: no model\nmail-mcp-ocr: failed\n"
+    assert report(unavailable, "pdf", True)["ocr_failed"]
+
+
+def test_a_reader_out_of_time_during_ocr_is_an_ocr_failure(monkeypatch):
+    import subprocess
+
+    def slow(command, **kw):
+        raise subprocess.TimeoutExpired(command, 1, output=b"", stderr=b"mail-mcp-ocr: start\n")
+
+    monkeypatch.setattr(extract.subprocess, "run", slow)
+    reading = extract._sandboxed("pdf", b"%PDF-", 100, ocr=True)
+    assert reading == extract.Reading(failed=True, ocr=True, ocr_failed=True)
+    [(text, counts)] = extract.read_counted([[("pdf", "s.pdf", SCAN, "", "")]], 100, ocr=True)
+    assert text == "" and counts == extract.FileCounts(failed=1, ocr_failed=1)
+
+
+@needs_tesseract
+def test_reading_counts_the_files_and_what_ocr_found():
+    files = [
+        ("image", "scan.png", BIG_PICTURE, "", "image/png"),
+        ("pdf", "scan.pdf", SCAN, "", "application/pdf"),
+        ("image", "blank.png", _white_png(), "", "image/png"),
+        ("text", "notes.txt", b"Versailles", "", "text/plain"),
+    ]
+    [(text, counts)] = extract.read_counted([files], 50_000, ocr=True)
+    assert "Thursday" in text and "Versailles" in text
+    assert counts == extract.FileCounts(files=3, failed=0, ocr=2, ocr_blank=1, ocr_failed=0)
+    [(_, without)] = extract.read_counted([files], 50_000)
+    assert without == extract.FileCounts(files=1)  # the text file; pictures and scan give nothing
+
+
+def test_the_index_keeps_each_message_s_counts_and_sums_them(tmp_path):
+    index = MailIndex(tmp_path / "index.enc", [os.urandom(32)])
+    index.begin_account("box", "print")
+    index.set_folder("box", fulltext.FolderInfo("INBOX", "INBOX"), 1)
+    index.set_folder("box", fulltext.FolderInfo("Spam", "Spam", role="junk"), 1)
+
+    def document(uid, counts=None):
+        return fulltext.Document(uid=uid, date=1.0, subject="s", sender="", recipients="",
+                                 body="", attachments="", message_id="", size=1, counts=counts)
+
+    index.add("box", "INBOX", [
+        document(1, extract.FileCounts(files=2, ocr=1)),
+        document(2, extract.FileCounts(files=1, failed=1, ocr_blank=1, ocr_failed=1)),
+        document(3),  # read before the counts began
+    ])
+    index.add("box", "Spam", [document(1)])  # files never read in Junk
+    assert index.file_figures("box") == {
+        "counted": 2, "readable": 3, "files": 3, "failed": 1, "ocr": 1, "ocr_blank": 1,
+        "ocr_failed": 1,
+    }
+    index.remove("box", "INBOX", {1})
+    figures = index.file_figures("box")
+    assert (figures["counted"], figures["files"], figures["ocr"]) == (1, 1, 0)
+    assert index.db.execute("SELECT count(*) FROM file_counts").fetchone()[0] == 1
+    assert index.file_figures("nobody")["counted"] == 0
+
+
+async def test_an_index_written_before_the_counts_loads_and_counts(tmp_path):
+    key = os.urandom(32)
+    path = tmp_path / "index.enc"
+    index = MailIndex(path, [key])
+    index.begin_account("box", "print")
+    index.db.execute("DROP TABLE file_counts")  # as a snapshot of the last release
+    await index.save(force=True)
+    again = MailIndex(path, [key])
+    assert await again.load() == "loaded"
+    assert again.file_figures("box")["counted"] == 0

@@ -144,6 +144,19 @@ _VECTORS = """
 CREATE TABLE IF NOT EXISTS vectors (doc_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS docs_date ON docs (date);
 """
+# What reading the attached files of each message gave (extract.FileCounts),
+# for the messages read with their files since this table came: added to
+# snapshots of the same schema version too.
+_FILE_COUNTS = """
+CREATE TABLE IF NOT EXISTS file_counts (
+    doc_id INTEGER PRIMARY KEY,
+    files INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    ocr INTEGER NOT NULL DEFAULT 0,
+    ocr_blank INTEGER NOT NULL DEFAULT 0,
+    ocr_failed INTEGER NOT NULL DEFAULT 0
+);
+"""
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
 FUSED = 100  # candidates taken from each ranking
 
@@ -247,6 +260,7 @@ class Document:
     message_id: str
     size: int
     files: str = ""  # text read from the attached files
+    counts: extract.FileCounts | None = None  # what reading them gave, when they were read
 
 
 @dataclass
@@ -335,10 +349,15 @@ def _documents(
 ) -> list[Document]:
     if not attachments:
         return [make_document(item) for item in items]
-    texts = extract.read_many(
+    read = extract.read_counted(
         [_attachment_files(item, ocr) for item in items], ATTACHMENT_CHARS, workers, ocr=ocr
     )
-    return [make_document(item, files=text) for item, text in zip(items, texts, strict=True)]
+    documents = []
+    for item, (text, counts) in zip(items, read, strict=True):
+        document = make_document(item, files=text)
+        document.counts = counts
+        documents.append(document)
+    return documents
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +398,7 @@ class MailIndex:
     def _fresh(self) -> sqlite3.Connection:
         db = self._connect()
         try:
-            db.executescript(_SCHEMA + _VECTORS)
+            db.executescript(_SCHEMA + _VECTORS + _FILE_COUNTS)
             db.execute(
                 "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
                 (SCHEMA_VERSION,),
@@ -430,9 +449,10 @@ class MailIndex:
             row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
             if not row or row[0] != SCHEMA_VERSION:
                 raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
-            db.executescript(_VECTORS)
+            db.executescript(_VECTORS + _FILE_COUNTS)
             # Left by a release that dropped mail without its vectors.
             db.execute("DELETE FROM vectors WHERE doc_id NOT IN (SELECT id FROM docs)")
+            db.execute("DELETE FROM file_counts WHERE doc_id NOT IN (SELECT id FROM docs)")
             db.commit()
         except sqlite3.DatabaseError as e:
             db.close()
@@ -669,6 +689,12 @@ class MailIndex:
                     document.files,
                 ),
             )
+            if document.counts is not None:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO file_counts (doc_id, files, failed, ocr, "
+                    "ocr_blank, ocr_failed) VALUES (?, ?, ?, ?, ?, ?)",
+                    (cursor.lastrowid, *document.counts.values()),
+                )
             added += 1
         self.db.commit()
         if restored:
@@ -684,6 +710,7 @@ class MailIndex:
             marks = ",".join("?" * len(chunk))
             self.db.execute(f"DELETE FROM fts WHERE rowid IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM vectors WHERE doc_id IN ({marks})", chunk)
+            self.db.execute(f"DELETE FROM file_counts WHERE doc_id IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM docs WHERE id IN ({marks})", chunk)
         if ids:
             self._vectors_changed()
@@ -822,6 +849,31 @@ class MailIndex:
             "error": row[1] or "",
             "backlog": int(row[2] or 0),
         }
+
+    def file_figures(self, account_id: str) -> dict[str, int]:
+        """What reading the attached files of one mailbox gave, in all.
+
+        ``counted`` messages were read with their files since the counts
+        began, of ``readable``: the messages whose files are read (all but
+        Junk). The others were read before, and are not in the figures.
+        """
+        row = self.db.execute(
+            "SELECT count(*), coalesce(sum(f.files), 0), coalesce(sum(f.failed), 0), "
+            "coalesce(sum(f.ocr), 0), coalesce(sum(f.ocr_blank), 0), "
+            "coalesce(sum(f.ocr_failed), 0) FROM docs d "
+            "JOIN file_counts f ON f.doc_id = d.id WHERE d.account_id = ?",
+            (account_id,),
+        ).fetchone()
+        readable = self.db.execute(
+            "SELECT count(*) FROM docs WHERE account_id = ? AND folder NOT IN "
+            "(SELECT raw FROM folders WHERE account_id = ? AND role IN "
+            f"({','.join('?' * len(NO_FILES_ROLES))}))",
+            (account_id, account_id, *sorted(NO_FILES_ROLES)),
+        ).fetchone()[0]
+        names = ("counted", "files", "failed", "ocr", "ocr_blank", "ocr_failed")
+        figures = {name: int(value or 0) for name, value in zip(names, row, strict=True)}
+        figures["readable"] = int(readable or 0)
+        return figures
 
     def size_bytes(self) -> int:
         pages = self.db.execute("PRAGMA page_count").fetchone()[0]
