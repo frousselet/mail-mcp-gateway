@@ -175,6 +175,54 @@ def quantize(matrix) -> list[bytes]:
     return [row.tobytes() for row in values]
 
 
+VECTOR_CHUNK = 8192  # rows scored at a time, so a search stays small in memory
+
+
+def stack(rows) -> tuple[Any, Any]:
+    """``(ids, int8 matrix)`` of ``(id, stored vector)`` rows; a vector of
+    another width than the first is left out."""
+    import numpy as np
+
+    ids: list[int] = []
+    blobs: list[bytes] = []
+    width = 0
+    for row_id, vector in rows:
+        if width == 0:
+            width = len(vector)
+        if len(vector) != width:
+            continue
+        ids.append(int(row_id))
+        blobs.append(vector)
+    matrix = (
+        np.frombuffer(b"".join(blobs), dtype=np.int8).reshape(len(blobs), width)
+        if blobs
+        else np.zeros((0, 0), dtype=np.int8)
+    )
+    return np.array(ids, dtype=np.int64), matrix
+
+
+def closest(ids, matrix, allowed, vector, limit: int) -> list[tuple[int, float]]:
+    """``(id, similarity)`` of the stored vectors closest to ``vector`` among
+    the ``allowed`` ids, closest first."""
+    import numpy as np
+
+    if not len(ids) or limit <= 0 or matrix.shape[1] != len(vector):
+        return []
+    keep = np.isin(ids, np.fromiter(allowed, dtype=np.int64))
+    ids, rows = ids[keep], matrix[keep]
+    if not len(ids):
+        return []
+    query = np.asarray(vector, dtype=np.float32)
+    scores = np.empty(len(ids), dtype=np.float32)
+    for start in range(0, len(ids), VECTOR_CHUNK):
+        chunk = rows[start : start + VECTOR_CHUNK].astype(np.float32)
+        scores[start : start + VECTOR_CHUNK] = chunk @ query / 127.0
+    count = min(limit, len(ids))
+    best = np.argpartition(-scores, count - 1)[:count]
+    best = best[np.argsort(-scores[best], kind="stable")]
+    return [(int(ids[i]), float(scores[i])) for i in best]
+
+
 def passage_text(subject: str, body: str) -> str:
     """What the model reads of a message: its subject, then the start of its text."""
     text = " ".join(f"{subject or ''}\n{body or ''}".split())

@@ -144,7 +144,6 @@ _VECTORS = """
 CREATE TABLE IF NOT EXISTS vectors (doc_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS docs_date ON docs (date);
 """
-VECTOR_CHUNK = 8192  # rows scored at a time, so the search stays small in memory
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
 FUSED = 100  # candidates taken from each ranking
 
@@ -741,26 +740,11 @@ class MailIndex:
 
     def _vector_matrix(self) -> tuple[Any, Any]:
         """``(doc ids, int8 matrix)`` of every vector, kept until one changes."""
-        import numpy as np
+        from mail_mcp.semantic import stack
 
         if self._matrix is not None and self._matrix[0] == self._vectors_version:
             return self._matrix[1], self._matrix[2]
-        ids: list[int] = []
-        blobs: list[bytes] = []
-        width = 0
-        for doc_id, vector in self.db.execute("SELECT doc_id, vec FROM vectors ORDER BY doc_id"):
-            if width == 0:
-                width = len(vector)
-            if len(vector) != width:
-                continue
-            ids.append(int(doc_id))
-            blobs.append(vector)
-        matrix = (
-            np.frombuffer(b"".join(blobs), dtype=np.int8).reshape(len(blobs), width)
-            if blobs
-            else np.zeros((0, 0), dtype=np.int8)
-        )
-        doc_ids = np.array(ids, dtype=np.int64)
+        doc_ids, matrix = stack(self.db.execute("SELECT doc_id, vec FROM vectors ORDER BY doc_id"))
         self._matrix = (self._vectors_version, doc_ids, matrix)
         return doc_ids, matrix
 
@@ -769,28 +753,14 @@ class MailIndex:
     ) -> list[tuple[int, float]]:
         """``(doc id, similarity)`` of the messages closest to ``vector`` that
         ``clause`` (over ``docs d``) keeps, closest first."""
-        import numpy as np
+        from mail_mcp.semantic import closest
 
         doc_ids, matrix = self._vector_matrix()
-        if not len(doc_ids) or limit <= 0 or matrix.shape[1] != len(vector):
+        if not len(doc_ids):
             return []
-        allowed = np.fromiter(
-            (row[0] for row in self.db.execute(f"SELECT d.id FROM docs d WHERE {clause}", params)),
-            dtype=np.int64,
-        )
-        keep = np.isin(doc_ids, allowed)
-        ids, rows = doc_ids[keep], matrix[keep]
-        if not len(ids):
-            return []
-        query = np.asarray(vector, dtype=np.float32)
-        scores = np.empty(len(ids), dtype=np.float32)
-        for start in range(0, len(ids), VECTOR_CHUNK):
-            chunk = rows[start : start + VECTOR_CHUNK].astype(np.float32)
-            scores[start : start + VECTOR_CHUNK] = chunk @ query / 127.0
-        count = min(limit, len(ids))
-        best = np.argpartition(-scores, count - 1)[:count]
-        best = best[np.argsort(-scores[best], kind="stable")]
-        return [(int(ids[i]), float(scores[i])) for i in best]
+        rows = self.db.execute(f"SELECT d.id FROM docs d WHERE {clause}", params)
+        allowed = (row[0] for row in rows)
+        return closest(doc_ids, matrix, allowed, vector, limit)
 
     # --- reading ------------------------------------------------------------
 

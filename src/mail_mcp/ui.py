@@ -520,6 +520,7 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         f'connection_id={esc(connection["connection_id"])}&amp;calendar_id='
         f'{esc(calendar["account_id"])}">{esc(calendar["address"])}</a></strong>'
         + _meta([("CalDAV", calendar["url"]), ("Timezone", calendar["timezone"])])
+        + (f'<p class="note">{esc(calendar["index"])}</p>' if calendar.get("index") else "")
         + "</td>"
         f'<td><span class="label">Access</span>{calendar_badge(calendar["read_only"])}</td>'
         '<td><div class="actions">'
@@ -1711,6 +1712,21 @@ def calendar_form_page(
       <input type="checkbox" id="read_only" name="read_only" value="1"{_checked(values, "read_only")}>
       <span><strong>Read only.</strong> The agent can read events and tasks and find
       free time, but never create, change or delete them, nor answer invitations.</span>
+    </label>
+  </fieldset>
+
+  <fieldset class="scope">
+    <legend>Index</legend>
+    <label class="check" for="index">
+      <input type="checkbox" id="index" name="index" value="1"{_checked(values, "index")}>
+      <span><strong>Index events and tasks.</strong> The agent searches all of them at
+      once, whatever their dates. Kept in memory on this server, never on disk.</span>
+    </label>
+    <label class="check" for="index_semantic" id="index_semantic_label"{"" if _checked(values, "index") else " data-inactive"}>
+      <input type="checkbox" id="index_semantic" name="index_semantic" value="1"{_checked(values, "index_semantic")}>
+      <span><strong>Search by meaning too.</strong> The agent also finds events and tasks
+      by what they are about, not only by their words. Computed on this server.
+      Nothing is sent elsewhere.</span>
     </label>
   </fieldset>
 
