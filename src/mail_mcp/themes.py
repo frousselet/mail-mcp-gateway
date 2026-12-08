@@ -3,14 +3,14 @@
 The mail received over the last :data:`WEEKS` weeks is grouped by what it is
 about: the vector of each message (:mod:`mail_mcp.semantic`), with the mean
 of all of them taken away, beside the TF-IDF of the words of its subject,
-weighed alike. Spherical k-means makes up to :data:`MAX_GROUPS` groups (each
-message goes to the closest of ``k`` directions, which then move to the
-middle of their messages; the tightest of :data:`TRIES` starts is kept). Each
-group is named by the words of its subjects that set it apart from the others
-(their frequency in the group, weighed by how rare they are in the rest:
-class-based TF-IDF); groups named by the same words are one theme, and past
-the 9 biggest themes the rest is shown as "Other". Nothing is chosen in
-advance, so the names are only as good as the subjects.
+weighed alike. Spherical k-means makes up to :data:`MAX_GROUPS` fine groups
+(each message goes to the closest of ``k`` directions, which then move to the
+middle of their messages; the tightest of :data:`TRIES` starts is kept), and
+the closest groups are merged until :data:`SHOWN` themes remain. Each theme
+is named by the words of its subjects that set it apart from the others
+(their frequency in the theme, weighed by how rare they are in the rest:
+class-based TF-IDF); themes named by the same words are one. Nothing is
+chosen in advance, so the names are only as good as the subjects.
 
 The work runs in a thread, once an hour at most for a given set of mailboxes;
 the dashboard shows the last result.
@@ -33,8 +33,8 @@ logger = logging.getLogger("mail-mcp.themes")
 
 WEEKS = 12
 MIN_MESSAGES = 40  # fewer, and there is nothing to group
-SHOWN = 10  # rows of the heatmap: the 9 biggest themes, then "Other"
-MAX_GROUPS = 20  # finer groups are each about one thing; the smallest go to "Other"
+SHOWN = 10  # themes at most, one row each
+MAX_GROUPS = 20  # first grouping, finer: each group is about one thing
 MIN_GROUPS = 3
 ITERATIONS = 30
 TRIES = 5  # starts of the grouping; the tightest is kept
@@ -138,6 +138,31 @@ def _cluster(x: Any, k: int, seed: int = 0) -> tuple[Any, float]:
     return assigned, tightness
 
 
+def _grouped(x: Any, k: int) -> Any:
+    """The theme of each row: ``k`` fine groups (the tightest of
+    :data:`TRIES` starts), then the two closest groups merged, again and again,
+    until :data:`SHOWN` remain (closeness: the average similarity of their
+    rows, two by two)."""
+    import numpy as np
+
+    assigned, _ = max((_cluster(x, k, seed) for seed in range(TRIES)), key=lambda r: r[1])
+    members = {int(g): np.flatnonzero(assigned == g) for g in np.unique(assigned)}
+    sums = {g: x[rows].sum(axis=0) for g, rows in members.items()}
+    while len(members) > SHOWN:
+        keys = sorted(members)
+        _, first, second = max(
+            (float(sums[a] @ sums[b]) / (len(members[a]) * len(members[b])), a, b)
+            for i, a in enumerate(keys)
+            for b in keys[i + 1 :]
+        )
+        members[first] = np.concatenate([members[first], members.pop(second)])
+        sums[first] = sums[first] + sums.pop(second)
+    out = np.empty(len(x), dtype=np.int64)
+    for theme, rows in enumerate(members.values()):
+        out[rows] = theme
+    return out
+
+
 def _word_matrix(subjects: list[str]) -> Any:
     """TF-IDF of the subject words, one unit row per message (zeros when a
     subject has no word seen elsewhere)."""
@@ -207,15 +232,11 @@ def find_themes(
     kept_dates = [dates[i] for i in keep]
     kept_subjects = [subjects[i] for i in keep]
     # Meaning and subject words, weighed alike: the small model alone puts
-    # short notices of unrelated things together (checked with the real model
-    # on a made-up mailbox of 9 topics: 82% of the messages in the topic of
-    # their group with both, 68% with the meaning alone, at 20 groups).
+    # short notices of unrelated things together.
     x = np.hstack([x, _word_matrix(kept_subjects)])
     x /= np.maximum(np.linalg.norm(x, axis=1), 1e-6)[:, None]
-    k = max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(keep)))))
-    assigned, _ = max(
-        (_cluster(x, k, seed) for seed in range(TRIES)), key=lambda result: result[1]
-    )
+    assigned = _grouped(x, max(MIN_GROUPS, min(MAX_GROUPS, round(math.sqrt(len(keep))))))
+    k = int(assigned.max()) + 1
     labels = _labels(kept_subjects, assigned, k)
     counts = [[0] * weeks for _ in range(k)]
     for date, theme in zip(kept_dates, assigned, strict=True):
@@ -229,19 +250,10 @@ def find_themes(
         key = tuple(sorted(name.split(" · ")))
         known, row = merged.get(key, (name, [0] * weeks))
         merged[key] = (known, [a + b for a, b in zip(row, counts[i], strict=True)])
-    named = sorted(
-        (item for item in merged.values() if item[0] != "Other" and sum(item[1])),
-        key=lambda item: (-sum(item[1]), item[0]),
+    rows = sorted(
+        (item for item in merged.values() if sum(item[1])),
+        key=lambda item: (item[0] == "Other", -sum(item[1]), item[0]),
     )
-    rest = [row for name, row in merged.values() if name == "Other"]
-    # The smallest themes go to "Other", so that the heatmap keeps SHOWN rows.
-    if len(named) + bool(rest) > SHOWN:
-        rest += [row for _, row in named[SHOWN - 1 :]]
-        named = named[: SHOWN - 1]
-    rows = list(named)
-    other = [sum(week) for week in zip(*rest, strict=True)] if rest else []
-    if sum(other):
-        rows.append(("Other", other))
     return Themes(
         labels=[label for label, _ in rows],
         weeks=starts,

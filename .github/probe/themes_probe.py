@@ -158,55 +158,16 @@ hybrid = np.hstack([centred, lex])
 hybrid /= np.maximum(np.linalg.norm(hybrid, axis=1), 1e-6)[:, None]
 k = max(themes.MIN_GROUPS, min(themes.MAX_GROUPS, round(len(messages) ** 0.5)))
 for name, x in (("meaning alone", centred), ("meaning and words", hybrid)):
-    for groups in (k, 10, 14):
-        a, _ = max((themes._cluster(x, groups, seed) for seed in range(themes.TRIES)),
-                   key=lambda r: r[1])
-        print(f"{name}, {groups} groups: purity {purity(a):.3f}")
-a, _ = max((themes._cluster(hybrid, k, seed) for seed in range(themes.TRIES)),
-           key=lambda r: r[1])
-
-
-def merged_to(x, a, target):
-    """Group-average merging of the groups until target remain."""
-    groups = {c: np.where(a == c)[0] for c in set(a.tolist())}
-    sums = {c: x[idx].sum(0) for c, idx in groups.items()}
-    while len(groups) > target:
-        keys = list(groups)
-        best = None
-        for i, p in enumerate(keys):
-            for q in keys[i + 1:]:
-                sim = float(sums[p] @ sums[q]) / (len(groups[p]) * len(groups[q]))
-                if best is None or sim > best[0]:
-                    best = (sim, p, q)
-        _, p, q = best
-        groups[p] = np.concatenate([groups[p], groups.pop(q)])
-        sums[p] = sums[p] + sums.pop(q)
-    out = np.zeros(len(a), int)
-    for c, idx in groups.items():
-        out[idx] = c
-    return out
-
-
-for name, x in (("meaning alone", centred), ("meaning and words", hybrid)):
-    fine, _ = max((themes._cluster(x, 20, seed) for seed in range(themes.TRIES)),
-                  key=lambda r: r[1])
-    for target in (9, 10, 12):
-        m = merged_to(x, fine, target)
-        # Merging judged on the meaning alone, groups from both.
-        m2 = merged_to(centred, fine, target)
-        print(f"{name}: 20 groups merged to {target}: purity {purity(m):.3f}, "
-              f"merged by meaning {purity(m2):.3f}")
-fine, _ = max((themes._cluster(hybrid, 20, seed) for seed in range(themes.TRIES)),
-              key=lambda r: r[1])
-m = merged_to(centred, fine, 10)
-names = themes._labels([mm[1] for mm in messages], m, int(m.max()) + 1)
-for c in sorted(set(m.tolist()), key=lambda c: -(m == c).sum()):
-    held = Counter(topics[m == c].tolist())
-    print(f"  merged {names[c]!r}: {dict(held.most_common())}")
-labels = themes._labels([m[1] for m in messages], a, k)
+    a = themes._grouped(x, k)
+    print(f"{name}, {k} groups merged to {a.max() + 1}: purity {purity(a):.3f}")
+    direct, _ = max((themes._cluster(x, 10, seed) for seed in range(themes.TRIES)),
+                    key=lambda r: r[1])
+    print(f"{name}, 10 groups directly: purity {purity(direct):.3f}")
+a = themes._grouped(hybrid, k)
+names = themes._labels([m[1] for m in messages], a, int(a.max()) + 1)
 for c in sorted(set(a.tolist()), key=lambda c: -(a == c).sum()):
     held = Counter(topics[a == c].tolist())
-    print(f"  {labels[c]!r}: {dict(held.most_common())}")
+    print(f"  {names[c]!r}: {dict(held.most_common())}")
 for i in (0, 50, 100):
     order = np.argsort(-(centred @ centred[i]))[:12]
     print(messages[i][1], "->", [messages[j][1][:30] for j in order[1:12] if templates[j] != templates[i]][:5])
