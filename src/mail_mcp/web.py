@@ -800,6 +800,8 @@ async def home(request: Request) -> Response:
             notice=NOTICES.get(request.query_params.get("notice", ""), ""),
             figures=_personal_figures(_uid(request) or ""),
             zone=_zone(),
+            view=request.query_params.get("view", "")
+            if request.query_params.get("view") in ("mail", "calendars") else "",
         )
     )
 
@@ -842,6 +844,10 @@ def _personal_figures(uid: str) -> dict[str, Any]:
 
     return {
         "mailboxes": len(mailboxes),
+        "boxes": [
+            (account.address, connection.connection_id, account.account_id)
+            for connection in connections for account in connection.accounts
+        ],
         "calendars": len(calendars),
         "counted": len(good),
         "failed": sum(1 for count in counts if count is not None and count.error),

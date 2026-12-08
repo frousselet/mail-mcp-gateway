@@ -629,10 +629,11 @@ async def test_the_mailbox_page(client, gateway, account, tmp_path, monkeypatch)
     await web.COUNTER.wait()
     page = await client.get(f"/admin/mailboxes/{account_id}")
     assert 'class="c-line"' in page.text
-    assert "the date each message carries" in page.text
+    assert "By the date of each message" in page.text
     assert "Mail received per month" in page.text
     assert "When mail arrives" in page.text
-    assert "Where the indexed mail is" in page.text and "Inbox" in page.text
+    assert "Where your mail is" in page.text and "Inbox" in page.text
+    assert "See the numbers" not in page.text and "<details" not in page.text
     assert f'href="/admin/users/{gateway.bob}"' in page.text
 
     listed = await client.get(f"/admin/users/{gateway.bob}")
@@ -648,7 +649,7 @@ async def test_a_mailbox_without_a_curve_or_index_says_so(client, gateway, accou
     page = await client.get(f"/admin/mailboxes/{account_id}")
     assert "The dates of the messages have not been read yet." in page.text
     assert 'class="c-line"' not in page.text
-    assert "which is off for this mailbox" in page.text
+    assert "The full-text index is off for this mailbox." in page.text
 
 
 async def test_an_unknown_mailbox_leads_back_to_the_admin_page(client):
@@ -769,9 +770,9 @@ async def test_your_mailbox_page_shows_the_month_and_who_writes(
     page = await client.get("/mailboxes/stats", params=params)
     assert "data-poll" not in page.text
     assert "Last 30 days" in page.text and "Mail received per day" in page.text
-    assert "Received, last 30 days" in page.text
-    assert "Attachments, last 30 days" in page.text
-    assert "No Junk folder was found" in page.text
+    assert "Received in 30 days" in page.text
+    assert '<h2 id="files">Attachments</h2>' in page.text
+    assert "No Junk folder found." in page.text
     assert "Top senders" in page.text and "carol@example.test" in page.text
     assert "When mail arrives" in page.text  # not indexed: the month gives the hours
 
@@ -789,10 +790,9 @@ async def test_an_administrator_does_not_see_who_writes_to_someone_else(
     await client.get(f"/admin/mailboxes/{account_id}")
     await web.COUNTER.wait()
     page = await client.get(f"/admin/mailboxes/{account_id}")
-    assert "Spam, last 30 days" in page.text and "In Junk now" in page.text
+    assert '<h2 id="spam">Spam</h2>' in page.text and "in Junk now" in page.text
     assert "Top senders" not in page.text and "Top spam senders" not in page.text
     assert "carol@example.test" not in page.text
-    assert "shown only to the mailbox's own user" in page.text
 
 
 async def test_your_calendar_page(client, gateway, calendars):
@@ -810,7 +810,7 @@ async def test_your_calendar_page(client, gateway, calendars):
     await web.CAL_COUNTER.wait()
     page = await client.get("/calendars/stats", params=params)
     assert "Events per month" in page.text and "Hours booked per week" in page.text
-    assert "Invitations waiting for your answer" in page.text
+    assert "Invitations to answer" in page.text
     assert "Europe/Paris" in page.text
     assert f'<a href="/connectors#c-{connection.connection_id}">Cal</a>' in page.text
     assert (f'href="/calendars/edit?connection_id={connection.connection_id}'
@@ -836,19 +836,33 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     await web.CAL_COUNTER.wait()
     page = await client.get("/")
     assert "data-poll" not in page.text
+    # The overview: four figures each, and the way to the rest.
     assert '<h2 id="mail">Your mail</h2>' in page.text
-    assert "2 mailboxes added up" in page.text
-    # The curve, from the date of each message of both mailboxes: it ends on 8.
-    assert "Messages in your mailboxes" in page.text and 'class="c-line"' in page.text
-    assert "to 8 on" in page.text
+    assert '<h2 id="calendars">Your calendars</h2>' in page.text
     # The same server twice: its 4 messages count for each mailbox.
     assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in page.text
-    assert "Top senders" in page.text and "carol@example.test" in page.text
-    assert '<h2 id="calendars">Your calendars</h2>' in page.text
-    assert "Hours booked per week" in page.text
+    assert '<nav class="tabs" aria-label="Dashboard">' in page.text
+    assert '<a href="/?view=mail">Mail</a>' in page.text
+    assert '<a href="/?view=calendars">Calendars</a>' in page.text
+    assert "Hours booked per week" not in page.text
+
+    mail = await client.get("/", params={"view": "mail"})
+    assert '<a href="/?view=mail" aria-current="page">Mail</a>' in mail.text
+    assert "<h1>Your mail</h1>" in mail.text and "2 mailboxes added up" in mail.text
+    # The curve, from the date of each message of both mailboxes: it ends on 8.
+    assert "Messages in your mailboxes" in mail.text and 'class="c-line"' in mail.text
+    assert "to 8 on" in mail.text
+    assert "Top senders" in mail.text and "carol@example.test" in mail.text
     # A long page: an index of its sections.
-    assert '<nav class="jump" aria-label="On this page">' in page.text
-    assert '<a href="#mail">Your mail</a><a href="#calendars">Your calendars</a>' in page.text
+    assert '<nav class="jump" aria-label="On this page">' in mail.text
+    assert '<a href="#volume">Volume</a><a href="#senders">Senders</a>' in mail.text
+
+    agenda = await client.get("/", params={"view": "calendars"})
+    assert "<h1>Your calendars</h1>" in agenda.text
+    assert "Hours booked per week" in agenda.text
+
+    # An unknown view is the overview.
+    assert "<h1>Your mail</h1>" not in (await client.get("/", params={"view": "x"})).text
 
 
 async def test_reading_progress_is_for_signed_in_users(client, gateway):
@@ -873,10 +887,10 @@ async def test_your_indexed_mailbox_shows_who_wrote_all_of_it(client, gateway, a
     page = await client.get(
         "/mailboxes/stats", params={"connection_id": connection_id, "account_id": account_id}
     )
-    assert "Top senders, all indexed mail" in page.text
+    assert "All indexed mail" in page.text and "Top sender domains" in page.text
     assert "billing@acme.test" in page.text
 
     gateway.signed_in["uid"] = gateway.owner  # the administrator: no names
     admin_page = await client.get(f"/admin/mailboxes/{account_id}")
-    assert "Top senders, all indexed mail" not in admin_page.text
+    assert "Top senders" not in admin_page.text
     assert "billing@acme.test" not in admin_page.text

@@ -290,26 +290,30 @@ index holds, what is left to read and when it last ran.
 ## Dashboard
 
 The home page answers two questions: is everything working, and what have the
-agents been doing? It opens on a one-line verdict, stamped with a postmark that
-carries the date and time it was drawn (violet when all is well, red when
-something failed), then five figures (calls in
-the last 24 hours against the day before, calls over the fortnight, success
-rate, typical response time, accounts reachable), the calls per day with
-failures stacked on top, and side by side what needs attention (an unfinished
-connector, the latest failed or refused calls with their reason, open sign-up)
-and the latest calls. A table gives each connector its status in words
-(Working, Some calls failed, Waiting for the agent, Not finished, Quiet this
-week), its fortnight as a sparkline, its weekly volume and failures, and when
-it was last used. The most used tools and the busiest accounts follow.
+agents been doing? It has three views, as tabs at the top.
 
-Below, **Your mail** and **Your calendars** add up every mailbox and calendar
-account of the signed-in user: the same figures as each one's own page (see
-Statistics), with one curve for all the messages they hold. The page reloads
-itself once a first reading is in.
+- **Overview** opens on a one-line verdict, stamped with a postmark that carries
+  the date and time it was drawn (violet when all is well, red when something
+  failed), then four figures (calls in the last 24 hours, the share that
+  succeeded over the fortnight, the median response time, the connectors), the
+  calls per day with failures stacked on top, what needs attention (an
+  unfinished connector, the latest failed or refused calls with their reason,
+  open sign-up) or else the most used tools, and the latest calls. A table
+  gives each connector its status in words (Working, Some calls failed,
+  Waiting for the agent, Not finished, Quiet this week), its fortnight as a
+  sparkline, its weekly volume and failures, and when it was last used. Below,
+  **Your mail** and **Your calendars** in four figures each.
+- **Mail** adds up every mailbox of the signed-in user, in the same sections
+  as a mailbox's own page (see Statistics): Volume, Senders, Spam and
+  Attachments, with one curve for all the messages they hold.
+- **Calendars** adds up every calendar account the same way.
 
-Long pages (this one, a mailbox's statistics, the administration page) keep an
-index of their sections at the top of the window while scrolling, with the
-section on screen marked. Pages further down (a mailbox form, a statistics
+The page reloads itself once a first reading is in. Charts carry no table of
+numbers: each bar, cell and point gives its exact value in a tooltip.
+
+Long pages (the Mail view, a mailbox's statistics, the administration page)
+keep an index of their sections at the top of the window while scrolling, with
+the section on screen marked. Pages further down (a mailbox form, a statistics
 page, a user) show the way back up above their title: Connectors, then the
 connector, for instance.
 
@@ -320,26 +324,26 @@ Every mailbox and calendar account has a **Statistics** page, from its row on
 mailbox's page from `/admin`. The page links to the settings of what it
 describes (**Edit settings**).
 
-- **Mailboxes**: messages, change over 7 and 30 days, unread mail, Junk,
-  storage and the average message, the curve of how many messages it held
-  over time, then the last 30 days read from the mail server itself, whether the index is
+- **Mailboxes**: four figures (messages and their change over 7 days, unread
+  mail, mail received in 30 days with its share of spam, storage), then four
+  sections. **Volume**: the curve of how many messages it held over time, mail
+  received (with spam stacked on top) and sent per day, when mail arrives, and
+  for an indexed mailbox the mail received per month and where it sits.
+  **Senders**: top senders and sender domains over 30 days and, for an indexed
+  mailbox, over all its mail; the people and domains written to. **Spam**:
+  what Junk caught, its share of arriving mail, the top spam senders and
+  domains. **Attachments**: files received and sent by type (PDF, images,
+  documents, spreadsheets, archives, calendar invitations...), with their size.
+  The last 30 days are read from the mail server itself, whether the index is
   on or not: one `SEARCH SINCE` per folder, then the envelope, flags and
-  structure of each message found, never a body. Mail received and sent per
-  day, the share read, answered and starred, when mail arrives, its size;
-  spam caught in Junk per day and its share of arriving mail; files received
-  and sent by type (PDF, images, documents, spreadsheets, archives, calendar
-  invitations...), their size and the largest one; top senders, sender
-  domains, spam senders and domains, people and domains written to. Received
-  mail counts the inbox, archives and folders of one's own (40 at most, the
-  newest 3,000 messages of each), a message under several Gmail labels once.
-  An indexed mailbox adds its index figures and its top senders over all the
-  indexed mail.
+  structure of each message found, never a body. Received mail counts the
+  inbox, archives and folders of one's own (40 at most, the newest 3,000
+  messages of each), a message under several Gmail labels once.
 - **Calendar accounts**: the past year and the next 90 days of every calendar,
   recurring events expanded: events in the next 7 and 30 days and the past 30
-  with the hours booked, invitations waiting for an answer, the share of
-  recurring events, the median length, all-day and cancelled events, the
-  busiest day, events per month, hours booked per week, when events start,
-  events by calendar and the people met most.
+  with the hours booked, invitations waiting for an answer, events per month,
+  hours booked per week, when events start, events by calendar and the people
+  met most.
 - **Who stays private**: names (senders, recipients, attendees) are shown to
   the mailbox's own user only, never on the admin pages, and are kept in
   memory, never written to disk. Readings run in the background, three at a

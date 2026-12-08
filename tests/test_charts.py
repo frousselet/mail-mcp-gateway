@@ -144,23 +144,32 @@ def test_every_mark_has_a_native_tooltip():
     html = daily_activity_chart(SAMPLE, title="x")
     assert len(re.findall(r'class="slot" title="', html)) == len(SAMPLE)
     assert "24 succeeded, 3 failed or refused" in html
-    assert 'title="search_messages: 60 call(s)"' in tool_usage_chart(TOOLS, title="x")
+    assert 'title="search_messages: 60 calls"' in tool_usage_chart(TOOLS, title="x")
 
 
-def test_charts_are_described_and_backed_by_a_table():
-    html = daily_activity_chart(SAMPLE, title="Calls per day")
+def test_charts_are_described_and_carry_no_table():
+    html = daily_activity_chart(SAMPLE, title="Calls per day", sub="Last 7 days")
     assert 'role="img"' in html
     assert "aria-label=" in html
     assert "peaking at" in html
-    assert "<table" in html and "See the numbers" in html
+    assert '<span class="sub">Last 7 days</span>' in html
+    # The exact numbers are in the tooltips, not in a table under the chart.
+    assert "<table" not in html and "<details" not in html
     for day in SAMPLE:
         assert day.full in html
 
     tools = tool_usage_chart(TOOLS, title="Tools")
-    assert 'role="img"' in tools
-    assert "<table" in tools
+    assert '<ol class="ranks" aria-label="Tools">' in tools
+    assert "<table" not in tools
     for name, count in TOOLS:
         assert name in tools and str(count) in tools
+
+
+def test_a_ranking_can_carry_a_note_after_each_count():
+    html = tool_usage_chart([("PDF", 3), ("Images", 1)], title="Files", unit="files",
+                            notes=["2.0 MiB", "1.0 KiB"])
+    assert '3<span class="rank-note">2.0 MiB</span>' in html
+    assert 'title="Images: 1 files"' in html
 
 
 def test_values_are_escaped():
@@ -177,7 +186,7 @@ def test_values_are_escaped():
 def test_an_empty_period_says_so_instead_of_drawing_nothing():
     html = daily_activity_chart(_days([(0, 0)] * 7), title="x")
     assert 'class="plot"' not in html
-    assert "No activity in this period yet" in html
+    assert "No call in this period." in html
     assert tool_usage_chart([], title="x") == ""
     assert sparkline([0, 0, 0], label="x") == ""
 
@@ -256,6 +265,12 @@ def test_the_stacked_chart_names_its_two_series():
     assert "Received</span>" in html and "Spam</span>" in html
     assert "1,200 received, 30 spam" in html
     assert "Succeeded" not in html
-    assert charts.daily_activity_chart([], title="t", empty="Nothing arrived.") == (
-        '<p class="muted">Nothing arrived.</p>'
-    )
+    empty = charts.daily_activity_chart([], title="t", empty="Nothing arrived.")
+    assert '<p class="panel-empty">Nothing arrived.</p>' in empty and "<figcaption>" in empty
+
+
+def test_a_curve_from_nothing_starts_at_zero_and_ends_on_a_round_top():
+    points = [charts.Point(str(day), str(day), value)
+              for day, value in enumerate([0, 10_000, 40_000, 79_069])]
+    html = charts.line_chart(points, title="t", value_name="Messages", unit="messages")
+    assert "<span>80,000</span><span>40,000</span><span>0</span>" in html

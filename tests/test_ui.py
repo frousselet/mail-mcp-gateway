@@ -252,15 +252,15 @@ def test_connectors_page_says_what_the_agent_may_do_in_words():
 def test_connectors_page_shows_last_use_and_flags_an_unfinished_connector():
     assert "3 minutes ago" in ui.connectors_page("owner@example.test", [_connection()])
     empty = ui.connectors_page("owner@example.test", [_connection(accounts=[])])
-    assert "no mailbox, no calendar and no address book" in empty
+    assert "Nothing is attached yet" in empty
 
 
 def test_the_home_page_is_a_dashboard():
     html = _home([_connection()])
     for expected in (
-        "Calls, last 24 hours", "Success rate", "Typical response",
-        "Calls per day, last 14 days", "Most used tools", "Busiest accounts",
-        "Needs attention", "Latest calls", "Manage connectors",
+        "Calls in 24 hours", "Succeeded, last 14 days", "Response time",
+        "Calls per day", "Last 14 days", "Needs attention", "Latest calls",
+        "Manage connectors",
     ):
         assert expected in html, expected
     assert "IMAP login rejected" in html  # the failure is shown, with its reason
@@ -291,7 +291,7 @@ def test_dashboard_values_are_escaped():
 def test_connectors_page_without_connectors_explains_what_one_is():
     html = ui.connectors_page("owner@example.test", [])
     assert "No connector yet" in html
-    assert "one connection for one agent" in html
+    assert "the access of one agent" in html
 
 
 def test_mailbox_form_has_the_fields_the_script_reads():
@@ -364,7 +364,7 @@ def test_credentials_page_shows_or_hides_the_secret():
     assert "s3cr3t" in html
     assert '<code id="mcp-url">https://gateway.test/mcp/con_1</code>' in html
     assert 'data-copy="client-secret"' in html
-    assert "confirm with your" in html
+    assert "your passkey shows it again" in html
 
     hidden = ui.credentials_page("https://gateway.test", _connection(), None)
     assert 'id="client-secret"' not in hidden
