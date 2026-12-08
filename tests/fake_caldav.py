@@ -66,6 +66,11 @@ class FakeCalDAVState:
         # redirect_writes: PUT and DELETE answer 302 to this path, as a server
         # that moved a collection (or upgrades http to https) does.
         self.redirect_writes = ""
+        # uid_filter_status: answer every calendar-query with a UID filter with
+        # this status, as iCloud does with 412 (python-caldav issue 783).
+        self.uid_filter_status = 0
+        # refuse_writes: answer PUT and DELETE with 403 and this precondition.
+        self.refuse_writes = ""
 
     def calendar_of(self, path: str) -> FakeCalendar | None:
         for href, calendar in self.calendars.items():
@@ -202,6 +207,8 @@ def _report(state: FakeCalDAVState, path: str, body: str) -> Response:
 
     window = _time_range(body)
     uid = _uid_filter(body)
+    if uid and state.uid_filter_status:
+        return PlainTextResponse("", status_code=state.uid_filter_status)
     parts = [_MULTISTATUS_OPEN]
     for href, (ics, etag) in calendar.entries.items():
         if uid and f"UID:{uid}".encode() not in ics:
@@ -233,6 +240,14 @@ def _get(state: FakeCalDAVState, path: str) -> Response:
 
 
 def _redirect(state: FakeCalDAVState) -> Response | None:
+    if state.refuse_writes:
+        return Response(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+            f"<c:{state.refuse_writes}/></d:error>",
+            status_code=403,
+            media_type="application/xml",
+        )
     if not state.redirect_writes:
         return None
     return Response(status_code=302, headers={"Location": state.redirect_writes})

@@ -629,6 +629,12 @@ and EventKit is local to a device. CalDAV is the supported path.
 Answering an invitation sets your participation status on the event; iCloud
 implements CalDAV scheduling, so it relays the reply to the organizer.
 
+iCloud answers any `calendar-query` that filters on a UID with `412`
+([python-caldav issue 783](https://github.com/python-caldav/caldav/issues/783)),
+so the gateway finds an event by UID another way: it reads `<UID>.ics` (the
+name it gives the events it creates), and otherwise lists the UIDs of the calendar once and reads the entry that matches. Once a
+server has refused the filter, it is not asked again.
+
 ### XOAUTH2
 
 For Google and Microsoft the gateway stores a **refresh token** and exchanges it
