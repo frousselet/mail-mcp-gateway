@@ -1060,14 +1060,17 @@ def _personal_sections(figures: dict[str, Any], *, now: float, zone: str) -> str
                      _number(recent.files_in.files) if recent else "Not read yet",
                      _size(recent.files_in.bytes) if recent else ""),
             ])
-        points = [charts.Point(point.day, point.day, point.total) for point in figures["history"]]
-        curve = charts.line_chart(
-            points, title="Messages in your mailboxes", value_name="Messages", unit="messages"
-        ) or (
-            '<figure class="chart"><figcaption>Messages in your mailboxes</figcaption>'
-            '<p class="muted">The curve needs two days of counts. Every mailbox is counted '
-            "every 6 hours, one point a day.</p></figure>"
+        curve = _growth_chart(
+            figures["days"], now, title="Messages in your mailboxes",
+            waiting="Reading the date of every message. The curve shows once they are in."
+            if figures["reading"] else "The dates of the messages could not be read.",
         )
+        if figures["days"] is not None and figures["days_missing"]:
+            curve += (
+                f'<p class="muted small-text">{esc(_plural(figures["days_missing"], "mailbox", "mailboxes"))} '
+                "not in the curve yet: the dates of their messages are still being read, or "
+                "could not be. Each mailbox page says which.</p>"
+            )
         index = figures["index"]
         indexed = (
             '<section class="sheet" aria-labelledby="indexed">'
@@ -3182,6 +3185,30 @@ def calendar_sections(
     ))
 
 
+GROWTH_NOTE = (
+    "Worked out from the date each message carries, for the messages there now: "
+    "mail deleted since does not count in the past."
+)
+
+
+def _growth_chart(days: dict[int, int] | None, now: float, *, title: str, waiting: str) -> str:
+    """How many messages there were, day by day, from the date of each message."""
+    import datetime as _dt
+
+    from mail_mcp import growth
+
+    points = growth.curve(days, _dt.date.fromtimestamp(now)) if days else []
+    chart = charts.line_chart(
+        [charts.Point(day, day, value) for day, value in points],
+        title=title, value_name="Messages", unit="messages", note=GROWTH_NOTE,
+    )
+    if chart:
+        return chart
+    message = "No message yet." if days is not None else waiting
+    return (f'<figure class="chart"><figcaption>{esc(title)}</figcaption>'
+            f'<p class="muted">{esc(message)}</p></figure>')
+
+
 def _index_charts(figures: dict[str, Any], zone: str) -> str:
     """Mail received per month, when it arrives, where it sits: from the index."""
     column, month_points = _month_points(figures["months"])
@@ -3276,20 +3303,14 @@ def mailbox_stats_page(
     else:
         reading = ""
 
-    points = [
-        charts.Point(point.day, point.day, point.total)
-        for point in box["history"]
-    ]
-    curve = charts.line_chart(
-        points, title="Messages in this mailbox", value_name="Messages", unit="messages"
-    )
-    if not curve:
-        curve = (
-            '<figure class="chart"><figcaption>Messages in this mailbox</figcaption>'
-            '<p class="muted">The curve needs two days of counts. The gateway counts every '
-            "mailbox every 6 hours and keeps one point a day, for up to three years.</p>"
-            "</figure>"
-        )
+    days = count.days if count is not None and not count.error else None
+    if count is not None and count.days_error and days is None:
+        waiting = f"The dates of the messages could not all be read: {count.days_error}."
+    elif box["counting"]:
+        waiting = "Reading the date of every message. The curve shows once they are all in."
+    else:
+        waiting = "The dates of the messages have not been read yet."
+    curve = _growth_chart(days, now, title="Messages in this mailbox", waiting=waiting)
 
     figures = box["figures"]
     detail = box["index_detail"]

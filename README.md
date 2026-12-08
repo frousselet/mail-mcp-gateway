@@ -239,8 +239,8 @@ it was last used. The most used tools and the busiest accounts follow.
 
 Below, **Your mail** and **Your calendars** add up every mailbox and calendar
 account of the signed-in user: the same figures as each one's own page (see
-Statistics), the message curves summed day by day (a mailbox added later shows
-as a step up). The page reloads itself once a first reading is in.
+Statistics), with one curve for all the messages they hold. The page reloads
+itself once a first reading is in.
 
 Long pages (this one, a mailbox's statistics, the administration page) keep an
 index of their sections at the top of the window while scrolling, with the
@@ -256,8 +256,8 @@ mailbox's page from `/admin`. The page links to the settings of what it
 describes (**Edit settings**).
 
 - **Mailboxes**: messages, change over 7 and 30 days, unread mail, Junk,
-  storage and the average message, the curve of how many messages it holds,
-  then the last 30 days read from the mail server itself, whether the index is
+  storage and the average message, the curve of how many messages it held
+  over time, then the last 30 days read from the mail server itself, whether the index is
   on or not: one `SEARCH SINCE` per folder, then the envelope, flags and
   structure of each message found, never a body. Mail received and sent per
   day, the share read, answered and starred, when mail arrives, its size;
@@ -280,6 +280,15 @@ describes (**Edit settings**).
   memory, never written to disk. Readings run in the background, three at a
   time, and are kept for an hour; the 6-hourly count of every mailbox reads
   its last 30 days too.
+- **How the curve is drawn**: from the date of each message the mailbox holds,
+  not from the days it was counted, so it covers its whole history from the
+  first reading. The date is the message's own `Date` header (it survives a
+  move between servers), or the day the server received it when that header
+  is missing, before 1990 or ahead of the reception date. Only the `Date` line
+  of each header is downloaded, once: later counts ask only for the messages
+  that arrived since, and the days stay in memory. Mail deleted since does
+  not count in the past. A point a day over the last 120 days, a week up to
+  three years, a month beyond.
 
 Managing connectors (credentials, mailboxes, calendars, renaming, deletion)
 lives on `/connectors`; mailboxes and calendar accounts can both be edited in
@@ -312,8 +321,9 @@ administrator made one. Every other account gets a "page not found" there.
 - **Mailbox pages**: each mailbox's address opens its own page. The gateway
   counts every mailbox every 6 hours, page visits or not, and keeps one point a
   day for three years (`mail_counts.json` next to the store: numbers keyed by
-  mailbox, no address or folder name), which draws how many messages it holds
-  over time, with the change over 7 and 30 days, unread mail, storage and
+  mailbox, no address or folder name), for the change over 7 and 30 days. The
+  page also draws how many messages it held over time (see Statistics), unread
+  mail, storage and
   average message size. For an indexed mailbox, the index adds mail received
   per month (per year past three years), a weekday by hour grid of when mail
   arrives, how the indexed mail splits between Inbox, Sent, Archive and other

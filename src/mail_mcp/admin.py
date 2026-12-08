@@ -8,8 +8,10 @@ Message counts come from the mail servers themselves (IMAP ``STATUS`` on every
 folder), so they cover mailboxes that are not indexed too. That takes one
 request per folder: the counts run in the background, a few mailboxes at a
 time, and are kept in memory for an hour. Each count is also written to
-:class:`MailHistory`, one point a day per mailbox, which draws how a mailbox
-grows.
+:class:`MailHistory`, one point a day per mailbox, for the change over 7 and
+30 days. How a mailbox grew is drawn from the date of each of its messages
+instead (:mod:`mail_mcp.growth`): the counter reads them once, then only the
+messages that arrived since.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mail_mcp import mailstats
+from mail_mcp import growth, mailstats
 from mail_mcp.accounts import MailAccount
 from mail_mcp.imap_client import ImapClient
 
@@ -39,6 +41,8 @@ UNCOUNTED_ROLES = frozenset({"all", "flagged"})
 COUNT_MAX_AGE = 3600.0  # a count older than this is run again on the next visit
 COUNT_TIMEOUT = 120.0  # per mailbox
 RECENT_TIMEOUT = 300.0  # per mailbox, for its last 30 days
+DATES_TIMEOUT = 600.0  # per mailbox, for the date of every message (the first time, all)
+DATES_CHUNK = 1000  # messages whose date is asked in one FETCH
 COUNT_CONCURRENCY = 3  # mailboxes counted at the same time
 SAMPLE_EVERY = 6 * 3600.0  # every mailbox is counted this often, page visits or not
 HISTORY_DAYS = 3 * 366  # points kept per mailbox, one a day
@@ -64,6 +68,9 @@ class MailCount:
     # The last 30 days, read from the server (see mail_mcp.mailstats).
     recent: mailstats.RecentMail | None = None
     recent_error: str = ""
+    # Messages per day, from the date of each one (see mail_mcp.growth).
+    days: dict[int, int] | None = None
+    days_error: str = ""
 
 
 def _identity(account: MailAccount) -> str:
@@ -185,6 +192,8 @@ class MailCounter:
         history: MailHistory | None = None,
         recent: bool = True,
         recent_timeout: float = RECENT_TIMEOUT,
+        dates: bool = True,
+        dates_timeout: float = DATES_TIMEOUT,
     ):
         self._factory = client_factory
         self.history = history
@@ -192,9 +201,14 @@ class MailCounter:
         self.timeout = timeout
         self.recent = recent
         self.recent_timeout = recent_timeout
+        self.dates = dates
+        self.dates_timeout = dates_timeout
         self.concurrency = max(1, concurrency)
         self._results: dict[str, tuple[str, MailCount]] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        # The day of every message already read, per mailbox: (identity,
+        # {folder: {"validity": UIDVALIDITY, "days": {uid: day}}}). In memory only.
+        self._dates: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {}
         self._semaphore: asyncio.Semaphore | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -248,6 +262,7 @@ class MailCounter:
     def forget(self, account_ids: Iterable[str]) -> None:
         for account_id in account_ids:
             self._results.pop(account_id, None)
+            self._dates.pop(account_id, None)
             task = self._tasks.pop(account_id, None)
             if task is not None:
                 task.cancel()
@@ -298,10 +313,72 @@ class MailCounter:
                 except Exception as e:
                     result.recent_error = getattr(e, "message", "") or str(e) or type(e).__name__
                     logger.info("Reading the last 30 days of %s failed: %s", account.address, e)
+            if self.dates:
+                try:
+                    result.days = await asyncio.wait_for(
+                        self._message_days(client, account), timeout=self.dates_timeout
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except TimeoutError:
+                    result.days_error = (
+                        f"reading the date of every message took more than "
+                        f"{self.dates_timeout:.0f} seconds; the next count goes on from there"
+                    )
+                except Exception as e:
+                    result.days_error = getattr(e, "message", "") or str(e) or type(e).__name__
+                    logger.info("Reading the dates of %s failed: %s", account.address, e)
             return result
         finally:
             with contextlib.suppress(Exception):
                 await client.close()
+
+    async def _message_days(self, client: ImapClient, account: Any) -> dict[int, int]:
+        """Messages per day, over the folders the count covers.
+
+        Only messages not read before are asked for, a chunk at a time; what
+        is read is kept as it comes, so a round cut short by its time limit is
+        not lost. A folder the server will not open is left out, as in the count.
+        """
+        identity = self.identity(account)
+        kept = self._dates.get(account.account_id)
+        if kept is None or kept[0] != identity:
+            kept = (identity, {})
+            self._dates[account.account_id] = kept
+        cache = kept[1]
+        folders = [
+            folder.raw_name
+            for folder in await client.list_folders()
+            if folder.selectable and folder.role not in UNCOUNTED_ROLES
+        ]
+        for raw in list(cache):
+            if raw not in folders:
+                del cache[raw]
+        now = time.time()
+        for raw in folders:
+            try:
+                validity, uids = await client.folder_uids(raw)
+            except Exception as e:  # refused: left out, like its count
+                logger.info("Could not list the messages of a folder of %s: %s",
+                            account.address, e)
+                cache.pop(raw, None)
+                continue
+            entry = cache.get(raw)
+            if entry is None or entry["validity"] != validity:
+                entry = {"validity": validity, "days": {}}
+                cache[raw] = entry
+            present = set(uids)
+            days: dict[int, int] = entry["days"]
+            for uid in [uid for uid in days if uid not in present]:
+                del days[uid]
+            missing = [uid for uid in uids if uid not in days]
+            for start in range(0, len(missing), DATES_CHUNK):
+                batch = missing[start : start + DATES_CHUNK]
+                found = await client.message_dates(raw, batch)
+                # A message gone since the search is simply not in the reply.
+                for uid, (header, received) in found.items():
+                    days[uid] = growth.message_day(header, received, now)
+        return growth.histogram(entry["days"] for entry in cache.values())
 
     @staticmethod
     async def _ask(client: ImapClient) -> MailCount:
@@ -609,34 +686,6 @@ def system_view(
 # ---------------------------------------------------------------------------
 # Several mailboxes as one, for a user's dashboard
 # ---------------------------------------------------------------------------
-
-
-def combine_history(curves: list[list[HistoryPoint]]) -> list[HistoryPoint]:
-    """The sum of several curves, day by day.
-
-    A mailbox counts with its last known point on the days it was not counted,
-    and from its first point on: a mailbox added later shows as a step up.
-    """
-    curves = [curve for curve in curves if curve]
-    days = sorted({point.day for curve in curves for point in curve})
-    out: list[HistoryPoint] = []
-    positions = [0] * len(curves)
-    for day in days:
-        total = inbox = unseen = 0
-        junk: int | None = None
-        for index, curve in enumerate(curves):
-            while positions[index] + 1 < len(curve) and curve[positions[index] + 1].day <= day:
-                positions[index] += 1
-            point = curve[positions[index]]
-            if point.day > day:
-                continue
-            total += point.total
-            inbox += point.inbox
-            unseen += point.unseen
-            if point.junk is not None:
-                junk = (junk or 0) + point.junk
-        out.append(HistoryPoint(day, total, inbox, unseen, None, junk))
-    return out
 
 
 def combine_figures(figures: list[dict[str, Any] | None]) -> dict[str, Any] | None:

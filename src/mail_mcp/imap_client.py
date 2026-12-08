@@ -144,6 +144,61 @@ def _uid_set(uids: list[int]) -> str:
     return ",".join(str(u) for u in uids)
 
 
+def _uid_ranges(uids: list[int]) -> str:
+    """``1:500,502,600:610``: a long run of UIDs in a few characters."""
+    out: list[str] = []
+    ordered = sorted(set(uids))
+    start = previous = None
+    for uid in [*ordered, None]:
+        if uid is not None and previous is not None and uid == previous + 1:
+            previous = uid
+            continue
+        if start is not None:
+            out.append(str(start) if start == previous else f"{start}:{previous}")
+        start = previous = uid
+    return ",".join(out)
+
+
+_FETCH_UID = re.compile(rb"\bUID (\d+)")
+_FETCH_INTERNALDATE = re.compile(rb'INTERNALDATE "([^"]+)"')
+
+
+def _dates_reply(data: list[Any]) -> dict[int, tuple[str | None, float | None]]:
+    """A FETCH reply of ``UID INTERNALDATE BODY[HEADER.FIELDS (DATE)]``, per UID.
+
+    imaplib hands each message over as ``(start of the line, header literal)``
+    then the end of the line, or as one line when the server sent the header
+    as a quoted string; the UID may come before or after the literal.
+    """
+    from email.parser import BytesHeaderParser
+    from email.policy import compat32
+
+    parser = BytesHeaderParser(policy=compat32)
+    out: dict[int, tuple[str | None, float | None]] = {}
+    pending: tuple[bytes, bytes] | None = None
+    for item in data or []:
+        if isinstance(item, tuple) and len(item) > 1:
+            pending = (item[0] or b"", item[1] or b"")
+            continue
+        if not isinstance(item, bytes):
+            continue
+        if pending is not None:
+            line, header = pending[0] + b" " + item, pending[1]
+            pending = None
+        else:
+            line, header = item, b""
+        uid = _FETCH_UID.search(line)
+        if uid is None:
+            continue
+        received = _FETCH_INTERNALDATE.search(line)
+        value = parser.parsebytes(header).get("Date") if header else None
+        out[int(uid.group(1))] = (
+            str(value) if value else None,
+            _internaldate(received.group(1)) if received else None,
+        )
+    return out
+
+
 def _present(conn: imaplib.IMAP4, uids: list[int]) -> list[int]:
     """The subset of ``uids`` that exists in the selected folder."""
     status, data = conn.uid("SEARCH", "UID", _uid_set(uids))
@@ -838,6 +893,33 @@ class ImapClient:
                     }
                 )
         return out, total
+
+    async def message_dates(
+        self, raw: str, uids: list[int]
+    ) -> dict[int, tuple[str | None, float | None]]:
+        """``{uid: (Date header, INTERNALDATE as a timestamp)}`` for some messages.
+
+        Only the Date line of each header is downloaded, and nothing is marked
+        read. A message without a Date header gets None for it.
+        """
+        if not uids:
+            return {}
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid(
+                "FETCH", _uid_ranges(uids), "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (DATE)])"
+            )
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError("Could not read the dates of messages.", detail=_first(data))
+        return _dates_reply(data)
 
     async def fetch_sections(
         self, raw: str, uid: int, wanted: dict[str, int | None]

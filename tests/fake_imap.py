@@ -493,6 +493,19 @@ class _Handler(socketserver.StreamRequestHandler):
                     preamble = head + f"UID {uid} BODY[]<0> {{{len(body)}}}\r\n"
                     tail = ")\r\n"
                 self._send_bytes(preamble.encode() + body + tail.encode())
+            elif "HEADER.FIELDS (DATE)" in spec_upper:
+                # The dates the growth curve is drawn from: the Date line only.
+                value = message_from_bytes(raw, policy=policy.compat32).get("Date")
+                header = (f"Date: {value}\r\n\r\n" if value else "\r\n").encode()
+                stamp = internal_date(mailbox, uid, raw).strftime("%d-%b-%Y %H:%M:%S %z")
+                head = f'* {sequence} FETCH (INTERNALDATE "{stamp}" '
+                literal = f"BODY[HEADER.FIELDS (DATE)] {{{len(header)}}}\r\n"
+                if self.state.uid_after_literal:
+                    self._send_bytes((head + literal).encode() + header + f" UID {uid})\r\n".encode())
+                else:
+                    self._send_bytes(
+                        (head + f"UID {uid} " + literal).encode() + header + b")\r\n"
+                    )
             elif "HEADER.FIELDS" in spec_upper:
                 header_block = raw.split(b"\r\n\r\n")[0].split(b"\n\n")[0] + b"\r\n\r\n"
                 preamble = (
