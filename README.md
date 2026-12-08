@@ -1,9 +1,10 @@
 # Mail MCP Gateway
 
-An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox
-and any calendar** to an AI agent. Point it at an IMAP/SMTP account and a CalDAV
-server and the agent can read, search, sort and send mail, and read and write
-calendars, through **32 tools**.
+An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox,
+any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
+account, a CalDAV server and a CardDAV server and the agent can read, search,
+sort and send mail, read and write calendars, and find people, through
+**34 tools**.
 
 It is built to be run once and shared:
 
@@ -135,6 +136,30 @@ occurrences applied. For an all-day event, `end` is the last day, inclusive.
 Times are forgiving on input: `2026-09-24T10:00`, `2026-09-24`, `today`,
 `tomorrow`, `+7d`. A time written without an offset is read in the calendar
 account's own timezone, which is set per account.
+
+### Contacts (CardDAV)
+
+| Tool                | Description                                                      |
+| ------------------- | ---------------------------------------------------------------- |
+| `search_contacts`   | Find people by name, email, phone, company or city, in every address book |
+| `get_contact`       | One person in full: addresses, numbers, birthday, notes          |
+
+Attach an address book account to a connector with **Add an address book**: the
+CardDAV server is known for iCloud (`contacts.icloud.com`) and Fastmail; for
+Infomaniak, use `https://sync.infomaniak.com` with the username shown on
+config.infomaniak.com. As for calendars, *Same password as …* reuses the
+password of the connector's default mailbox. Discovery follows RFC 6764
+(`/.well-known/carddav`, principal, `addressbook-home-set`).
+
+The search runs in the gateway, not on the server, because CardDAV servers do
+not agree on what `addressbook-query` can filter: every card is read once with
+`addressbook-multiget` and kept in memory, then only the cards whose ETag
+changed are read again, and an address book whose CTag did not move is not
+listed again at all. Case and accents are ignored, all the words must match,
+and a phone number matches whatever its format (the last nine digits are
+compared). Photos are not kept. The agent can find and read contacts, never
+change them; a card's note is shown as untrusted text, since shared and
+imported cards are written by others.
 
 ### Full-text index
 
@@ -487,9 +512,10 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp/<id>     32 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     34 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
+                 │                                          │───▶ CardDAV
                  └──────────────────────────────────────────┘
               encrypted store (Fernet), sealed full-text index
 ```
@@ -511,6 +537,8 @@ picks the one to act on.
 | `oauth.py`          | OAuth 2.1 authorization server (PKCE, rotating refresh)    |
 | `imap_client.py`    | One long-lived IMAP connection per mailbox, async-friendly |
 | `caldav_client.py`  | CalDAV discovery, queries and conditional writes           |
+| `carddav_client.py` | CardDAV discovery and reading, with cards cached by ETag   |
+| `contacts.py`       | Address book accounts, the vCard reader, contact search    |
 | `events.py`         | iCalendar parsing and building, and time parsing           |
 | `smtp_client.py`    | SMTP submission                                            |
 | `message.py`        | Parsing: encoded headers, multipart, HTML, attachments     |

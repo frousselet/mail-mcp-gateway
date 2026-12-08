@@ -531,6 +531,36 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
     )
 
 
+def _contacts_rows(connection: dict[str, Any]) -> str:
+    books = connection.get("contacts", [])
+    if not books:
+        return ""
+    rows = "".join(
+        "<tr>"
+        f'<td><span class="label">Address book account</span><strong>{esc(book["address"])}'
+        "</strong>"
+        + _meta([("CardDAV", book["url"])])
+        + "</td>"
+        f'<td><span class="label">Access</span>{_badge("Read only", "read")}</td>'
+        '<td><div class="actions">'
+        f'<a class="btn small secondary" href="/contacts/edit?connection_id='
+        f'{esc(connection["connection_id"])}&amp;contacts_id={esc(book["account_id"])}">'
+        "Edit</a>"
+        f'<form method="get" action="/contacts/remove">'
+        f'{_hidden({"connection_id": connection["connection_id"], "contacts_id": book["account_id"]})}'
+        '<button class="small danger quiet">Remove</button></form></div></td>'
+        "</tr>"
+        for book in books
+    )
+    return (
+        '<div class="table-wrap"><table class="stack">'
+        '<caption class="sr-only">Address books this connector serves</caption>'
+        '<thead><tr><th scope="col">Address book account</th><th scope="col">Access</th>'
+        '<th scope="col"><span class="sr-only">Actions</span></th>'
+        f"</tr></thead><tbody>{rows}</tbody></table></div>"
+    )
+
+
 def _connector_card(connection: dict[str, Any]) -> str:
     activity = connection.get("activity") or {}
     if activity.get("last_used"):
@@ -549,19 +579,23 @@ def _connector_card(connection: dict[str, Any]) -> str:
     counts = []
     mailboxes = len(connection["accounts"])
     calendars = len(connection.get("calendars", []))
+    books = len(connection.get("contacts", []))
     if mailboxes:
         counts.append(f"{mailboxes} mailbox" + ("es" if mailboxes > 1 else ""))
     if calendars:
         counts.append(f"{calendars} calendar" + ("s" if calendars > 1 else ""))
+    if books:
+        counts.append(f"{books} address book" + ("s" if books > 1 else ""))
     summary = ", ".join(counts) or "Nothing attached yet"
 
     unfinished = (
         _notice(
-            "This connector has no mailbox and no calendar, so an agent connected "
-            "to it can do nothing. Add one below.",
+            "This connector has no mailbox, no calendar and no address book, so an "
+            "agent connected to it can do nothing. Add one below.",
             "warn",
         )
         if not connection["accounts"] and not connection.get("calendars")
+        and not connection.get("contacts")
         else ""
     )
     connection_id = esc(connection["connection_id"])
@@ -586,10 +620,12 @@ def _connector_card(connection: dict[str, Any]) -> str:
     {unfinished}
     {_mailbox_rows(connection)}
     {_calendar_rows(connection)}
+    {_contacts_rows(connection)}
   </div>
   <div class="connector-foot actions">
     <a class="btn small" href="/connections/{connection_id}">Add a mailbox</a>
     <a class="btn small secondary" href="/connections/{connection_id}/calendar">Add a calendar</a>
+    <a class="btn small secondary" href="/connections/{connection_id}/contacts">Add an address book</a>
     <a class="btn small secondary" href="/connections/{connection_id}/credentials">Connection details</a>
     <a class="btn small secondary" href="/connections/{connection_id}/rename">Rename</a>
     {sending_toggle}
@@ -682,9 +718,11 @@ def connectors_page(
 def connector_health(connection: dict[str, Any]) -> tuple[str, str, str]:
     """``(label, badge kind, what to do)`` for one connector, in words."""
     activity = connection.get("activity") or {}
-    attached = connection.get("accounts") or connection.get("calendars")
+    attached = (
+        connection.get("accounts") or connection.get("calendars") or connection.get("contacts")
+    )
     if not attached:
-        return "Not finished", "attn", "Attach a mailbox or a calendar to it."
+        return "Not finished", "attn", "Attach a mailbox, a calendar or an address book to it."
     if not activity.get("last_used"):
         return (
             "Waiting for the agent",
@@ -1629,6 +1667,104 @@ def calendar_form_page(
     <div class="actions">
       <button type="submit" data-busy="Checking and saving">{submit}</button>
       <button type="button" class="secondary" data-action="test-calendar">Test connection</button>
+      {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
+    </div>
+    <p class="muted">{saved_note}</p>
+  </div>
+</form>
+"""
+    return page(body, title=title, email=connection.get("email", ""), current="connectors")
+
+
+def contacts_form_page(
+    connection: dict[str, Any],
+    error: str = "",
+    values: dict[str, Any] | None = None,
+    *,
+    editing: str = "",
+) -> str:
+    """Attach an address book account, or change one (``editing`` is its id).
+
+    The same rules as the calendar form: everything typed survives a failed
+    attempt but the password, and when editing an empty password field keeps
+    the stored one.
+    """
+    title = "Edit an address book" if editing else "Add an address book"
+    connection_field = (
+        f'<input type="hidden" id="connection_id" name="connection_id" '
+        f'value="{esc(connection["connection_id"])}">'
+    )
+    lender, borrowing = _password_lender(connection, values)
+    if editing:
+        lost_password = ""
+        action = "/contacts/update"
+        ids = connection_field + (
+            f'<input type="hidden" id="contacts_id" name="contacts_id" value="{esc(editing)}">'
+        )
+        secret_hint = '<span class="hint">Leave empty to keep the current one.</span>'
+        secret_required = ""
+        submit = "Save changes"
+        saved_note = (
+            "The changes are saved only once the server has answered with them. "
+            "The agent uses the new settings from its next call."
+        )
+    else:
+        lost_password = (
+            '<p class="muted">Your password was not kept, so type it again. Everything '
+            "else is as you left it.</p>"
+            if error and values
+            else ""
+        )
+        action = f"/connections/{connection['connection_id']}/contacts"
+        ids = connection_field
+        secret_hint = ""
+        secret_required = "" if borrowing else " required"
+        submit = "Add address book"
+        saved_note = "The address book is saved only once the server has answered."
+    body = f"""
+{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]))}
+{_notice(error, "error")}{lost_password}
+<form method="post" action="{esc(action)}">
+  {ids}
+  <div class="sheet">
+    <h2>Account</h2>
+    <label class="field" for="address">Account address<span class="hint">The account the
+      address books belong to.</span>
+      <input id="address" name="address" type="email" required autocomplete="email"
+        placeholder="you@icloud.com" value="{_value(values, 'address')}"></label>
+    {_password_choice(lender, borrowing)}
+    <label class="field" for="secret" id="secret_label"{" data-inactive" if borrowing else ""}>Password{secret_hint}<input id="secret" name="secret"
+      type="password"{secret_required}{"" if editing else ' data-required="1"'} autocomplete="off"></label>
+    <p class="note">Apple iCloud needs an <strong>app-specific password</strong>
+      (appleid.apple.com &rarr; Sign-In and Security), not your Apple ID password.
+      The server address is known for iCloud and Fastmail. Infomaniak:
+      https://sync.infomaniak.com, with the username shown on config.infomaniak.com.</p>
+    <p id="probe" class="status" role="status" aria-live="polite"></p>
+  </div>
+
+  <div class="sheet">
+    <h2>Server</h2>
+    <div class="grid">
+      <label class="field" for="url">CardDAV URL<span class="hint">Optional for known
+        providers. Must start with https://.</span><input id="url" name="url"
+        type="url" autocomplete="off"
+        placeholder="https://carddav.example.com" value="{_value(values, 'url')}"></label>
+      <label class="field" for="username">Username<span class="hint">Defaults to the
+        address.</span><input id="username" name="username" autocomplete="off"
+        value="{_value(values, 'username')}"></label>
+    </div>
+  </div>
+
+  <fieldset class="scope">
+    <legend>What the agent may do with these address books</legend>
+    <p>Find people and read their cards, with search_contacts and get_contact. The
+    agent cannot add, change or delete a contact.</p>
+  </fieldset>
+
+  <div class="form-foot">
+    <div class="actions">
+      <button type="submit" data-busy="Checking and saving">{submit}</button>
+      <button type="button" class="secondary" data-action="test-contacts">Test connection</button>
       {'<a class="btn secondary" href="/connectors">Cancel</a>' if editing else ""}
     </div>
     <p class="muted">{saved_note}</p>
