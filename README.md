@@ -457,7 +457,8 @@ agents been doing? It has three views, as tabs at the top.
   gives each connector its status in words (Working, Some calls failed,
   Waiting for the agent, Not finished, Quiet this week), its fortnight as a
   sparkline, its weekly volume and failures, and when it was last used. Below,
-  **Your mail** and **Your calendars** in four figures each.
+  **Your mail** and **Your calendars** in four figures each, and the themes of
+  your mail (see below).
 - **Mail** adds up every mailbox of the signed-in user, in the same sections
   as a mailbox's own page (see Statistics): Volume, Senders, Spam and
   Attachments, with one curve for all the messages they hold.
@@ -465,6 +466,23 @@ agents been doing? It has three views, as tabs at the top.
 
 The page reloads itself once a first reading is in. Charts carry no table of
 numbers: each bar, cell and point gives its exact value in a tooltip.
+
+### Themes of your mail
+
+Under **Your mail**, a heatmap shows what your mail of the last 12 weeks is
+about: one row per theme, one column per week, darker where more messages
+came. Nothing is chosen in advance. The gateway takes the vectors of the
+search by meaning (so only the mailboxes with **Search by meaning too**), of
+the mail received (Sent, Drafts, Junk and Trash left out), and groups them
+into 3 to 10 themes with spherical k-means. Each theme is named by the three
+words of its subjects that set it apart from the other themes (class-based
+TF-IDF); two themes named by the same words are shown as one. The names are
+only as good as the subjects: a theme of messages without a telling subject
+is named "Other".
+
+It needs 40 messages with a vector. The grouping runs in a thread at most
+once an hour per user, and again when a new week starts; the page shows the
+last result.
 
 Long pages (the Mail view, a mailbox's statistics, the administration page)
 keep an index of their sections at the top of the window while scrolling, with

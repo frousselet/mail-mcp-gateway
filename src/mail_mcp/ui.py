@@ -1044,13 +1044,52 @@ def _mail_kpis(figures: dict[str, Any]) -> str:
     ])
 
 
+def _themes_chart(figures: dict[str, Any]) -> str:
+    """The themes of the mail received over the last weeks, found by meaning."""
+    import datetime as _dt
+
+    from mail_mcp import themes
+
+    title = "Themes of your mail"
+    sub = f"Received in the last {themes.WEEKS} weeks"
+    found = figures.get("themes")
+    if not figures.get("themes_wanted"):
+        message = (
+            "Turn on \u201cSearch by meaning too\u201d in a mailbox's settings "
+            "to see the themes of its mail."
+        )
+    elif found is None:
+        message = "Grouping your mail by theme."
+    elif found.reason == "failed":
+        message = "The themes could not be found. The server log says why."
+    elif not found.labels and figures.get("themes_reading"):
+        message = "The search by meaning is still reading your mail."
+    elif not found.labels:
+        message = (
+            f"Too few messages: {_number(found.messages)} in {themes.WEEKS} weeks, "
+            f"{themes.MIN_MESSAGES} needed."
+        )
+    else:
+        weeks = [
+            f"{day.day} {day:%b}"
+            for day in (_dt.date.fromtimestamp(start) for start in found.weeks)
+        ]
+        return charts.theme_heatmap(
+            found.labels, weeks, found.counts, title=title,
+            sub=f"{_number(found.messages)} messages received in the last {len(weeks)} weeks",
+        )
+    return _empty_chart(title, message, sub)
+
+
 def _summary_blocks(figures: dict[str, Any]) -> str:
-    """Your mail and your calendars in four figures each, below the overview."""
+    """Your mail and your calendars in four figures each, below the overview,
+    and the themes of the mail."""
     out = []
     if figures["mailboxes"]:
         out.append(_block(
             "mail", "Your mail",
-            f'<dl class="figures" aria-label="Your mail">{_mail_kpis(figures)}</dl>',
+            f'<dl class="figures" aria-label="Your mail">{_mail_kpis(figures)}</dl>'
+            + _panel(_themes_chart(figures)),
             aside='<a href="/?view=mail">All mail statistics</a>',
         ))
     if figures["calendars"]:

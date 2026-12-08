@@ -901,6 +901,33 @@ class MailIndex:
             domains[address.rpartition("@")[2]] += count
         return senders, domains
 
+    def received_vectors(
+        self, account_ids: list[str], since: float
+    ) -> tuple[list[float], list[str], Any]:
+        """``(dates, subjects, int8 matrix)`` of the mail received since then
+        that has a vector, oldest first. Sent, Drafts, Junk and Trash are left
+        out, and so is a vector of another width than the first."""
+        from mail_mcp.semantic import stack
+
+        if not account_ids:
+            return [], [], stack([])[1]
+        marks = ",".join("?" * len(account_ids))
+        rows = self.db.execute(
+            "SELECT d.date, d.subject, v.vec FROM docs d "
+            "JOIN vectors v ON v.doc_id = d.id "
+            "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+            f"WHERE d.account_id IN ({marks}) AND d.date >= ? AND d.date <= ? "
+            "AND coalesce(f.role, '') NOT IN ('sent', 'drafts', 'junk', 'trash') "
+            "ORDER BY d.date, d.id",
+            [*account_ids, since, time.time() + 3600],
+        ).fetchall()
+        kept, matrix = stack((position, row[2]) for position, row in enumerate(rows))
+        return (
+            [float(rows[i][0]) for i in kept],
+            [rows[i][1] or "" for i in kept],
+            matrix,
+        )
+
     def matching_folders(self, account_ids: list[str], folder: str) -> list[tuple[str, str]]:
         """``(account_id, raw)`` of the indexed folders a name or role designates."""
         wanted = folder.strip()

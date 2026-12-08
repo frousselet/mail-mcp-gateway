@@ -142,6 +142,25 @@ async def test_vectors_are_computed_newest_first_leaving_trash_and_junk_out(
     assert index.vector_model() == embedder.info.model_id
 
 
+async def test_the_received_mail_and_its_vectors_are_read_for_the_themes(
+    indexer, index, box, meaning, imap_server
+):
+    _mail(imap_server)
+    _add(imap_server, "Trash", "Binned", "flight delayed", "Sun, 27 Sep 2026 08:00:00 +0000")
+    await indexer.run_once()
+    await _compute(meaning)
+    dates, subjects, matrix = index.received_vectors([box.account_id], 0)
+    assert "AF1234" in subjects and "Novembre" in subjects
+    assert "Suivi" not in subjects and "Binned" not in subjects  # Sent and Trash
+    assert dates == sorted(dates)
+    assert matrix.dtype == np.int8 and matrix.shape[0] == len(subjects) == len(dates)
+    since = time.mktime((2026, 9, 25, 0, 0, 0, 0, 0, -1))
+    later = index.received_vectors([box.account_id], since)
+    assert later[1] == ["Novembre"]
+    nothing = index.received_vectors([], 0)
+    assert nothing[0] == [] and nothing[2].shape[0] == 0
+
+
 async def test_a_message_is_found_by_meaning_without_its_words(
     indexer, index, box, meaning, embedder, imap_server
 ):

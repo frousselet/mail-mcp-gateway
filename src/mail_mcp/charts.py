@@ -385,3 +385,54 @@ def week_heatmap(
     <tbody>{"".join(body)}</tbody>
   </table></div>
 </figure>"""
+
+
+def theme_heatmap(
+    labels: Sequence[str],
+    weeks: Sequence[str],
+    counts: Sequence[Sequence[int]],
+    *,
+    title: str,
+    sub: str,
+    label_every: int = 4,
+) -> str:
+    """Themes by week, darker where there is more: one row per theme, one
+    column per week (``weeks`` are their labels, such as "6 Oct"). The count
+    of every cell is in its tooltip and for screen readers; the total of a
+    theme is in the tooltip of its name.
+    """
+    top = max((value for row in counts for value in row), default=0)
+    if not top or not labels:
+        return ""
+    last = len(weeks) - 1
+    head = "".join(
+        f'<th scope="col"><span class="week">{_esc(week)}</span></th>'
+        if (last - i) % label_every == 0
+        else f'<th scope="col"><span class="sr-only">{_esc(week)}</span></th>'
+        for i, week in enumerate(weeks)
+    )
+    body = []
+    for label, row in zip(labels, counts, strict=True):
+        cells = "".join(
+            f'<td class="h{0 if not value else max(1, -(-5 * value // top))}" '
+            f'title="{_esc(label)}, week of {_esc(week)}: {value:,} '
+            f'{"message" if value == 1 else "messages"}">'
+            f'<span class="sr-only">{value:,}</span></td>'
+            for week, value in zip(weeks, row, strict=True)
+        )
+        total = sum(row)
+        body.append(
+            f'<tr><th scope="row" title="{_esc(label)}: {total:,} '
+            f'{"message" if total == 1 else "messages"}">{_esc(label)}</th>{cells}</tr>'
+        )
+    shades = "".join(f'<span class="h{level}"></span>' for level in range(1, 6))
+    return f"""
+<figure class="chart">
+  {_caption(title, sub)}
+  <p class="legend"><span class="heat-key" aria-hidden="true">Fewer{shades}More</span></p>
+  <div class="table-wrap"><table class="heat heat-themes">
+    <caption class="sr-only">{_esc(title)}, messages by theme and week</caption>
+    <thead><tr><th scope="col"><span class="sr-only">Theme</span></th>{head}</tr></thead>
+    <tbody>{"".join(body)}</tbody>
+  </table></div>
+</figure>"""

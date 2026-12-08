@@ -83,6 +83,7 @@ from mail_mcp import (
     mailstats,
     server,
     smtp_client,
+    themes,
     ui,
 )
 from mail_mcp import rules as rulebook
@@ -907,6 +908,11 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         else None
     )
     cal_results = [CAL_COUNTER.result(calendar) for calendar in calendars]
+    by_meaning = _theme_accounts(mailboxes)
+    if by_meaning:
+        THEMES.refresh(index, by_meaning)
+    found = THEMES.result(by_meaning) if by_meaning else None
+    themes_pending = bool(by_meaning) and found is None and THEMES.pending(by_meaning)
 
     def junk(name: str) -> int | None:
         values = [getattr(count, name) for count in good if getattr(count, name) is not None]
@@ -932,12 +938,17 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         "index": figures,
         "senders": index.senders(indexed) if indexed else None,
         "calendar": calstats.combine(cal_results),
+        "themes": found,
+        "themes_wanted": bool(by_meaning),
+        "themes_reading": bool(by_meaning) and any(
+            done < total for done, total in map(index.vector_status, by_meaning)
+        ),
         "calendars_failed": [
             calendar.address
             for calendar, result in zip(calendars, cal_results, strict=True)
             if result is not None and result.error
         ],
-        "pending": any(
+        "pending": themes_pending or any(
             COUNTER.pending(account.account_id) and count is None
             for account, count in zip(mailboxes, counts, strict=True)
         ) or any(
@@ -947,6 +958,19 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         "reading": any(COUNTER.pending(account.account_id) for account in mailboxes)
         or any(CAL_COUNTER.pending(calendar.account_id) for calendar in calendars),
     }
+
+
+def _theme_accounts(mailboxes: list[MailAccount]) -> list[str]:
+    """The mailboxes whose mail has vectors: indexed, and searched by meaning."""
+    index = server.INDEX
+    if index is None or not index.available:
+        return []
+    return [
+        account.account_id
+        for account in mailboxes
+        if account.index and account.index_semantic
+        and index.status(account.account_id) is not None
+    ]
 
 
 @mcp.custom_route("/stats/pending", methods=["GET"])
@@ -963,6 +987,11 @@ async def stats_pending(request: Request) -> JSONResponse:
         1 for connection in connections for calendar in connection.calendars
         if CAL_COUNTER.pending(calendar.account_id)
     )
+    by_meaning = _theme_accounts(
+        [account for connection in connections for account in connection.accounts]
+    )
+    if by_meaning and THEMES.pending(by_meaning):
+        pending += 1
     return JSONResponse({"pending": pending})
 
 
@@ -2640,6 +2669,7 @@ async def test_settings(request: Request) -> JSONResponse:
 # and one point a day of each kept next to the store.
 COUNTER = admin.MailCounter(history=admin.MailHistory())
 CAL_COUNTER = calstats.CalendarCounter()
+THEMES = themes.ThemeCache()
 
 ADMIN_NOTICES = {
     "counting": "Counting the messages of every mailbox again.",
