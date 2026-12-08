@@ -20,7 +20,7 @@ import os
 import re
 import sys
 import time
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as dtime
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from mail_mcp import activity, formatting, mailstats, mutf7, smtp_client
+from mail_mcp import rules as rulebook
 from mail_mcp import unsubscribe as lists
 from mail_mcp.accounts import AccountConfigError, AccountSet, MailAccount
 from mail_mcp.activity import ActivityEntry, ActivityLog
@@ -93,6 +94,8 @@ OAUTH_PROVIDER = None  # type: ignore[assignment]
 # The full-text index and the task keeping it current (multi-user mode only).
 INDEX = None  # type: ignore[assignment]
 INDEXER = None  # type: ignore[assignment]
+# The task that runs each mailbox's own rules on its new mail.
+WATCHER = None  # type: ignore[assignment]
 
 INSTRUCTIONS = (
     "Read and send email (IMAP/SMTP) and read and write calendars (CalDAV, "
@@ -123,7 +126,11 @@ INSTRUCTIONS = (
     "Filters on the mail server (Sieve, for the mailboxes `list_accounts` marks "
     "with filters): `list_filters`, `get_filter`, `set_filter`, `delete_filter`. "
     "A filter acts on every message that arrives, unseen: show the user the "
-    "change with `set_filter(dry_run=true)` before saving it.\n\n"
+    "change with `set_filter(dry_run=true)` before saving it.\n"
+    "Rules in the gateway (Sieve too, for the mailboxes `list_accounts` marks "
+    "with gateway rules, on any mail service): `get_rules`, `set_rules`. The "
+    "gateway sorts each new message of the inbox with them as it arrives; show "
+    "the user `set_rules(dry_run=true)` before saving.\n\n"
     "Messages are identified by their IMAP UID **within a folder**, so pass the "
     "same `folder` you listed them from. UIDs are stable, but they are not "
     "shared between folders: after a move, list again to get the new UID. "
@@ -393,11 +400,14 @@ def _build_mcp() -> MCPServer:
         # Before the store: a gateway that cannot start must not write its key.
         public_url = configured_public_url()
 
-        global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER
+        global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER
+        from mail_mcp.watch import Watcher
+
         STORE = ConnectionStore()
         REGISTRY = MailboxRegistry(STORE)
         OAUTH_PROVIDER = MailOAuthProvider(STORE, on_reuse=_record_refresh_reuse)
         INDEX, INDEXER = _build_index(STORE)
+        WATCHER = Watcher(STORE)
 
         kwargs["auth_server_provider"] = OAUTH_PROVIDER
         kwargs["auth"] = AuthSettings(
@@ -2686,6 +2696,155 @@ async def delete_filter(name: str, dry_run: bool = False, account: str | None = 
             "content, to write it again with set_filter if needed:"
         )
         return "\n".join([head, "", _fenced(text, "sieve")])
+    except Exception as e:
+        return _handle(e)
+
+
+# ---------------------------------------------------------------------------
+# Tools: rules the gateway runs itself on new mail (Sieve, with IMAP)
+# ---------------------------------------------------------------------------
+
+
+def _rules_mailbox(selector: str | None) -> tuple[MailAccount, ImapClient, str]:
+    """``(mailbox, its IMAP client, its connector id)`` if its owner turned rules on."""
+    if not _MULTITENANT or STORE is None:
+        raise ToolError("Rules in the gateway need the multi-user gateway and its web UI.")
+    mailbox, client = _resolve(selector)
+    if not mailbox.rules_on:
+        raise ToolError(
+            f"Rules in the gateway are off for {mailbox.address}. The owner turns them on "
+            "in the mailbox's settings in the web UI (Apply rules in the gateway)."
+        )
+    token = get_access_token()
+    connection = STORE.get_connection_by_client_id(token.client_id if token else "")
+    if connection is None:
+        raise ToolError("Unknown connection for the presented credentials.")
+    return mailbox, client, connection.connection_id
+
+
+def _preview_lines(found: list[dict[str, Any]]) -> list[str]:
+    if not found:
+        return ["The inbox is empty: nothing to try the rules on."]
+    acting = [entry for entry in found if entry["acts"]]
+    lines = [
+        f"On the {len(found)} newest messages of the inbox, these rules would act on "
+        f"{len(acting)}:"
+    ]
+    for entry in found:
+        line = f"- uid {entry['uid']}, {entry['from'] or 'unknown sender'}: " + (
+            f"{entry['subject']!r} -> {entry['did']}"
+        )
+        if entry["missing"]:
+            line += (
+                f" (no folder {', '.join(entry['missing'])}: the message would stay in "
+                "the inbox; add :create to make it)"
+            )
+        lines.append(line)
+    return lines
+
+
+@mcp.tool(annotations=READ)
+async def get_rules(account: str | None = None) -> str:
+    """Read the rules the gateway runs on new mail in the inbox, and what they did lately.
+
+    The gateway watches the inbox and sorts each new message with these rules
+    (Sieve) as soon as it arrives, on any mail service, iCloud and Gmail
+    included. Change them with set_rules.
+
+    Args:
+        account: Which mailbox to look at (address, label or id).
+    """
+    try:
+        mailbox, _, _ = _rules_mailbox(account)
+        lines = [f"Rules in the gateway for {mailbox.address}:", ""]
+        lines.append(_fenced(mailbox.rules, "sieve") if mailbox.rules.strip() else "No rules yet.")
+        state = WATCHER.state(mailbox.account_id) if WATCHER is not None else None
+        lines.append("")
+        if state is None or not state.mode:
+            lines.append("The gateway has not looked at the inbox yet.")
+        else:
+            how = "waits for new mail (IMAP IDLE)" if state.mode == "idle" else (
+                f"checks the inbox every {int(WATCHER.poll_seconds // 60) or 1} min"
+            )
+            lines.append(f"The gateway {how}.")
+            if state.problem:
+                lines.append(f"Last problem: {state.problem}")
+        if state is not None and state.recent:
+            lines += ["", "Lately (newest first):"]
+            for action in list(state.recent)[:10]:
+                when = datetime.fromtimestamp(action.at, UTC).strftime("%Y-%m-%d %H:%M UTC")
+                line = (
+                    f"- {when}, {action.sender or 'unknown sender'}: "
+                    f"{action.subject!r} -> {action.did}"
+                )
+                if action.problem:
+                    line += f" ({action.problem})"
+                lines.append(line)
+        return "\n".join(lines)
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def set_rules(script: str, dry_run: bool = False, account: str | None = None) -> str:
+    """Replace the rules the gateway runs on new mail in the inbox (Sieve, RFC 5228).
+
+    The whole script is replaced: read it with get_rules, change it, send it
+    back complete. An empty script removes every rule. The rules apply to mail
+    that arrives from now on, never to mail already in the inbox.
+
+    The gateway carries out what IMAP can do: fileinto (move; :copy to keep
+    the message in the inbox too; :create to make the folder), keep, stop,
+    addflag, setflag, removeflag and :flags ("\\Seen" marks read,
+    "\\Flagged" flags). Tests: header, address (:all, :localpart, :domain),
+    exists, size, allof, anyof, not, true, false, mailboxexists, with :is,
+    :contains or :matches. Rules that forward, answer, bounce or delete for
+    good are refused, as are envelope and body tests: the gateway reads only
+    the headers of mail already delivered.
+
+    Example:
+        require ["fileinto", "imap4flags"];
+        if header :contains "list-id" "newsletter.example.com" {
+            addflag "\\Seen";
+            fileinto "Newsletters";
+            stop;
+        }
+
+    Args:
+        script: The complete rules.
+        dry_run: Check the rules and show what they would do to the 20 newest
+            messages of the inbox, and save nothing. Show this to the user first.
+        account: Which mailbox to act on (address, label or id).
+    """
+    try:
+        mailbox, client, connection_id = _rules_mailbox(account)
+        _ensure_writable(mailbox, "changing its rules")
+        try:
+            compiled = rulebook.compile_rules(script)
+        except rulebook.RuleError as e:
+            raise ToolError(f"Nothing was saved: {e}") from e
+        previous = mailbox.rules
+        if dry_run:
+            found = await WATCHER.preview(compiled, client) if WATCHER is not None else []
+            lines = ["Dry run: nothing was saved. The rules are valid.", ""]
+            lines += _preview_lines(found)
+            lines += ["", "Changes:", _script_diff(previous, script)]
+            return "\n".join(lines)
+        saved = await STORE.set_rules(connection_id, mailbox.account_id, script)
+        if not saved:
+            raise ToolError("That mailbox is no longer there.")
+        what = "removed every rule" if compiled.empty else "saved the rules"
+        lines = [
+            f"The gateway {what} for {mailbox.address}. They apply to mail that arrives "
+            "from now on.",
+            "",
+            "Changes:",
+            _script_diff(previous, script),
+        ]
+        if previous.strip():
+            lines += ["", "The previous rules, to put them back with set_rules:",
+                      _fenced(previous, "sieve")]
+        return "\n".join(lines)
     except Exception as e:
         return _handle(e)
 

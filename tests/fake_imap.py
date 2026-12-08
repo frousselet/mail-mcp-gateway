@@ -1,8 +1,8 @@
 """A tiny in-process IMAP server, just complete enough to drive ImapClient.
 
 It speaks the subset the gateway uses (CAPABILITY, LOGIN, LIST, SELECT/EXAMINE,
-STATUS, UID SEARCH/FETCH/STORE/MOVE/COPY, CREATE, APPEND, LOGOUT) over plain TCP on
-localhost, so the IMAP code path is exercised for real rather than mocked.
+STATUS, UID SEARCH/FETCH/STORE/MOVE/COPY, CREATE, APPEND, IDLE, LOGOUT) over plain
+TCP on localhost, so the IMAP code path is exercised for real rather than mocked.
 """
 
 from __future__ import annotations
@@ -10,12 +10,13 @@ from __future__ import annotations
 import datetime
 import email.utils
 import re
+import select
 import socketserver
 import threading
 from email import message_from_bytes, policy
 from email.message import EmailMessage, Message
 
-CAPABILITIES = "IMAP4rev1 LITERAL+ UIDPLUS MOVE"
+CAPABILITIES = "IMAP4rev1 LITERAL+ UIDPLUS MOVE IDLE"
 
 
 def _message(uid: int, subject: str, sender: str, to: str, date: str, body: str) -> bytes:
@@ -182,6 +183,11 @@ class FakeIMAPState:
         self.uid_after_literal = False
         # Tests downgrade this to exercise the fallbacks of older servers.
         self.capabilities = CAPABILITIES
+        # Every command received, by name, for tests that count them.
+        self.commands: list[str] = []
+        # IDLE sessions under way, and how many were started in all.
+        self.idling = 0
+        self.idles = 0
         inbox = self.folders["INBOX"]
         inbox.add(
             _message(1, "Invoice #42", "Billing <billing@acme.test>",
@@ -252,6 +258,7 @@ class _Handler(socketserver.StreamRequestHandler):
         tag, _, rest = line.partition(" ")
         command, _, args = rest.partition(" ")
         command = command.upper()
+        self.state.commands.append(command)
 
         if command == "CAPABILITY":
             self._send(f"* CAPABILITY {self.state.capabilities}")
@@ -287,6 +294,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 self._send(f"* {len(mailbox.messages)} EXISTS")
                 self._send("* 0 RECENT")
                 self._send(f"* OK [UIDVALIDITY {mailbox.uidvalidity}] UIDs valid")
+                self._send(f"* OK [UIDNEXT {mailbox.next_uid}] Predicted next UID")
                 mode = "READ-ONLY" if command == "EXAMINE" else "READ-WRITE"
                 self._send(f"{tag} OK [{mode}] {command} completed")
         elif command == "STATUS":
@@ -320,11 +328,38 @@ class _Handler(socketserver.StreamRequestHandler):
                 self._send(f"{tag} OK EXPUNGE completed")
         elif command == "APPEND":
             self._append(tag, args)
+        elif command == "IDLE" and "IDLE" in self.state.capabilities.split():
+            self._idle(tag)
         elif command == "UID":
             self._uid(tag, args)
         else:
             self._send(f"{tag} BAD unsupported command {command}")
         return True
+
+    def _idle(self, tag: str) -> None:
+        """Wait for DONE, telling the client when the selected folder grows."""
+        mailbox = self.selected
+        seen = len(mailbox.messages) if mailbox is not None else 0
+        self._send("+ idling")
+        self.state.idling += 1
+        self.state.idles += 1
+        try:
+            while True:
+                ready, _, _ = select.select([self.connection], [], [], 0.02)
+                if ready:
+                    line = self.rfile.readline()
+                    if not line:
+                        return
+                    if line.strip().upper() == b"DONE":
+                        self._send(f"{tag} OK IDLE terminated")
+                        return
+                    self._send(f"{tag} BAD expected DONE")
+                    return
+                if mailbox is not None and len(mailbox.messages) != seen:
+                    seen = len(mailbox.messages)
+                    self._send(f"* {seen} EXISTS")
+        finally:
+            self.state.idling -= 1
 
     def _append(self, tag: str, args: str) -> None:
         match = re.search(r"\{(\d+)\}$", args)
@@ -506,6 +541,13 @@ class _Handler(socketserver.StreamRequestHandler):
                     self._send_bytes(
                         (head + f"UID {uid} " + literal).encode() + header + b")\r\n"
                     )
+            elif "BODY.PEEK[HEADER]" in spec_upper:
+                header_block = raw.split(b"\r\n\r\n")[0].split(b"\n\n")[0] + b"\r\n\r\n"
+                preamble = (
+                    f"* {sequence} FETCH (UID {uid} FLAGS ({flag_text}) "
+                    f"RFC822.SIZE {len(raw)} BODY[HEADER] {{{len(header_block)}}}\r\n"
+                )
+                self._send_bytes(preamble.encode() + header_block + b")\r\n")
             elif "HEADER.FIELDS" in spec_upper:
                 header_block = raw.split(b"\r\n\r\n")[0].split(b"\n\n")[0] + b"\r\n\r\n"
                 preamble = (

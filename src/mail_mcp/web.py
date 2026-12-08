@@ -85,6 +85,7 @@ from mail_mcp import (
     smtp_client,
     ui,
 )
+from mail_mcp import rules as rulebook
 from mail_mcp.accounts import AUTH_PASSWORD, AccountConfigError, MailAccount
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount, CalendarConfigError
@@ -143,9 +144,11 @@ def _forget(client_id: str) -> None:
 
 
 def _reindex() -> None:
-    """A mailbox changed: let the index catch up now, not at its next round."""
+    """A mailbox changed: the index and the rules catch up now, not later."""
     if server.INDEXER is not None:
         server.INDEXER.wake()
+    if server.WATCHER is not None:
+        server.WATCHER.reconcile()
 
 
 def _index_view(account: MailAccount) -> str:
@@ -322,6 +325,7 @@ def _connection_view(
                     if account.sieve
                     else ""
                 ),
+                "rules": account.rules_on,
                 "sends_as": account.sending_identities(),
                 "read_only": account.read_only,
                 "drafts_only": account.drafts_only,
@@ -1251,6 +1255,7 @@ def _account_from_form(form: Any) -> MailAccount:
         sieve_host=field("sieve_host"),
         sieve_port=port("sieve_port", 4190),
         sieve_security=field("sieve_security", "starttls").lower(),
+        rules_on=bool(form.get("rules_on")),
     )
 
 
@@ -1344,6 +1349,7 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "sieve_host": box.sieve_host,
         "sieve_port": box.sieve_port,
         "sieve_security": box.sieve_security,
+        "rules_on": box.rules_on,
     }
 
 
@@ -1385,7 +1391,7 @@ async def mailbox_stats(request: Request) -> Response:
 
 @mcp.custom_route("/mailboxes/filters", methods=["GET"])
 async def mailbox_filters(request: Request) -> Response:
-    """The filter scripts (Sieve) on the mail server of one of your mailboxes."""
+    """A mailbox's rules: those the gateway runs, and the scripts on its server."""
     uid = _uid(request)
     if not uid:
         return RedirectResponse("/login", status_code=303)
@@ -1398,11 +1404,23 @@ async def mailbox_filters(request: Request) -> Response:
         return await _dashboard(request, error="That connector no longer exists.")
     if box is None:
         return await _dashboard(request, error="That mailbox is no longer there.")
+    notice = "Rules saved. They apply to mail that arrives from now on." if (
+        request.query_params.get("saved") == "rules"
+    ) else ""
+    view = await _filters_view(connection, box, rules_notice=notice)
+    return HTMLResponse(ui.mailbox_filters_page(_email_of(uid), view))
+
+
+async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict[str, Any]:
     view: dict[str, Any] = {
         "connection_id": connection.connection_id,
         "account_id": box.account_id,
         "connector": connection.label,
         "address": box.address,
+        "now": time.time(),
+        "rules_on": box.rules_on,
+        "rules": box.rules,
+        "watch": _watch_view(box),
         "enabled": box.sieve,
         "server": f"{box.sieve_host or box.imap_host}:{box.sieve_port}",
         "scripts": [],
@@ -1410,13 +1428,89 @@ async def mailbox_filters(request: Request) -> Response:
         "extensions": "",
         "error": "",
     }
+    view.update(extra)
     if box.sieve:
         try:
             view.update(await asyncio.to_thread(_read_filters, box))
         except SieveError as e:
             logger.info("Reading the filters of %s failed: %s %s", box.address, e.message, e.detail)
             view["error"] = e.message
-    return HTMLResponse(ui.mailbox_filters_page(_email_of(uid), view))
+    return view
+
+
+def _watch_view(box: MailAccount) -> dict[str, Any]:
+    """How the gateway's watch of a mailbox goes, for its Filters page."""
+    watcher = server.WATCHER
+    state = watcher.state(box.account_id) if watcher is not None else None
+    if state is None:
+        return {}
+    return {
+        "mode": state.mode,
+        "poll_seconds": watcher.poll_seconds,
+        "checked_at": state.checked_at,
+        "problem": state.problem,
+        "recent": [
+            {
+                "at": action.at,
+                "from": action.sender,
+                "subject": action.subject,
+                "did": action.did,
+                "problem": action.problem,
+            }
+            for action in state.recent
+        ],
+    }
+
+
+@mcp.custom_route("/mailboxes/rules", methods=["POST"])
+async def mailbox_rules(request: Request) -> Response:
+    """Save the gateway's rules of a mailbox, or try them on its newest mail."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection, box = _owned_mailbox(
+        uid, str(form.get("connection_id", "")), str(form.get("account_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error="That connector no longer exists.")
+    if box is None:
+        return await _dashboard(request, error="That mailbox is no longer there.")
+    script = str(form.get("rules", "") or "").replace("\r\n", "\n")
+    email = _email_of(uid)
+
+    async def again(status: int = 200, **extra: Any) -> HTMLResponse:
+        view = await _filters_view(connection, box, rules=script, **extra)
+        return HTMLResponse(ui.mailbox_filters_page(email, view), status_code=status)
+
+    if not box.rules_on:
+        return await again(400, rules_error="Rules in the gateway are off for this mailbox.")
+    try:
+        compiled = rulebook.compile_rules(script)
+    except rulebook.RuleError as e:
+        return await again(400, rules_error=f"Not saved. {e}")
+    if str(form.get("do", "save")) == "preview":
+        client = ImapClient(box)
+        try:
+            found = await server.WATCHER.preview(compiled, client) if server.WATCHER else []
+        except ImapError as e:
+            return await again(502, rules_error=f"Could not read the inbox: {e.message}")
+        finally:
+            await client.close()
+        return await again(preview=found)
+    saved = await _store().set_rules(
+        connection.connection_id, box.account_id, script, owner_id=uid
+    )
+    if not saved:
+        return await _dashboard(request, error="That mailbox is no longer there.")
+    logger.info("User %s changed the rules of %s", uid, box.address)
+    return RedirectResponse(
+        f"/mailboxes/filters?connection_id={connection.connection_id}"
+        f"&account_id={box.account_id}&saved=rules",
+        status_code=303,
+    )
 
 
 def _read_filters(box: MailAccount) -> dict[str, Any]:
@@ -1488,6 +1582,7 @@ async def mailbox_update(request: Request) -> Response:
 
     account = _account_from_form(form)
     account.account_id = box.account_id
+    account.rules = box.rules  # written on the Filters page, not in this form
     _keep_secrets(account, box)
     try:
         account.validate()
@@ -3229,6 +3324,9 @@ async def _maintenance() -> None:
                 COUNTER.refresh(mailboxes)
                 if COUNTER.history is not None:
                     COUNTER.history.keep_only({account.account_id for account in mailboxes})
+            if server.WATCHER is not None:
+                # Mailboxes changed elsewhere (another process, a restored store).
+                server.WATCHER.reconcile()
             if server.REGISTRY is not None:
                 closed = await server.REGISTRY.reap_idle()
                 if closed:
@@ -3255,12 +3353,16 @@ def _with_housekeeping(app) -> None:
             task = asyncio.create_task(_maintenance())
             if server.INDEXER is not None:
                 await server.INDEXER.start()
+            if server.WATCHER is not None:
+                await server.WATCHER.start()
             try:
                 yield state
             finally:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+                if server.WATCHER is not None:
+                    await server.WATCHER.stop()
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()
                 if server.INDEXER is not None:

@@ -21,6 +21,7 @@ kept open.
 from __future__ import annotations
 
 import base64
+import bisect
 import errno
 import re
 import socket
@@ -88,6 +89,7 @@ class Script:
 class _Token:
     kind: str  # word, tag, string, number or punct
     text: str
+    line: int = 0  # where it starts, counted from 1
 
 
 def _tokens(script: str) -> list[_Token]:
@@ -97,7 +99,12 @@ def _tokens(script: str) -> list[_Token]:
     equal only when their strings are the same byte for byte.
     """
     tokens: list[_Token] = []
+    starts = [0] + [match.end() for match in re.finditer("\n", script)]
     i, n = 0, len(script)
+
+    def add(kind: str, text: str, start: int) -> None:
+        tokens.append(_Token(kind, text, bisect.bisect_right(starts, start)))
+
     while i < n:
         c = script[i]
         if c.isspace():
@@ -114,13 +121,13 @@ def _tokens(script: str) -> list[_Token]:
             while i < n and script[i] != '"':
                 i += 2 if script[i] == "\\" else 1
             i += 1
-            tokens.append(_Token("string", script[start:i]))
+            add("string", script[start:i], start)
         elif c == ":" and i + 1 < n and (script[i + 1].isalpha() or script[i + 1] == "_"):
             start = i
             i += 1
             while i < n and (script[i].isalnum() or script[i] == "_"):
                 i += 1
-            tokens.append(_Token("tag", script[start:i].lower()))
+            add("tag", script[start:i].lower(), start)
         elif c.isalpha() or c == "_":
             start = i
             while i < n and (script[i].isalnum() or script[i] == "_"):
@@ -130,19 +137,19 @@ def _tokens(script: str) -> list[_Token]:
                 # A multi-line string runs to a line holding a single dot.
                 match = _TEXT_END.search(script, i)
                 stop = n if match is None else match.end()
-                tokens.append(_Token("string", script[start:stop]))
+                add("string", script[start:stop], start)
                 i = stop
                 continue
-            tokens.append(_Token("word", word))
+            add("word", word, start)
         elif c.isdigit():
             start = i
             while i < n and script[i].isdigit():
                 i += 1
             if i < n and script[i] in "KMGkmg":
                 i += 1
-            tokens.append(_Token("number", script[start:i].upper()))
+            add("number", script[start:i].upper(), start)
         else:
-            tokens.append(_Token("punct", c))
+            add("punct", c, i)
             i += 1
     return tokens
 

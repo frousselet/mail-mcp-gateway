@@ -4,8 +4,8 @@ An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox,
 any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
 sort and send mail, leave mailing lists, read and write calendars, find
-people and sort arriving mail with the server's own filters, through
-**40 tools**.
+people and sort arriving mail with the server's own filters or with rules the
+gateway runs itself, through **42 tools**.
 
 It is built to be run once and shared:
 
@@ -225,6 +225,46 @@ automatic reply. The server checks every script (`CHECKSCRIPT`) before it is
 saved, and `set_filter` returns the previous version. Only one script runs at
 a time: activating another one stops the one that ran, and the tool says so.
 With *Read only*, the agent can read the filters but not change them.
+
+### Rules in the gateway (Sieve, on any mail service)
+
+| Tool        | Description                                                        |
+| ----------- | ------------------------------------------------------------------ |
+| `get_rules` | The rules, how the gateway watches the inbox, what they did lately |
+| `set_rules` | Replace the rules; `dry_run` tries them on the 20 newest messages  |
+
+Many services give a client no filters to write (iCloud, Gmail, and every
+server without ManageSieve). Tick **Apply rules in the gateway** in a
+mailbox's settings and the gateway sorts the mail itself: it watches the
+inbox, reads each new message's header (without marking it read), runs the
+rules and carries out what they decide with IMAP. You write the rules on the
+mailbox's **Filters** page (with a button to try them on the 20 newest
+messages first), or the agent writes them with `set_rules`.
+
+- **When**: with IMAP IDLE, on a second connection to the server, the gateway
+  hears of new mail the moment it arrives; a server without IDLE is asked
+  every two minutes. The last message the rules saw is kept per mailbox, so
+  mail that arrives while the gateway is stopped is sorted when it starts
+  again, and no message is sorted twice. Rules apply to mail that arrives
+  after they are saved, never to mail already in the inbox; rules turned off
+  and on again start from the mail that arrives then.
+- **The language** is Sieve (RFC 5228), so the rules also read as Sieve
+  anywhere else, limited to what IMAP can do: `fileinto` (with `:copy` to keep
+  the message in the inbox too, `:create` to make the folder, `:flags`),
+  `keep`, `stop`, `addflag`, `setflag`, `removeflag`; tests `header`,
+  `address` (`:all`, `:localpart`, `:domain`), `exists`, `size`, `allof`,
+  `anyof`, `not`, `true`, `false`, `mailboxexists`, with `:is`, `:contains` or
+  `:matches` and the comparators `i;ascii-casemap`, `i;octet` and
+  `i;unicode-casemap`. Rules that forward, answer, bounce or delete for good
+  (`redirect`, `vacation`, `reject`, `discard`, `\Deleted`...) are refused,
+  and so are `envelope` and `body` tests: the gateway sees mail once it is
+  delivered, and reads only its header. A refused script says why, with the
+  line.
+- **Limits**: the rules see the inbox only (mail a server filter already put
+  elsewhere is not sorted again), they sort a message moments after it
+  arrives rather than before any other client sees it, and a mailbox
+  connected *Read only* cannot have them. A rule naming a folder that does
+  not exist leaves the message in the inbox, and the Filters page says so.
 
 ### Full-text index
 
@@ -591,7 +631,7 @@ client ID and, where the app is confidential, the client secret.
    agent ───────▶│  OAuth 2.1     /authorize  /token        │
    (OAuth)       │                                          │
                  ├──────────────────────────────────────────┤
-                 │  /mcp/<id>     40 tools, per-request     │───▶ IMAP
+                 │  /mcp/<id>     42 tools, per-request     │───▶ IMAP
                  │                account resolution        │───▶ SMTP
                  │                                          │───▶ CalDAV
                  │                                          │───▶ CardDAV
@@ -623,6 +663,9 @@ picks the one to act on.
 | `smtp_client.py`    | SMTP submission                                            |
 | `sieve.py`          | ManageSieve client, and what a filter script may do        |
 | `unsubscribe.py`    | Mailing list ranking, List-Unsubscribe and one-click POST  |
+| `rules.py`          | The gateway's rules: a Sieve subset, checked and evaluated |
+| `watch.py`          | Runs each mailbox's rules on its new mail, with IMAP       |
+| `idle.py`           | IMAP IDLE on a connection of its own, to hear of new mail  |
 | `message.py`        | Parsing: encoded headers, multipart, HTML, attachments     |
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
@@ -653,7 +696,7 @@ picks the one to act on.
   with one of your own passkeys, so a session left open on a shared computer
   is not enough to copy it.
 - Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
-  `idempotentHint`, `openWorldHint`), so a client can let the twenty-two reading
+  `idempotentHint`, `openWorldHint`), so a client can let the twenty-three reading
   tools through and ask before the others. Sending, replying, forwarding,
   unsubscribing and calendar changes are marked open world: people outside
   the mailbox hear about them.
