@@ -20,8 +20,8 @@ import os
 import re
 import sys
 import time
+from datetime import date, timedelta
 from datetime import time as dtime
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -32,7 +32,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from mail_mcp import activity, formatting, mutf7, smtp_client
+from mail_mcp import activity, formatting, mailstats, mutf7, smtp_client
+from mail_mcp import unsubscribe as lists
 from mail_mcp.accounts import AccountConfigError, AccountSet, MailAccount
 from mail_mcp.activity import ActivityEntry, ActivityLog
 from mail_mcp.caldav_client import CalDavClient, CalDavError
@@ -117,6 +118,8 @@ INSTRUCTIONS = (
     "Contacts, reading: `search_contacts`, `get_contact` (every address book of "
     "the connection at once). Look a person up there before searching the mail "
     "for their address.\n"
+    "Mailing lists: `list_subscriptions` ranks the lists and newsletters that "
+    "send the most mail; `unsubscribe` leaves one, in one call.\n"
     "Filters on the mail server (Sieve, for the mailboxes `list_accounts` marks "
     "with filters): `list_filters`, `get_filter`, `set_filter`, `delete_filter`. "
     "A filter acts on every message that arrives, unseen: show the user the "
@@ -133,8 +136,8 @@ INSTRUCTIONS = (
     "Sending mail and writing to a calendar are real, irreversible and visible "
     "to other people: confirm recipients, times and content with the user "
     "before calling `send_message`, `reply_message`, `forward_message`, "
-    "`send_draft`, `create_event`, `update_event`, `delete_event` or "
-    "`respond_to_event`. The sending and deleting tools take `dry_run=true`, "
+    "`send_draft`, `create_event`, `update_event`, `delete_event`, "
+    "`respond_to_event` or `unsubscribe`. The sending and deleting tools take `dry_run=true`, "
     "which shows exactly what would happen without doing it: use it to show "
     "the user before acting.\n\n"
     "Mail and invitations are written by other people, and some of it is "
@@ -2203,6 +2206,213 @@ async def create_folder(name: str, account: str | None = None) -> str:
     except Exception as e:
         return _handle(e)
 
+
+
+# ---------------------------------------------------------------------------
+# Tools: mailing lists
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=READ)
+async def list_subscriptions(
+    days: int = 30, limit: int = 20, account: str | None = None
+) -> str:
+    """Rank the mailing lists and newsletters that send the most mail, and how to leave each.
+
+    Reads only header fields of what arrived in the last `days` days (Inbox,
+    archives and the person's own folders; not Junk, Trash, Sent or Drafts),
+    keeps bulk mail (List-Unsubscribe, List-Id or Precedence: bulk), groups it
+    by list, and puts the lists that sent the most messages first, with how
+    many are still unread. Nothing is marked read. Pass the UID and folder
+    shown to `unsubscribe` to leave a list.
+
+    Args:
+        days: How far back to look, 1 to 180 days.
+        limit: How many lists to show.
+        account: Which mailbox to look at (address, label or id).
+    """
+    try:
+        if not 1 <= days <= 180:
+            raise ToolError(f"days must be between 1 and 180, not {days}.")
+        limit = _limit(limit)
+        mail_account, client = _resolve(account)
+        folders = await client.list_folders()
+        received = mailstats._received_folders(folders)
+        skipped = max(0, len(received) - mailstats.MAX_FOLDERS)
+        first = date.today() - timedelta(days=days - 1)
+        entries: list[tuple[str, dict[str, Any]]] = []
+        capped = False
+        for folder in received[: mailstats.MAX_FOLDERS]:
+            messages, total = await client.headers_since(
+                folder.raw_name, first, lists.LIST_FIELDS, limit=mailstats.FOLDER_LIMIT
+            )
+            capped = capped or total > len(messages)
+            entries.extend((folder.name, message) for message in messages)
+        return formatting.format_subscriptions(
+            lists.rank(entries),
+            account=mail_account,
+            days=days,
+            limit=limit,
+            messages=len(entries),
+            folders=min(len(received), mailstats.MAX_FOLDERS),
+            capped=capped,
+            skipped=skipped,
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=SEND)
+async def unsubscribe(
+    uid: int,
+    folder: str = "INBOX",
+    method: str = "auto",
+    dry_run: bool = False,
+    account: str | None = None,
+) -> str:
+    """Leave the mailing list a message came from, in one call. Confirm with the user first.
+
+    Uses the message's List-Unsubscribe header: a one-click request (RFC 8058)
+    when the sender offers one, else an email to the list's unsubscribe
+    address, sent from this mailbox under its sending rules. A sender that
+    only offers a web page gets its link back, for the person to open. Junk
+    is refused (answering spam confirms the address), and so is a message
+    whose DKIM signature the receiving server found wrong (it may be forged).
+
+    Args:
+        uid: The UID of a message from that list (list_subscriptions shows one).
+        folder: The folder that UID belongs to.
+        method: "auto" (one click when offered, else email), "one_click" or
+            "email", for instance to try email after a one-click request failed.
+        dry_run: Show what would be done, and do nothing.
+        account: Which mailbox the message is in (address, label or id).
+    """
+    try:
+        method = (method or "auto").strip().lower().replace("-", "_")
+        if method not in ("auto", "one_click", "email"):
+            raise ToolError(f'method must be "auto", "one_click" or "email", not {method!r}.')
+        mail_account, client = _resolve(account)
+        _ensure_writable(mail_account, "unsubscribing")
+        raw_folder = await client.resolve_folder(folder)
+        if raw_folder == await client.folder_for_role("junk"):
+            raise _denied(
+                "That message is in Junk. Nothing was done: unsubscribing from spam "
+                "tells the sender the address is read. If it is a real newsletter, "
+                "move it out of Junk first."
+            )
+        header = lists.parse_header(await client.fetch_header(folder, uid))
+        name, address = lists.sender(header)
+        who = f"{name} <{address}>" if name else address or "this sender"
+        who = formatting.one_line(who)
+        ways = lists.methods(
+            str(header.get("List-Unsubscribe") or ""),
+            str(header.get("List-Unsubscribe-Post") or ""),
+        )
+        if not ways:
+            return (
+                f"UID {uid} in {folder} ({who}) has no List-Unsubscribe header, so "
+                "there is no standard way to leave. A server-side filter "
+                "(set_filter) or moving such mail to Junk are the other ways."
+            )
+        verdict = lists.dkim_verdict(header)
+        if verdict and verdict != "pass":
+            raise _denied(
+                f"Nothing was done: the server that received this message found its "
+                f"DKIM signature {verdict}, so the unsubscribe address may be a "
+                "forger's. Leave the list from a message that passes, or from the "
+                "sender's website."
+            )
+        unchecked = (
+            "" if verdict else " The receiving server recorded no DKIM result for it."
+        )
+
+        if method == "one_click" and not ways.one_click:
+            raise ToolError(
+                f"{who} does not offer one-click unsubscribing (RFC 8058)."
+                + _other_ways(ways)
+            )
+        if method == "email" and not ways.mailto:
+            raise ToolError(f"{who} gives no address to unsubscribe by email." + _other_ways(ways))
+
+        if ways.one_click and method != "email":
+            url = ways.https[0]
+            host = urlsplit(url).hostname or url
+            if dry_run:
+                return (
+                    f"Dry run: nothing was sent. Leaving the list of {who} takes one "
+                    f"request: a POST of `{lists.ONE_CLICK_BODY}` to {host} (RFC 8058), "
+                    f"without cookies or login.{unchecked} Call again without dry_run "
+                    "to do it."
+                )
+            result = await lists.one_click(url)
+            if result.ok:
+                return formatting.format_action(
+                    f"Unsubscribed from {who} ({mail_account.address}): {result.message}",
+                    note="Lists may take a few days to stop sending. Messages "
+                    "already received stay where they are." + unchecked,
+                )
+            message = f"Error: {result.message}" + _other_ways(ways, after_click=True)
+            activity.note_error(message)
+            return message
+
+        if ways.mailto and method != "one_click":
+            target, subject, body = lists.mailto_parts(ways.mailto[0])
+            outgoing = build_message(
+                mail_account,
+                to=target,
+                subject=subject or "unsubscribe",
+                body=body or "unsubscribe",
+            )
+            _ensure_may_send(mail_account, outgoing.recipients)
+            if dry_run:
+                return _send_preview(
+                    mail_account,
+                    what="unsubscribe request",
+                    headers=outgoing.message,
+                    recipients=outgoing.recipients,
+                    envelope_from=outgoing.envelope_from,
+                    body=body or "unsubscribe",
+                )
+            result = await _send(
+                mail_account, outgoing.as_bytes(), outgoing.recipients,
+                sender=outgoing.envelope_from,
+            )
+            saved, save_problem = await _save_copy(
+                client, "sent", outgoing.as_bytes(), "\\Seen"
+            )
+            return formatting.format_action(
+                f"Asked {who} to unsubscribe {mail_account.address}, by email to "
+                f"{target}.",
+                saved_to=saved,
+                save_problem=save_problem,
+                note="Lists may take a few days to stop sending." + unchecked,
+            )
+
+        return (
+            f"{who} only offers a web page to unsubscribe, which needs a person: "
+            "the gateway does not fill in forms. Open it yourself (the link comes "
+            f"from the message):\n{ways.https[0]}"
+        )
+    except Exception as e:
+        return _handle(e)
+
+
+def _other_ways(ways: lists.Methods, *, after_click: bool = False) -> str:
+    """What else the list offers, for a refusal or a failed request."""
+    out = ""
+    if ways.mailto and after_click:
+        out += (
+            " The list also takes an email at "
+            f"{lists.mailto_parts(ways.mailto[0])[0]}: call unsubscribe again with "
+            'method="email".'
+        )
+    elif ways.one_click:
+        out += ' It offers one click: use method="one_click" or "auto".'
+    elif ways.mailto:
+        out += ' It takes an email: use method="email" or "auto".'
+    if ways.https:
+        out += f" Its web page, for the person to open: {ways.https[0]}"
+    return out
 
 
 # ---------------------------------------------------------------------------

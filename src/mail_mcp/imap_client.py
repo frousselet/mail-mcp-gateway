@@ -839,6 +839,83 @@ class ImapClient:
                 )
         return out, total
 
+    async def headers_since(
+        self, raw: str, since: date, fields: str, *, limit: int = 3000, chunk: int = 500
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Some header fields of what a folder received since a day.
+
+        ``(newest messages, how many in all)``; for each of the newest
+        ``limit``: its UID, flags, INTERNALDATE (a timestamp) and the raw
+        ``fields`` (``"FROM LIST-ID"``). Nothing is marked read.
+        """
+        day = f"{since.day:02d}-{_MONTHS[since.month - 1]}-{since.year:04d}"
+
+        def _search(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("SEARCH", "SINCE", day)
+
+        status, data = await self._call(_search)
+        if status != "OK":
+            raise ImapError(
+                f"Could not search {mutf7.decode(raw)!r} by date.", detail=_first(data)
+            )
+        uids = sorted(int(u) for u in (data[0] or b"").split() if u.isdigit())
+        total = len(uids)
+        uids = uids[-max(0, limit):] if limit else []
+        spec = f"(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS ({fields})])"
+        out: list[dict[str, Any]] = []
+        for start in range(0, len(uids), max(1, chunk)):
+            batch = uids[start : start + chunk]
+
+            def _fetch(conn: imaplib.IMAP4, batch=batch):
+                status, data = conn.select(quote(raw), readonly=True)
+                if status != "OK":
+                    raise ImapError(
+                        f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                    )
+                self._selected = (raw, True)
+                return conn.uid("FETCH", _uid_set(batch), spec)
+
+            status, data = await self._call(_fetch)
+            if status != "OK":
+                raise ImapError("Could not read the headers of messages.", detail=_first(data))
+            out.extend(_parse_index_items(data))
+        return out, total
+
+    async def fetch_header(self, folder: str | None, uid: int) -> bytes:
+        """The whole header of one message, without its body. Nothing is marked read."""
+        raw = await self.resolve_folder(folder)
+
+        def _fetch(conn: imaplib.IMAP4):
+            status, data = conn.select(quote(raw), readonly=True)
+            if status != "OK":
+                raise ImapError(
+                    f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
+                )
+            self._selected = (raw, True)
+            return conn.uid("FETCH", str(uid), "(UID BODY.PEEK[HEADER])")
+
+        status, data = await self._call(_fetch)
+        if status != "OK":
+            raise ImapError(f"Could not fetch message {uid}.", detail=_first(data))
+        for item in _parse_index_items(data):
+            if item["uid"] == uid and item["raw"]:
+                head = item["raw"]
+                # A server that sent the whole message: keep the header only.
+                for end in (b"\r\n\r\n", b"\n\n"):
+                    if end in head:
+                        return head.split(end, 1)[0] + end
+                return head
+        raise ImapError(
+            f"Message {uid} was not found in {mutf7.decode(raw)!r}. "
+            "It may have been moved or deleted."
+        )
+
     async def fetch_sections(
         self, raw: str, uid: int, wanted: dict[str, int | None]
     ) -> dict[str, bytes]:
@@ -1141,11 +1218,16 @@ def _parse_index_items(data: list[Any]) -> list[dict[str, Any]]:
                 internal_date = time.mktime(parsed) if parsed else None
             except Exception:
                 internal_date = None
+        flags_match = _FLAGS_RE.search(attributes)
         out.append(
             {
                 "uid": int(uid_match.group(1)),
                 "size": int(size_match.group(1)) if size_match else len(payload),
                 "internal_date": internal_date,
+                "flags": [
+                    flag.decode(errors="replace")
+                    for flag in (flags_match.group(1).split() if flags_match else [])
+                ],
                 "raw": payload,
             }
         )

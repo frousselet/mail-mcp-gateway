@@ -602,3 +602,70 @@ def format_free_slots(
         )
         lines.append(f"- {local_start.strftime('%Y-%m-%d %H:%M')} to {ending}")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Mailing lists
+# ---------------------------------------------------------------------------
+
+
+def format_subscriptions(
+    senders: list[Any],
+    *,
+    account: MailAccount,
+    days: int,
+    limit: int,
+    messages: int,
+    folders: int,
+    capped: bool = False,
+    skipped: int = 0,
+) -> str:
+    """The lists that send the most, from :func:`unsubscribe.rank`."""
+    total = sum(sender.count for sender in senders)
+    lines = [
+        f"Mailing lists and newsletters of {account.address} over the last {days} "
+        f"day(s): {len(senders)} list(s), {total} of the {messages} message(s) read in "
+        f"{folders} folder(s). Most messages first:",
+        "",
+    ]
+    if not senders:
+        lines[0] = (
+            f"No mailing list or newsletter in the {messages} message(s) "
+            f"{account.address} received over the last {days} day(s)."
+        )
+        del lines[1:]
+    weeks = max(days / 7, 1)
+    for rank, sender in enumerate(senders[:limit], start=1):
+        name = one_line(sender.name)[:80]
+        who = f"{name} <{sender.address}>" if name else sender.address or sender.key
+        lines.append(f"{rank}. **{who}**")
+        if sender.list_id:
+            lines.append(f"   List: {sender.list_id}")
+        rate = f", {sender.count / weeks:.1f} a week" if days >= 7 else ""
+        last = (
+            datetime.fromtimestamp(sender.last).strftime("%Y-%m-%d") if sender.last else "?"
+        )
+        lines.append(
+            f"   {sender.count} message(s){rate}, {sender.unread} unread, last on {last}"
+        )
+        lines.append(
+            f"   Unsubscribe: {sender.methods.describe()} | Latest: UID `{sender.uid}` "
+            f"in {sender.folder}"
+        )
+    if len(senders) > limit:
+        lines += ["", f"{len(senders) - limit} more list(s) not shown; raise `limit`."]
+    if senders:
+        lines += [
+            "",
+            "To leave a list, pass its latest UID and folder to `unsubscribe` (confirm "
+            "with the user first). \"web page only\" lists need the person to open "
+            "the link.",
+        ]
+    if capped:
+        lines.append(
+            "Some folders received more than the newest 3000 messages read in each: "
+            "the counts are a floor."
+        )
+    if skipped:
+        lines.append(f"{skipped} folder(s) beyond the first 40 were not read.")
+    return "\n".join(lines)
