@@ -22,6 +22,7 @@ from typing import Any
 from mail_mcp.accounts import MailAccount
 from mail_mcp.activity import humanise_age
 from mail_mcp.events import EventRecord
+from mail_mcp.events import person as person_label
 from mail_mcp.imap_client import FolderInfo
 from mail_mcp.message import ParsedMessage
 
@@ -424,8 +425,39 @@ def format_action(message: str, **details: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _event_when(event: EventRecord, tz: str = "UTC") -> str:
-    """Render an event's span the way a person reads it."""
+def span_text(start: datetime, end: datetime | None) -> str:
+    """``2026-12-09 16:00 to 16:30``, the end's date only when it differs."""
+    if end is None:
+        return start.strftime("%Y-%m-%d %H:%M")
+    if start.date() == end.date():
+        return f"{start.strftime('%Y-%m-%d %H:%M')} to {end.strftime('%H:%M')}"
+    return f"{start.strftime('%Y-%m-%d %H:%M')} to {end.strftime('%Y-%m-%d %H:%M')}"
+
+
+def zone_label(moment: datetime) -> str:
+    """The name of a time's zone: Europe/Paris, UTC-05:00, UTC."""
+    info = moment.tzinfo
+    key = getattr(info, "key", None) or getattr(info, "zone", None)
+    if key:
+        return str(key)
+    name = moment.tzname() or ""
+    if name and name not in ("UTC", "GMT") and not name.startswith(("UTC", "GMT")):
+        return name
+    offset = moment.utcoffset()
+    if offset is None or offset.total_seconds() == 0:
+        return "UTC"
+    minutes = int(offset.total_seconds() // 60)
+    sign = "+" if minutes >= 0 else "-"
+    return f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+
+
+def _event_when(event: EventRecord, tz: str = "UTC", *, label: bool = True) -> str:
+    """Render an event's span the way a person reads it.
+
+    Times are on the account's clock (``tz``), named when ``label`` is set.
+    An event set in another zone also says its own times there; one with
+    no zone at all (floating) is the same clock time anywhere.
+    """
     from datetime import date, datetime
 
     from mail_mcp.events import zone
@@ -446,19 +478,22 @@ def _event_when(event: EventRecord, tz: str = "UTC") -> str:
                 return f"{start} to {last} (all day)"
         return f"{start} (all day)"
 
-    local_start = start.astimezone(zone(tz))
-    if end is None:
-        return local_start.strftime("%Y-%m-%d %H:%M")
-    local_end = end.astimezone(zone(tz))
-    if local_start.date() == local_end.date():
-        return (
-            f"{local_start.strftime('%Y-%m-%d %H:%M')}"
-            f" to {local_end.strftime('%H:%M')}"
-        )
-    return (
-        f"{local_start.strftime('%Y-%m-%d %H:%M')}"
-        f" to {local_end.strftime('%Y-%m-%d %H:%M')}"
-    )
+    info = zone(tz)
+    if not isinstance(end, datetime):
+        end = None
+    if start.tzinfo is None:
+        # Floating (RFC 5545 3.3.5): the same clock time wherever one is.
+        text = span_text(start, end if end is None or end.tzinfo is None else None)
+        return f"{text} (floating time, the same in every zone)"
+    local_start = start.astimezone(info)
+    local_end = end.astimezone(info) if end is not None and end.tzinfo else None
+    text = span_text(local_start, local_end)
+    if label:
+        text += f", {zone_label(local_start)} time"
+    if start.utcoffset() != local_start.utcoffset():
+        own_end = end if end is not None and end.tzinfo else None
+        text += f" (set as {span_text(start, own_end)} in {zone_label(start)})"
+    return text
 
 
 def format_calendar_accounts(accounts: list[Any], default_account_id: str = "") -> str:
@@ -591,13 +626,14 @@ def format_events(
         header += f" {window}"
     if query:
         header += f", matching {query!r}"
+    header += f". Times in {account.timezone or 'UTC'}."
     lines = [header, ""]
     for event in events:
         line = f"- **{one_line(event.summary) or '(no title)'}**"
         if event.status and event.status.upper() == "CANCELLED":
             line += " [cancelled]"
         lines.append(line)
-        lines.append(f"  {_event_when(event, account.timezone)}")
+        lines.append(f"  {_event_when(event, account.timezone, label=False)}")
         if event.location:
             lines.append(f"  Location: {one_line(event.location)}")
         if event.attendees:
@@ -621,8 +657,9 @@ def format_event(event: Any, *, account: Any, calendar: str) -> str:
     ]
     if event.location:
         lines.append(f"Location: {one_line(event.location)}")
-    if event.organizer:
-        lines.append(f"Organizer: {one_line(event.organizer)}")
+    organizer = person_label(event.organizer_name, event.organizer)
+    if organizer:
+        lines.append(f"Organizer: {one_line(organizer)}")
     if event.status:
         lines.append(f"Status: {event.status}")
     if event.recurrence:

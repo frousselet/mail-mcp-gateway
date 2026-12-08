@@ -145,7 +145,14 @@ occurrences applied. For an all-day event, `end` is the last day, inclusive.
 
 Times are forgiving on input: `2026-09-24T10:00`, `2026-09-24`, `today`,
 `tomorrow`, `+7d`. A time written without an offset is read in the calendar
-account's own timezone, which is set per account.
+account's own timezone, which is set per account. A time with an offset
+(`2026-12-09T10:00-05:00`) is converted to that timezone before it is saved.
+
+Times are shown in the account's timezone. An event set in another zone shows
+both: `2026-12-09 16:00 to 16:30, Europe/Paris time (set as 2026-12-09 10:00
+to 10:30 in America/New_York)`. An event with no zone at all (a floating time)
+is said to be one. The organizer and the attendees are shown by name and
+address, never by the server path some calendars (iCloud) use for them.
 
 ### Tasks (CalDAV)
 

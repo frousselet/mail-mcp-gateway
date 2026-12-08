@@ -3219,7 +3219,9 @@ async def create_event(
 
     Args:
         summary: The event title.
-        start: When it starts (2026-09-24T10:00, 'tomorrow', '+2d').
+        start: When it starts: 2026-09-24T10:00 on the account's clock,
+            2026-09-24T10:00-05:00 with an offset (stored on the account's
+            clock, same moment), 'tomorrow', '+2d'.
         end: When it ends; omit to use duration_minutes instead. For an
             all-day event, the last day it covers (inclusive).
         duration_minutes: Length when no end is given (default 60).
@@ -3260,7 +3262,10 @@ async def create_event(
             first, last = starts.date(), max(ends.date(), starts.date())
             when = f"{first} (all day)" if first == last else f"{first} to {last} (all day)"
         else:
-            when = f"{starts.isoformat()} to {ends.isoformat()}"
+            when = (
+                f"{formatting.span_text(starts, ends)}, "
+                f"{formatting.zone_label(starts)} time"
+            )
         return formatting.format_action(
             f"Created **{summary}** in {target.name} ({calendar_account.address}).",
             when=when,
@@ -3516,6 +3521,9 @@ def _free_slots(
             )
         elif end is None:
             end = start
+        # A floating time is the same clock time anywhere: here, the account's.
+        start = start if start.tzinfo else start.replace(tzinfo=info)
+        end = end if getattr(end, "tzinfo", None) else end.replace(tzinfo=info)
         busy.append((start.astimezone(info), end.astimezone(info)))
     busy.sort()
 

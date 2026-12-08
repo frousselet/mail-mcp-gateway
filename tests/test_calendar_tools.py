@@ -108,6 +108,81 @@ async def test_get_event(tools, caldav_server):
     assert "Ordre du jour joint" in out
 
 
+# --- time zones ---------------------------------------------------------------------
+
+
+async def test_a_time_with_an_offset_is_stored_on_the_accounts_clock(tools, caldav_server):
+    out = await tools.create_event(
+        summary="Call", start="2026-12-09T10:00-05:00", end="2026-12-09T10:30-05:00"
+    )
+    assert "When: 2026-12-09 16:00 to 16:30, Europe/Paris time" in out
+    uid = out.rpartition("Uid: ")[2].strip()
+    stored = next(
+        unfold(ics) for ics, _ in caldav_server.calendars["/calendars/ada/personal/"]
+        .entries.values() if b"Call" in ics
+    )
+    # A named zone with its definition, never a made-up "UTC-05:00" one.
+    assert b"DTSTART;TZID=Europe/Paris:20261209T160000" in stored
+    assert b"BEGIN:VTIMEZONE" in stored and b"UTC-05" not in stored
+    got = await tools.get_event(uid=uid)
+    assert "When: 2026-12-09 16:00 to 16:30, Europe/Paris time" in got
+    assert "set as" not in got
+
+
+def _raw(caldav_server, uid: str, start: str, end: str, extra: str = "") -> None:
+    ics = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n"
+        f"{extra}BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261201T000000Z\r\n"
+        f"SUMMARY:{uid}\r\n{start}\r\n{end}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    caldav_server.seed("/calendars/ada/personal/", ics.encode(), uid)
+
+
+async def test_an_event_set_in_another_zone_says_both_times(tools, caldav_server):
+    # As this gateway wrote a time with an offset before: a TZID with no definition.
+    _raw(caldav_server, "offset", 'DTSTART;TZID="UTC-05:00":20261209T100000',
+         'DTEND;TZID="UTC-05:00":20261209T103000')
+    _raw(caldav_server, "newyork", "DTSTART;TZID=America/New_York:20261209T100000",
+         "DTEND;TZID=America/New_York:20261209T103000")
+    for uid, zone in (("offset", "UTC-05:00"), ("newyork", "America/New_York")):
+        out = await tools.get_event(uid=uid)
+        assert (
+            "When: 2026-12-09 16:00 to 16:30, Europe/Paris time "
+            f"(set as 2026-12-09 10:00 to 10:30 in {zone})"
+        ) in out
+    listed = await tools.list_events(start="2026-12-09", end="2026-12-10")
+    assert "Times in Europe/Paris." in listed
+    assert "2026-12-09 16:00 to 16:30 (set as 2026-12-09 10:00 to 10:30 in UTC-05:00)" in listed
+
+
+async def test_a_floating_time_is_said_to_be_one(tools, caldav_server):
+    _raw(caldav_server, "floating", "DTSTART:20261209T100000", "DTEND:20261209T103000")
+    out = await tools.get_event(uid="floating")
+    assert "When: 2026-12-09 10:00 to 10:30 (floating time, the same in every zone)" in out
+    free = await tools.find_free_time(start="2026-12-09", end="2026-12-09",
+                                      duration_minutes=30)
+    assert "2026-12-09 09:00 to 10:00" in free
+    assert "2026-12-09 10:30 to 18:00" in free
+
+
+async def test_people_given_as_server_paths_show_their_name_and_address(tools, caldav_server):
+    _raw(
+        caldav_server, "shared", "DTSTART:20261209T100000Z",
+        "DTEND:20261209T110000Z\r\n"
+        "ORGANIZER;CN=Francois R;EMAIL=fr@example.test:/1234567/principal/\r\n"
+        "ATTENDEE;CN=Elise;PARTSTAT=ACCEPTED:urn:uuid:0f4a\r\n"
+        "ATTENDEE;CN=Bob:mailto:bob@example.test",
+    )
+    out = await tools.get_event(uid="shared")
+    assert "Organizer: Francois R <fr@example.test>" in out
+    assert "principal" not in out and "urn:uuid" not in out
+    assert "- Elise (accepted)" in out
+    assert "- Bob <bob@example.test>" in out
+    _raw(caldav_server, "nobody", "DTSTART:20261209T100000Z",
+         "DTEND:20261209T110000Z\r\nORGANIZER:/1234567/principal/")
+    assert "Organizer" not in await tools.get_event(uid="nobody")
+
+
 async def test_get_event_searches_other_calendars(tools, caldav_server):
     uid = _seed(caldav_server, "Ailleurs", "2026-09-24T09:00", "2026-09-24T10:00",
                 calendar="/calendars/ada/work/")
@@ -135,7 +210,7 @@ async def test_create_event(tools, caldav_server):
     assert any(b"Atelier" in ics for ics, _ in stored.values())
     assert any(b"bob@example.test" in unfold(ics) for ics, _ in stored.values())
     # The end was derived from the duration.
-    assert "2026-09-24T14:00:00+02:00 to 2026-09-24T15:30:00+02:00" in out
+    assert "When: 2026-09-24 14:00 to 15:30, Europe/Paris time" in out
 
 
 async def test_create_all_day_event(tools, caldav_server):
