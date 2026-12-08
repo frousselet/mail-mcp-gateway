@@ -22,6 +22,7 @@ environment themselves.
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import os
 import re
@@ -135,14 +136,38 @@ def connect(host: str, port: int, timeout=_DEFAULT, source_address=None) -> sock
     address changes nothing there.
     """
     if not enforced():
-        return socket.create_connection((host, port), timeout, source_address)
-    last: OSError | None = None
+        try:
+            return socket.create_connection(
+                (host, port), timeout, source_address, all_errors=True
+            )
+        except ExceptionGroup as group:
+            raise telling(list(group.exceptions)) from None
+    errors: list[OSError] = []
     for address in resolve_checked(host, port):
         try:
             return socket.create_connection((address, port), timeout, source_address)
         except OSError as e:
-            last = e
-    raise last or OSError(f"Cannot connect to {host}:{port}")
+            errors.append(e)
+    raise telling(errors) if errors else OSError(f"Cannot connect to {host}:{port}")
+
+
+# What a machine without that kind of network says: an IPv6 address tried from
+# a container that has no IPv6 route, for instance. The other address's error
+# is the one that says why the server could not be reached.
+_NO_ROUTE = {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT}
+
+
+def telling(errors: list[Exception]) -> Exception:
+    """The error to report when every address of a host failed.
+
+    The first one that is not "no route to that kind of address" (a refusal,
+    a timeout), else the first one: reporting the last address tried, an
+    unreachable IPv6 one, hid a refusal on the IPv4 address.
+    """
+    for error in errors:
+        if getattr(error, "errno", None) not in _NO_ROUTE:
+            return error
+    return errors[0]
 
 
 class _PinnedBackend:
@@ -168,7 +193,7 @@ class _PinnedBackend:
             addresses = await asyncio.to_thread(resolve_checked, host, port)
         except OSError as e:  # does not resolve: httpx reports a ConnectError
             raise httpcore.ConnectError(str(e)) from e
-        last: Exception | None = None
+        errors: list[Exception] = []
         for address in addresses:
             try:
                 return await self._inner.connect_tcp(
@@ -179,8 +204,10 @@ class _PinnedBackend:
                     socket_options=socket_options,
                 )
             except Exception as e:  # httpcore.ConnectError, ConnectTimeout
-                last = e
-        raise last  # type: ignore[misc]
+                errors.append(e)
+        # httpcore wraps the OSError: judge by the error underneath.
+        causes = [e.__cause__ or e.__context__ or e for e in errors]
+        raise errors[causes.index(telling(causes))]
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise TargetError("The gateway does not connect to local sockets.")
