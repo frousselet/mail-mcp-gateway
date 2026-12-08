@@ -210,6 +210,9 @@ settings to use them. The gateway reaches the server's ManageSieve service
 password; the server is the IMAP server unless another one is given. Dovecot
 and the services built on it speak ManageSieve; iCloud and Gmail do not, and
 a mailbox that signs in with OAuth cannot use it. *Test connection* checks it.
+The mailbox's **Filters** page, from its row on Connectors or its statistics,
+shows every script as it is on the server, which one runs and the extensions
+the server knows; it only reads.
 
 A filter runs on every message that arrives, without anyone looking, so the
 agent may sort, file, copy and flag, but not write rules that send mail away

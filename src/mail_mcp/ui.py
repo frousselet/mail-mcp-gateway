@@ -481,7 +481,14 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             f'<a class="btn small secondary" href="/mailboxes/stats?connection_id='
             f'{esc(connection["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
             "Statistics</a>"
-            f'<a class="btn small secondary" href="/mailboxes/edit?connection_id='
+            + (
+                f'<a class="btn small secondary" href="/mailboxes/filters?connection_id='
+                f'{esc(connection["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
+                "Filters</a>"
+                if box.get("sieve")
+                else ""
+            )
+            + f'<a class="btn small secondary" href="/mailboxes/edit?connection_id='
             f'{esc(connection["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
             "Edit</a>"
             f'<form method="get" action="/mailboxes/remove">'
@@ -3277,6 +3284,12 @@ def mailbox_stats_page(
             f'<a class="btn secondary" href="/mailboxes/edit?connection_id='
             f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">Edit settings</a>'
         )
+        if box.get("sieve"):
+            settings = (
+                f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
+                f'connection_id={esc(box["connection_id"])}&amp;account_id='
+                f'{esc(box["account_id"])}">Filters</a>{settings}</div>'
+            )
     else:
         settings = ""
     count = box["count"]
@@ -3456,3 +3469,71 @@ def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
 {calendar_sections(stats, now=now, state=state)}
 """
     return page(body, title=view["address"], wide=True, email=email, current="connectors")
+
+
+def mailbox_filters_page(email: str, view: dict[str, Any]) -> str:
+    """The filter scripts on a mailbox's server, as they are: read only."""
+    query = (f'connection_id={esc(view["connection_id"])}'
+             f'&amp;account_id={esc(view["account_id"])}')
+    trail = [
+        *_to_connector(view["connection_id"], view["connector"]),
+        (view["address"], f"/mailboxes/stats?{query.replace('&amp;', '&')}"),
+    ]
+    settings = f'<a class="btn secondary" href="/mailboxes/edit?{query}">Edit settings</a>'
+    if not view["enabled"]:
+        body = f"""
+{_header("Filters", settings, trail=trail)}
+<section class="sheet">
+  <p>Server-side filters are off for {esc(view["address"])}. Turn on <strong>Let the
+  agent read and change the filters (Sieve)</strong> in its settings to show them here;
+  the mail service must offer ManageSieve (iCloud and Gmail do not).</p>
+</section>
+"""
+        return page(body, title=f"Filters of {view['address']}", email=email, current="connectors")
+    server = (
+        f'<span class="mono">{esc(view["server"])}</span>'
+        + (f", {esc(view['implementation'])}" if view.get("implementation") else "")
+    )
+    if view["error"]:
+        content = (
+            '<section class="sheet"><p class="status status-error" role="alert">'
+            f'{esc(view["error"])}</p></section>'
+        )
+    elif not view["scripts"]:
+        content = (
+            '<section class="sheet"><p class="muted">No filter script on the server: '
+            "nothing sorts the mail as it arrives.</p></section>"
+        )
+    else:
+        blocks = []
+        if not any(script["active"] for script in view["scripts"]):
+            blocks.append(
+                '<p class="notice notice-warn">No script is active, so none of them runs.</p>'
+            )
+        for index, script in enumerate(view["scripts"], start=1):
+            badge = (
+                _badge("Active: it runs", "good") if script["active"] else _badge("Not active", "idle")
+            )
+            text = script["text"].rstrip("\n") or "(empty)"
+            blocks.append(
+                f'<section class="sheet" aria-labelledby="script-{index}">'
+                f'<div class="sheet-head"><h2 id="script-{index}" class="mono">'
+                f'{esc(script["name"])}</h2>{badge}</div>'
+                f'<pre class="script"><code>{esc(text)}</code></pre></section>'
+            )
+        content = "\n".join(blocks)
+    extensions = (
+        f'<p class="muted">Extensions this server knows: '
+        f'<span class="mono">{esc(view["extensions"])}</span></p>'
+        if view.get("extensions")
+        else ""
+    )
+    body = f"""
+{_header("Filters", settings, trail=trail)}
+<p class="lead">The filter scripts (Sieve) of {esc(view["address"])} on {server}. Only the
+  active script runs, on every message that arrives. This page shows them as they are on
+  the server; the agent changes them with set_filter.</p>
+{content}
+{extensions}
+"""
+    return page(body, title=f"Filters of {view['address']}", email=email, current="connectors")
