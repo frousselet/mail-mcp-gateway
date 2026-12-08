@@ -1,0 +1,12 @@
+name: probe (temporary)
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          docker run --rm -v "$PWD/.github/probe/probe.py:/probe.py:ro" \
+            --entrypoint python ghcr.io/frousselet/mail-mcp-gateway:sha-04ff5aa /probe.py
