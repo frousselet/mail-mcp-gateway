@@ -1084,3 +1084,39 @@ async def test_your_indexed_mailbox_shows_who_wrote_all_of_it(client, gateway, a
     admin_page = await client.get(f"/admin/mailboxes/{account_id}")
     assert "Top senders" not in admin_page.text
     assert "billing@acme.test" not in admin_page.text
+
+
+# --- the list of themes -------------------------------------------------------------
+
+
+async def test_a_person_edits_their_list_of_themes(client, gateway):
+    from mail_mcp import themes
+
+    page = await client.get("/themes")
+    assert page.status_code == 200
+    assert "Factures : facture, montant à payer" in page.text  # the default list
+    assert "20 themes, 60 at most." in page.text
+    assert "Use the default list" not in page.text
+
+    saved = await client.post("/themes", data={"themes": "Jardin : potager\r\nVélo", "action": "save"})
+    assert saved.status_code == 303 and saved.headers["location"] == "/themes?notice=themes_saved"
+    assert gateway.store.get_user(gateway.owner)["themes"] == "Jardin : potager\nVélo"
+    page = await client.get("/themes?notice=themes_saved")
+    assert "Themes saved." in page.text and "2 themes, 60 at most." in page.text
+    assert "Use the default list" in page.text
+    assert "themes" not in gateway.store.get_user(gateway.bob)  # one person's list only
+
+    await client.post("/themes", data={"action": "default"})
+    assert "themes" not in gateway.store.get_user(gateway.owner)
+    # The default list sent back as it is stays the default one.
+    await client.post("/themes", data={"themes": themes.DEFAULT_LIST, "action": "save"})
+    assert "themes" not in gateway.store.get_user(gateway.owner)
+    # An empty list: no theme offered, the model names every group.
+    await client.post("/themes", data={"themes": "", "action": "save"})
+    assert gateway.store.get_user(gateway.owner)["themes"] == ""
+
+
+async def test_the_list_of_themes_needs_the_form_token(client, gateway):
+    refused = await client.post("/themes", data={"themes": "x", "csrf": "wrong"})
+    assert refused.status_code == 403
+    assert "themes" not in gateway.store.get_user(gateway.owner)

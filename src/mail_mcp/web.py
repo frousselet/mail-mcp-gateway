@@ -902,6 +902,42 @@ async def home(request: Request) -> Response:
     )
 
 
+@mcp.custom_route("/themes", methods=["GET"])
+async def themes_form(request: Request) -> Response:
+    """The list of themes the mail is sorted into first."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    user = _store().get_user(uid) or {}
+    custom = user.get("themes")
+    return HTMLResponse(ui.themes_page(
+        request.session.get("email", ""),
+        themes.DEFAULT_LIST if custom is None else custom,
+        custom=custom is not None,
+        notice="Themes saved. The cloud follows in a minute or two."
+        if request.query_params.get("notice") == "themes_saved" else "",
+    ))
+
+
+@mcp.custom_route("/themes", methods=["POST"])
+async def themes_save(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    if form.get("action") == "default":
+        text = None
+    else:
+        text = str(form.get("themes", "")).replace("\r\n", "\n")[:20_000]
+        if text.strip() == themes.DEFAULT_LIST.strip():
+            text = None  # the default list, which follows the gateway's
+    await _store().set_user_themes(uid, text)
+    logger.info("User %s saved their list of themes", uid)
+    return _redirect("/themes", "themes_saved")
+
+
 def _zone() -> str:
     return time.strftime("%Z") or "the server's time zone"
 
@@ -935,9 +971,16 @@ def _personal_figures(uid: str) -> dict[str, Any]:
     cal_results = [CAL_COUNTER.result(calendar) for calendar in calendars]
     by_meaning = _theme_accounts(mailboxes)
     if by_meaning:
-        THEMES.refresh(index, by_meaning)
+        user = store.get_user(uid) if store else None
+        THEMES.refresh(
+            index, by_meaning,
+            listed=(user or {}).get("themes"),
+            embedder=server.SEMANTIC.embedder if server.SEMANTIC is not None else None,
+            namer=server.NAMER,
+        )
     found = THEMES.result(by_meaning) if by_meaning else None
     themes_pending = bool(by_meaning) and found is None and THEMES.pending(by_meaning)
+    themes_naming = found is not None and THEMES.pending(by_meaning)
 
     def junk(name: str) -> int | None:
         values = [getattr(count, name) for count in good if getattr(count, name) is not None]
@@ -964,6 +1007,7 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         "senders": index.senders(indexed) if indexed else None,
         "calendar": calstats.combine(cal_results),
         "themes": found,
+        "themes_naming": themes_naming,
         "themes_wanted": bool(by_meaning),
         "themes_reading": bool(by_meaning) and any(
             done < total for done, total in map(index.vector_status, by_meaning)

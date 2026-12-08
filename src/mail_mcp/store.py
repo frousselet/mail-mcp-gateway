@@ -1117,6 +1117,20 @@ class ConnectionStore:
             await self._save()
             return ""
 
+    async def set_user_themes(self, user_id: str, text: str | None) -> bool:
+        """Keep the list of themes a person wants their mail sorted into
+        (:mod:`mail_mcp.themes`); None goes back to the default one."""
+        async with self._lock:
+            user = self._data["users"].get(user_id)
+            if user is None:
+                return False
+            if text is None:
+                user.pop("themes", None)
+            else:
+                user["themes"] = text
+            await self._save()
+            return True
+
     def owner_id(self) -> str | None:
         """The first account created on this gateway: its owner and admin."""
         users = self._data["users"]
