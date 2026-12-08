@@ -213,13 +213,14 @@ def test_the_cloud_sizes_each_theme_by_its_messages_the_biggest_in_the_middle():
                               sub="530 messages received", total=1000)
     assert html.count("<li ") == 5
     # Six sizes by the square root of the share of the biggest.
-    assert '<li class="w6" title="facture · edf: 400 messages, 40%">' in html
-    assert '<li class="w3" title="vol · air: 100 messages, 10%">' in html
-    assert '<li class="w2" title="syndic: 25 messages, 2%">' in html
-    assert '<li class="w1" title="banque: 1 message, 0%">' in html
+    assert '<li class="size6" title="facture · edf: 400 messages, 40%">' in html
+    assert '<li class="size3" title="vol · air: 100 messages, 10%">' in html
+    assert '<li class="size2" title="syndic: 25 messages, 2%">' in html
+    assert '<li class="size1" title="banque: 1 message, 0%">' in html
     assert '<span class="sr-only">: 400 messages</span>' in html
+    assert 'facture <span class="sep">·</span> edf<span' in html
     # The biggest in the middle, the others to each side in turn.
-    order = [html.index(f">{label}<") for label in labels]
+    order = [html.index(f'title="{label}:') for label in labels]
     assert sorted(range(5), key=lambda i: order[i]) == [3, 1, 0, 2, 4]
     assert "The bigger the name, the more messages." in html
     assert "<table" not in html
@@ -249,7 +250,7 @@ def test_the_overview_shows_the_themes_or_says_why_not():
     # "Other" is no theme to show.
     other = Themes(labels=["vol · air", "Other"], counts=[50, 900], messages=950, first=None)
     html = ui._themes_chart(_figures(themes=other))
-    assert ">vol · air<" in html and ">Other<" not in html
+    assert 'title="vol · air: 50 messages' in html and 'title="Other' not in html
     assert "950 messages received</span>" in html
     only_other = Themes(labels=["Other"], counts=[60], messages=60)
     assert "No theme stands out" in ui._themes_chart(_figures(themes=only_other))

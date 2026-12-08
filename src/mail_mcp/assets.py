@@ -546,18 +546,21 @@ table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
 /* Themes as a cloud: one hue for the biggest, the inks for the rest. */
 .cloud {
   display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
-  gap: .15em .75em; list-style: none; margin: 0; padding: var(--s3) 0;
+  gap: .15em .5em; list-style: none; margin: 0; padding: var(--s3) 0;
   font-size: 1rem; line-height: 1.1; text-align: center;
 }
 @media (max-width: 40rem) { .cloud { font-size: .8rem; } }
-.cloud li { margin: 0; max-width: 100%; overflow-wrap: anywhere; cursor: default; }
+/* Each name keeps its width; only a name wider than the panel wraps. */
+/* Each name keeps its width, and room around it in its own size. */
+.cloud li { flex: 0 0 auto; max-width: 100%; margin: 0; padding: 0 .3em; overflow-wrap: break-word; cursor: default; }
+.cloud .sep { color: var(--ink-2); font-weight: 400; opacity: .6; }
 .cloud li:hover { text-decoration: underline; text-underline-offset: .15em; }
-.cloud .w1 { font-size: .85em; color: var(--ink-2); }
-.cloud .w2 { font-size: 1em; color: var(--ink-2); }
-.cloud .w3 { font-size: 1.3em; color: var(--ink); }
-.cloud .w4 { font-size: 1.65em; color: var(--ink); font-weight: 600; }
-.cloud .w5 { font-size: 2.1em; color: var(--chart-1); font-weight: 700; }
-.cloud .w6 { font-size: 2.7em; color: var(--chart-1); font-weight: 700; letter-spacing: -.01em; }
+.cloud .size1 { font-size: .85em; color: var(--ink-2); }
+.cloud .size2 { font-size: 1em; color: var(--ink-2); }
+.cloud .size3 { font-size: 1.3em; color: var(--ink); }
+.cloud .size4 { font-size: 1.65em; color: var(--ink); font-weight: 600; }
+.cloud .size5 { font-size: 2.1em; color: var(--chart-1); font-weight: 700; }
+.cloud .size6 { font-size: 2.7em; color: var(--chart-1); font-weight: 700; letter-spacing: -.01em; }
 @media (forced-colors: active) {
   .seg-ok, .bar, .c-ok { background: CanvasText; fill: CanvasText; }
   .c-line { stroke: CanvasText; }

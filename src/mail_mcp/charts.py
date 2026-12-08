@@ -412,12 +412,14 @@ def theme_cloud(
     words = []
     for label, count in [*reversed(before), *after]:
         size = max(1, min(6, math.ceil(6 * math.sqrt(count / top))))
+        unit = "message" if count == 1 else "messages"
         share = f", {count / total:.0%}" if total else ""
+        # The dots between the words of a name lighter than the words, so
+        # that two names side by side read as two.
+        name = ' <span class="sep">·</span> '.join(_esc(word) for word in label.split(" · "))
         words.append(
-            f'<li class="w{size}" title="{_esc(label)}: {count:,} '
-            f'{"message" if count == 1 else "messages"}{share}">{_esc(label)}'
-            f'<span class="sr-only">: {count:,} {"message" if count == 1 else "messages"}'
-            f"</span></li>"
+            f'<li class="size{size}" title="{_esc(label)}: {count:,} {unit}{share}">{name}'
+            f'<span class="sr-only">: {count:,} {unit}</span></li>'
         )
     return f"""
 <figure class="chart">

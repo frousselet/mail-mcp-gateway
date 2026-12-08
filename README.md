@@ -492,27 +492,32 @@ connector, for instance.
 
 ### Themes of your mail
 
-Under **Your mail**, a heatmap shows what your mail of the last 12 weeks is
-about: one row per theme, one column per week, darker where more messages
-came. Nothing is chosen in advance. The gateway takes the vectors of the
-search by meaning (so only the mailboxes with **Search by meaning too**), of
-the mail received (Sent, Drafts, Junk and Trash left out), adds the words of
-the subjects, weighed alike, and groups the messages with spherical k-means
-into fine groups (as many as the square root of the number of messages, 20
-at most), then merges the closest groups until 10 themes remain at most.
-Each theme is named by the three words of its subjects that set it apart
-from the others (class-based TF-IDF); themes named by the same words are
-shown as one, and a theme without a telling subject is named "Other".
+Under **Your mail**, a cloud shows what all your mail received is about,
+whatever its age: one name per theme, up to 40, the bigger the more messages
+(the size follows the square root of a theme's share of the biggest, so the
+area of a name follows its count), the biggest in the middle; the count and
+share of each theme are in its tooltip. Nothing is chosen in advance. The
+gateway takes the vectors of the search by meaning (so only the mailboxes
+with **Search by meaning too**), of the mail received (Sent, Drafts, Junk and
+Trash left out), adds the words of the subjects, weighed alike, and groups
+the messages with spherical k-means into fine groups (as many as the square
+root of the number of messages, 60 at most), then merges the closest groups
+until two thirds of them remain, 40 at most. Each theme is named by the two
+words of its subjects that set it apart from the others (class-based
+TF-IDF); themes named by the same words are shown as one, and the messages
+without a telling subject are left out of the cloud.
 
 The names are only as good as the subjects, and a theme can mix two topics.
 On a made-up mailbox of 9 topics (bills, parcels, trips, co-ownership, bank,
 health, work, newsletters, family; 405 short messages), run with the real
-model, 73% of the messages landed in a theme mostly of their own topic, and
-55% with the meaning alone, without the words.
+model, 73% of the messages landed in a theme mostly of their own topic.
 
-It needs 40 messages with a vector. The grouping runs in a thread at most
-once an hour per user, and again when a new week starts; the page shows the
-last result.
+It needs 40 messages with a vector. With more than 6,000, the groups are made
+on 6,000 of them drawn at random, and every message then joins the theme of
+the closest group. The index is read 5,000 messages at a time, and the
+grouping runs in a thread, at most once an hour per user; the page shows
+the last result. While the search by meaning is still reading older mail,
+the cloud says so.
 
 ## Statistics
 
