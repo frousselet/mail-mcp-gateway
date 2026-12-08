@@ -23,6 +23,7 @@ from mail_mcp.semantic import (
 
 spec = importlib.util.spec_from_file_location("themes", "/probe/themes.py")
 themes = importlib.util.module_from_spec(spec)
+sys.modules["themes"] = themes  # dataclasses look the module up while it loads
 spec.loader.exec_module(themes)
 
 rng = random.Random(7)
