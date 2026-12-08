@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 import httpx
 import pytest
@@ -131,6 +132,21 @@ async def test_search_by_meaning_is_ticked_computed_and_shown(monkeypatch, clien
     assert server.INDEX.vector_status(box.account_id) == (3, 3)
     page = await client.get("/connectors")
     assert "Search by meaning: all 3 messages." in page.text
+
+    # The Overview groups the mail by theme in the background, then says why
+    # there is none: three messages are not enough.
+    home = await client.get("/")
+    assert "Themes of your mail" in home.text
+    assert "Grouping your mail by theme." in home.text
+    assert 'data-poll="/stats/pending"' in home.text
+    for _ in range(100):
+        if not web.THEMES.pending([box.account_id]):
+            break
+        await asyncio.sleep(0.05)
+    assert not web.THEMES.pending([box.account_id])
+    home = await client.get("/")
+    # (how many of the three fall in the last 12 weeks depends on today)
+    assert re.search(r"Too few messages: [0-3] in 12 weeks, 40 needed\.", home.text)
 
     edit = await client.get(
         f"/mailboxes/edit?connection_id={connection_id}&account_id={box.account_id}"
