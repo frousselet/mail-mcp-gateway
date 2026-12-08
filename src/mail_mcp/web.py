@@ -2733,6 +2733,37 @@ def _every_mailbox(store) -> list[tuple[MailAccount, str]]:
     ]
 
 
+def _every_calendar(store) -> list[tuple[CalendarAccount, str]]:
+    """Every calendar account on the gateway, with the address of its owner."""
+    emails = {user["user_id"]: user["email"] for user in store.list_users()}
+    return [
+        (calendar, emails.get(connection.owner_id, ""))
+        for connection in store.list_connections()
+        for calendar in connection.calendars
+    ]
+
+
+def _admin_indexes_view(store, mailboxes: list[tuple[MailAccount, str]]) -> dict[str, Any]:
+    """Both indexes, for the admin page."""
+    return admin.index_view(
+        server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC,
+        calendars=_every_calendar(store), calendar_index=server.CAL_INDEX,
+    )
+
+
+@mcp.custom_route("/admin/indexes", methods=["GET"])
+async def admin_indexes(request: Request) -> Response:
+    """The index sections of the admin page alone: the page puts them in
+    place of its own every 10 seconds while an index is reading."""
+    if not _admin(request):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    store = _store()
+    index = _admin_indexes_view(store, _every_mailbox(store))
+    return HTMLResponse(
+        ui.admin_indexes_fragment(index, time.time(), busy=admin.index_busy(index))
+    )
+
+
 def _signup_state(store) -> str:
     return admin.signup_state(
         _open_registration(), bool(os.environ.get("MAIL_ONBOARD_CODE")), store.has_user()
@@ -2774,12 +2805,14 @@ async def admin_home(request: Request) -> Response:
     COUNTER.refresh(account for account, _ in mailboxes)
     log = server.ACTIVITY
     entries = await asyncio.to_thread(log.read, limit=None) if log is not None else []
+    index = _admin_indexes_view(store, mailboxes)
     return HTMLResponse(
         ui.admin_page(
             _email_of(uid),
             me=uid,
             users=await _users_view(store, entries=entries),
-            index=admin.index_view(server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC),
+            index=index,
+            index_busy=admin.index_busy(index),
             signup=_signup_state(store),
             now=time.time(),
             notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
@@ -2954,13 +2987,14 @@ async def admin_user_new(request: Request) -> Response:
     admin_rights = bool(form.get("admin"))
 
     async def refused(message: str) -> HTMLResponse:
-        mailboxes = _every_mailbox(store)
+        index = _admin_indexes_view(store, _every_mailbox(store))
         return HTMLResponse(
             ui.admin_page(
                 _email_of(uid),
                 me=uid,
                 users=await _users_view(store),
-                index=admin.index_view(server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC),
+                index=index,
+                index_busy=admin.index_busy(index),
                 signup=_signup_state(store),
                 now=time.time(),
                 error=message,

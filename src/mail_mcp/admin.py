@@ -31,6 +31,7 @@ from typing import Any
 
 from mail_mcp import growth, mailstats
 from mail_mcp.accounts import MailAccount
+from mail_mcp.calendars import CalendarAccount
 from mail_mcp.imap_client import ImapClient
 
 logger = logging.getLogger("mail-mcp.admin")
@@ -516,11 +517,15 @@ def index_view(
     indexer: Any,
     accounts: list[tuple[MailAccount, str]],
     semantic: Any = None,
+    calendars: list[tuple[CalendarAccount, str]] | None = None,
+    calendar_index: Any = None,
 ) -> dict[str, Any]:
-    """Where the full-text index stands, overall and for each indexed mailbox.
+    """Where the full-text index stands, overall and for each indexed mailbox,
+    and the index of the calendars.
 
     ``accounts`` are every mailbox with its owner's address; ``semantic`` the
-    search by meaning (:class:`mail_mcp.semantic.SemanticIndexer`), if any.
+    search by meaning (:class:`mail_mcp.semantic.SemanticIndexer`), if any;
+    ``calendars`` every calendar account with its owner's address.
     """
     if index is None:
         return {"enabled": False}
@@ -529,12 +534,21 @@ def index_view(
         if not account.index:
             continue
         status = index.status(account.account_id) if index.available else None
+        by_meaning = semantic is not None and account.index_semantic
         boxes.append(
             {
                 "account_id": account.account_id,
                 "address": account.address,
                 "owner": owner,
                 "attachments": account.index_attachments,
+                "ocr": account.index_attachments and account.index_ocr,
+                "semantic": by_meaning,
+                # (messages with a vector, messages the search by meaning covers)
+                "vectors": (
+                    index.vector_status(account.account_id)
+                    if by_meaning and status is not None
+                    else None
+                ),
                 "status": status,
                 "detail": index.detail(account.account_id) if status is not None else None,
             }
@@ -561,7 +575,66 @@ def index_view(
         "failing": sum(1 for status in statuses if status["error"]),
         "waiting": sum(1 for box in boxes if box["status"] is None),
         "meaning": _meaning_view(index, semantic, [account for account, _ in accounts]),
+        "meaning_left": sum(
+            total - done for box in boxes if box["vectors"] for done, total in [box["vectors"]]
+        ),
+        "calendars": calendar_index_view(calendar_index, calendars or [], semantic),
     }
+
+
+def calendar_index_view(
+    index: Any, calendars: list[tuple[CalendarAccount, str]], semantic: Any = None
+) -> dict[str, Any]:
+    """Where the index of the events and tasks stands, for each indexed
+    calendar account."""
+    if index is None:
+        return {"enabled": False}
+    rows = []
+    for calendar, owner in calendars:
+        if not calendar.index:
+            continue
+        status = index.status(calendar.account_id) if index.available else None
+        by_meaning = semantic is not None and calendar.index_semantic
+        rows.append(
+            {
+                "account_id": calendar.account_id,
+                "address": calendar.address,
+                "owner": owner,
+                "semantic": by_meaning,
+                "vectors": (
+                    index.vector_status(calendar.account_id)
+                    if by_meaning and status is not None
+                    else None
+                ),
+                "status": status,
+            }
+        )
+    return {
+        "enabled": True,
+        "available": index.available,
+        "problem": index.problem,
+        "calendars": rows,
+        "entries": sum(
+            row["status"]["events"] + row["status"]["tasks"] for row in rows if row["status"]
+        ),
+        "waiting": sum(1 for row in rows if row["status"] is None),
+        "failing": sum(1 for row in rows if row["status"] and row["status"]["error"]),
+        "meaning_left": sum(
+            total - done for row in rows if row["vectors"] for done, total in [row["vectors"]]
+        ),
+    }
+
+
+def index_busy(view: dict[str, Any]) -> bool:
+    """True while an index still has something to read: the admin page then
+    updates its index sections by itself."""
+    if not view.get("enabled") or not view.get("available"):
+        return False
+    calendars = view.get("calendars") or {}
+    return bool(
+        view["backlog"] or view["waiting"] or view["meaning_left"]
+        or (calendars.get("enabled") and (calendars["waiting"] or calendars["meaning_left"]))
+    )
 
 
 def _meaning_view(index: Any, semantic: Any, accounts: list[MailAccount]) -> dict[str, Any]:

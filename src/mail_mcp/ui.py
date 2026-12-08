@@ -2331,6 +2331,7 @@ def admin_page(
     error: str = "",
     new_user: dict[str, Any] | None = None,
     system: dict[str, Any] | None = None,
+    index_busy: bool = False,
 ) -> str:
     """Every account on the gateway, the mail they hold, the index, the log."""
     mailboxes = sum(len(user["mailboxes"]) for user in users)
@@ -2421,6 +2422,8 @@ def admin_page(
     jump = _jump(
         [("Users", "users")]
         + [("Full-text index", "index")]
+        + ([("Calendar index", "calendar-index")]
+           if (index.get("calendars") or {}).get("enabled") else [])
         + ([("Activity log", "activity-log")] if system else [])
         + [("Sign-up", "signup")]
         + ([("System", "system")] if system else [])
@@ -2444,7 +2447,7 @@ def admin_page(
 </section>
 {add_user}
 
-{_index_section(index, now)}
+{index_sections(index, now, busy=index_busy)}
 {_activity_log_section(system, now) if system else ""}
 
 <section class="sheet" aria-labelledby="signup">
@@ -2538,20 +2541,63 @@ def _meaning_fact(meaning: dict[str, Any]) -> str:
     )
 
 
-def _index_section(index: dict[str, Any], now: float) -> str:
+def _progress(done: int, total: int) -> str:
+    """How far a reading has gone: a bar, and the count in words."""
+    if total <= 0:
+        return '<span class="muted">Nothing to read</span>'
+    if done >= total:
+        return (
+            '<span class="progress" aria-hidden="true"><span class="bar w100"></span></span>'
+            f'<span class="block small-text">All {esc(_number(total))}</span>'
+        )
+    share = done * 100 // total  # never 100% before the end
+    return (
+        f'<span class="progress" aria-hidden="true"><span class="bar w{max(1, share)}">'
+        "</span></span>"
+        f'<span class="block small-text">{esc(_number(done))} of {esc(_number(total))}, '
+        f"{share}%</span>"
+    )
+
+
+def _index_summary(index: dict[str, Any]) -> str:
+    """Where the mail index stands, in a sentence or two."""
+    boxes = index["mailboxes"]
+    if not boxes:
+        return ""
+    parts = []
+    if index["failing"]:
+        parts.append(f"{_plural(index['failing'], 'mailbox', 'mailboxes')} failed their "
+                     "last round.")
+    if index["waiting"]:
+        parts.append(f"{_plural(index['waiting'], 'mailbox', 'mailboxes')} waiting for "
+                     "their first round.")
+    reading = sum(1 for box in boxes if box["status"] and box["status"]["backlog"])
+    if index["backlog"]:
+        parts.append(f"{_number(index['backlog'])} messages left to read in "
+                     f"{_plural(reading, 'mailbox', 'mailboxes')}.")
+    if index["meaning_left"]:
+        parts.append(f"{_number(index['meaning_left'])} messages left to read by meaning.")
+    if not parts:
+        parts.append(f"Up to date: {_number(index['messages'])} messages in "
+                     f"{_plural(len(boxes), 'mailbox', 'mailboxes')}.")
+    return f'<p class="lede">{esc(" ".join(parts))}</p>'
+
+
+def _index_section(index: dict[str, Any], now: float, updating: str = "") -> str:
     if not index.get("enabled"):
         return ""
     boxes = index["mailboxes"]
+    meaning = index.get("meaning") or {}
     if not index["available"]:
         state = _badge("Unavailable", "bad")
     elif not boxes:
         state = _badge("No mailbox indexed", "idle")
-    elif index["running"]:
-        state = _badge("Updating", "default")
     elif index["failing"]:
         state = _badge(f"{index['failing']} failing", "bad")
-    elif index["backlog"] or index["waiting"]:
-        state = _badge("Still reading", "attn")
+    elif index["backlog"] or index["waiting"] or index["meaning_left"]:
+        state = _badge("Reading", "attn")
+    elif index["running"]:
+        state = _badge("Updating", "default")
     else:
         state = _badge("Up to date", "good")
 
@@ -2573,44 +2619,61 @@ def _index_section(index: dict[str, Any], now: float) -> str:
         ("Encrypted file", snapshot),
         ("Last round", last_round),
         ("Round every", esc(_duration(index["interval"])) if index["interval"] else ""),
-        ("Search by meaning", _meaning_fact(index.get("meaning") or {})),
+        ("Search by meaning", _meaning_fact(meaning)),
     ]
     facts_html = "".join(
         f"<div><dt>{esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts if value
     )
+    stopped = meaning.get("enabled") and not meaning.get("available")
 
     rows = []
     for box in boxes:
         status, detail = box["status"], box["detail"]
+        left = 0
+        if box["vectors"]:
+            done, total = box["vectors"]
+            left = total - done
         if status is None:
             badge = _badge("Waiting", "idle")
             note = "Waiting for its first round."
         elif status["error"]:
             badge = _badge("Failed", "bad")
             note = f"Last round failed: {status['error']}"
-        elif status["backlog"]:
+        elif status["backlog"] or left:
             badge = _badge("Reading", "attn")
             note = ""
         else:
             badge = _badge("Up to date", "good")
             note = ""
+        reads = ["Attachments and OCR" if box["ocr"] else "Attachments" if box["attachments"]
+                 else "Messages only"]
+        if detail:
+            reads.append(_plural(detail["folders"], "folder"))
         span = ""
         if detail and detail["oldest"] and detail["newest"]:
             span = f'{_date(detail["oldest"])} to {_date(detail["newest"])}'
+        if status is None:
+            words = '<span class="muted">Waiting</span>'
+        else:
+            words = _progress(status["messages"], status["messages"] + status["backlog"])
+        if not box["semantic"]:
+            by_meaning = '<span class="muted">Off</span>'
+        elif stopped:
+            by_meaning = _badge("Stopped", "bad")
+        elif box["vectors"] is None:
+            by_meaning = '<span class="muted">Waiting</span>'
+        else:
+            by_meaning = _progress(*box["vectors"])
         rows.append(
             "<tr>"
             f'<td><span class="label">Mailbox</span><a class="strong" '
             f'href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>'
-            f'<span class="block muted small-text">{esc(box["owner"])}'
-            f'{", with attachments" if box["attachments"] else ""}</span>'
+            f'<span class="block muted small-text">{esc(box["owner"])}</span>'
+            f'<span class="block muted small-text">{esc(", ".join(reads))}</span>'
             + (f'<span class="block small-text">{esc(note)}</span>' if note else "")
             + "</td>"
-            f'<td class="num"><span class="label">Messages</span>'
-            f'{esc(_number(status["messages"])) if status else ""}</td>'
-            f'<td class="num"><span class="label">Folders</span>'
-            f'{esc(detail["folders"]) if detail else ""}</td>'
-            f'<td class="num"><span class="label">Still to read</span>'
-            f'{esc(_number(status["backlog"])) if status else ""}</td>'
+            f'<td><span class="label">Text</span>{words}</td>'
+            f'<td><span class="label">By meaning</span>{by_meaning}</td>'
             f'<td><span class="label">Dates</span>{esc(span)}</td>'
             f'<td><span class="label">Updated</span>'
             f'{_ago(status["synced_at"], now) if status else ""}</td>'
@@ -2620,9 +2683,9 @@ def _index_section(index: dict[str, Any], now: float) -> str:
     table = (
         '<div class="table-wrap"><table class="stack register">'
         '<caption class="sr-only">Indexed mailboxes</caption>'
-        '<thead><tr><th scope="col">Mailbox</th><th scope="col" class="num">Messages</th>'
-        '<th scope="col" class="num">Folders</th><th scope="col" class="num">Still to read</th>'
-        '<th scope="col">Dates</th><th scope="col">Updated</th><th scope="col">State</th>'
+        '<thead><tr><th scope="col">Mailbox</th><th scope="col">Text</th>'
+        '<th scope="col">By meaning</th><th scope="col">Dates</th>'
+        '<th scope="col">Updated</th><th scope="col">State</th>'
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
         if rows
         else '<p class="muted">No mailbox is indexed. The index is turned on in the '
@@ -2642,13 +2705,142 @@ def _index_section(index: dict[str, Any], now: float) -> str:
 <section class="sheet" aria-labelledby="index">
   <div class="sheet-head"><h2 id="index">Full-text index</h2>{state}</div>
   {problem}
-  <dl class="facts">{facts_html}</dl>
+  {_index_summary(index) if index["available"] else ""}
+  {updating}
   {table}
+  <dl class="facts">{facts_html}</dl>
   <div class="actions form-foot">{action}
-    <p class="muted small-text">The encrypted file is saved at most once an hour, and
-    when the gateway stops.</p>
+    <p class="muted small-text">Text: messages read, with their attachments as each
+    mailbox asks. By meaning: messages the search by meaning has read, newest first.
+    The encrypted file is saved at most once an hour, and when the gateway stops.</p>
   </div>
 </section>"""
+
+
+def _calendar_index_section(
+    calendars: dict[str, Any], stopped: bool, now: float, updating: str = ""
+) -> str:
+    """Where the index of the events and tasks stands, for each calendar account."""
+    if not calendars.get("enabled"):
+        return ""
+    rows_data = calendars["calendars"]
+    if not calendars["available"]:
+        state = _badge("Unavailable", "bad")
+    elif not rows_data:
+        state = _badge("No calendar indexed", "idle")
+    elif calendars["failing"]:
+        state = _badge(f"{calendars['failing']} failing", "bad")
+    elif calendars["waiting"] or calendars["meaning_left"]:
+        state = _badge("Reading", "attn")
+    else:
+        state = _badge("Up to date", "good")
+    parts = []
+    if rows_data:
+        if calendars["failing"]:
+            parts.append(f"{_plural(calendars['failing'], 'calendar account')} failed "
+                         "their last round.")
+        if calendars["waiting"]:
+            parts.append(f"{_plural(calendars['waiting'], 'calendar account')} waiting "
+                         "for their first round.")
+        if calendars["meaning_left"]:
+            parts.append(f"{_number(calendars['meaning_left'])} events and tasks left to "
+                         "read by meaning.")
+        if not parts:
+            parts.append(f"Up to date: {_number(calendars['entries'])} events and tasks in "
+                         f"{_plural(len(rows_data), 'calendar account')}.")
+    rows = []
+    for row in rows_data:
+        status = row["status"]
+        left = 0
+        if row["vectors"]:
+            done, total = row["vectors"]
+            left = total - done
+        if status is None:
+            badge, note = _badge("Waiting", "idle"), "Waiting for its first round."
+            entries = '<span class="muted">Waiting</span>'
+        else:
+            if status["error"]:
+                badge, note = _badge("Failed", "bad"), f"Last round failed: {status['error']}"
+            elif left:
+                badge, note = _badge("Reading", "attn"), ""
+            else:
+                badge, note = _badge("Up to date", "good"), ""
+            entries = (f"{esc(_number(status['events']))} events, "
+                       f"{esc(_number(status['tasks']))} tasks")
+        if not row["semantic"]:
+            by_meaning = '<span class="muted">Off</span>'
+        elif stopped:
+            by_meaning = _badge("Stopped", "bad")
+        elif row["vectors"] is None:
+            by_meaning = '<span class="muted">Waiting</span>'
+        else:
+            by_meaning = _progress(*row["vectors"])
+        rows.append(
+            "<tr>"
+            f'<td><span class="label">Calendar account</span>'
+            f'<strong>{esc(row["address"])}</strong>'
+            f'<span class="block muted small-text">{esc(row["owner"])}</span>'
+            + (f'<span class="block small-text">{esc(note)}</span>' if note else "")
+            + "</td>"
+            f'<td><span class="label">Indexed</span>{entries}</td>'
+            f'<td><span class="label">By meaning</span>{by_meaning}</td>'
+            f'<td><span class="label">Read</span>'
+            f'{_ago(status["synced_at"] or 0, now) if status else ""}</td>'
+            f'<td><span class="label">State</span>{badge}</td>'
+            "</tr>"
+        )
+    table = (
+        '<div class="table-wrap"><table class="stack register">'
+        '<caption class="sr-only">Indexed calendar accounts</caption>'
+        '<thead><tr><th scope="col">Calendar account</th><th scope="col">Indexed</th>'
+        '<th scope="col">By meaning</th><th scope="col">Read</th>'
+        '<th scope="col">State</th>'
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        if rows
+        else '<p class="muted">No calendar account is indexed. The index is turned on in '
+        "the settings of each calendar account.</p>"
+    )
+    problem = _notice(f"The calendar index cannot run: {calendars['problem']}.", "error") if (
+        not calendars["available"]
+    ) else ""
+    return f"""
+<section class="sheet" aria-labelledby="calendar-index">
+  <div class="sheet-head"><h2 id="calendar-index">Calendar index</h2>{state}</div>
+  {problem}
+  {f'<p class="lede">{esc(" ".join(parts))}</p>' if parts else ""}
+  {updating}
+  {table}
+  <p class="muted small-text">Every event and task, read again every 15 minutes and
+  right after the agent changes one.</p>
+</section>"""
+
+
+def admin_indexes_fragment(index: dict[str, Any], now: float, *, busy: bool) -> str:
+    """The index sections alone, for the admin page to put in place of its own."""
+    return _with_csrf(index_sections(index, now, busy=busy))
+
+
+def index_sections(index: dict[str, Any], now: float, *, busy: bool) -> str:
+    """The mail and calendar index sections of the admin page; while an index
+    is still reading, the page fetches them again every 10 seconds."""
+    meaning = index.get("meaning") or {}
+    stopped = bool(meaning.get("enabled") and not meaning.get("available"))
+    refresh = ' data-refresh="/admin/indexes"' if busy else ""
+    note = (
+        '<p class="muted small-text refresh-note">Updates by itself every 10 seconds '
+        "while reading.</p>"
+        if busy
+        else ""
+    )
+    on_mail = bool(index.get("enabled"))
+    return (
+        f'<div id="indexes"{refresh}>'
+        + _index_section(index, now, note if on_mail else "")
+        + _calendar_index_section(
+            index.get("calendars") or {}, stopped, now, "" if on_mail else note
+        )
+        + "</div>"
+    )
 
 
 def _storage(count: Any) -> str:

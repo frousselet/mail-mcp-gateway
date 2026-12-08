@@ -507,6 +507,13 @@ tbody:first-of-type tr.day th { padding-top: var(--s2); }
 .rank-value { color: var(--ink); font-size: var(--t-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
 .rank-note { color: var(--ink-2); font-weight: 400; margin-left: var(--s2); }
 .rank-track { grid-column: 1 / -1; display: block; height: 6px; background: var(--sheet-2); border-radius: 3px; }
+/* Admin: how far an index has read, as a bar above its count in words. */
+.progress {
+  display: block; width: 100%; min-width: 6rem; max-width: 14rem; height: 6px;
+  margin: 6px 0 4px; background: var(--sheet-2); border-radius: 3px; overflow: hidden;
+}
+.lede { margin: 0 0 var(--s4); color: var(--ink); font-size: var(--t-md); max-width: 70ch; }
+.refresh-note { margin: calc(-1 * var(--s3)) 0 var(--s4); }
 .bar { display: block; height: 100%; background: var(--chart-1); border-radius: 3px; }
 .c-ok { fill: var(--chart-1); }
 .c-spark { width: 112px; height: 22px; vertical-align: middle; }
@@ -1273,10 +1280,37 @@ function pollCounts() {
   setTimeout(check, 3000);
 }
 
+// --- admin: the index sections follow the reading -------------------------
+function followIndexes() {
+  if (!document.querySelector('[data-refresh]')) return;
+  async function update() {
+    const current = document.querySelector('[data-refresh]');
+    if (!current) return;
+    try {
+      const response = await fetch(current.getAttribute('data-refresh'), {
+        credentials: 'same-origin', headers: { Accept: 'text/html' },
+      });
+      if (response.ok) {
+        const holder = document.createElement('div');
+        holder.innerHTML = await response.text();
+        const fresh = holder.firstElementChild;
+        if (fresh) {
+          current.replaceWith(fresh);
+          localiseTimestamps();
+          if (!fresh.hasAttribute('data-refresh')) return;  // done reading
+        }
+      }
+    } catch (error) { /* the next try may get through */ }
+    setTimeout(update, 10000);
+  }
+  setTimeout(update, 10000);
+}
+
 document.addEventListener('DOMContentLoaded', function () {
   localiseTimestamps();
   groupByDay();
   pollCounts();
+  followIndexes();
   onAuthChange();
   onScopeChange();
   onPasswordLinkChange();
