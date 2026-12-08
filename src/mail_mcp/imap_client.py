@@ -572,6 +572,65 @@ class ImapClient:
         self._folders = None
         return name
 
+    async def delete_empty_folder(self, name: str, *, dry_run: bool = False) -> dict[str, Any]:
+        """Delete a folder only if it holds nothing, counted on the server just before.
+
+        Allowed on a read-only mailbox: an empty folder holds no mail to lose.
+        The inbox and the folders with a role (Sent, Drafts, Trash, Junk,
+        Archive and the like) are refused, and so is a folder with subfolders.
+        Returns ``{"name", "messages", "children", "deleted"}``.
+        """
+        raw = await self.resolve_folder(name)
+        folders = await self.list_folders(refresh=True)
+        folder = next((f for f in folders if f.raw_name == raw), None)
+        if folder is None or raw.upper() == "INBOX":
+            if raw.upper() == "INBOX":
+                raise ImapError("The inbox cannot be deleted.")
+            known = ", ".join(f.name for f in folders if f.selectable)
+            raise ImapError(f"No folder named {name!r}. Folders: {known}.")
+        role = folder.role
+        for candidate in ("sent", "drafts", "trash", "junk", "archive"):
+            if not role and await self.folder_for_role(candidate) == raw:
+                role = candidate
+        if role:
+            raise ImapError(
+                f"{folder.name!r} is the mailbox's {role} folder: the gateway does not "
+                "delete it."
+            )
+        prefix = raw + (folder.delimiter or "/")
+        children = [f.name for f in folders if f.raw_name.startswith(prefix)]
+
+        def _delete(conn: imaplib.IMAP4):
+            messages = 0
+            if folder.selectable:
+                status, data = conn.select(quote(raw), readonly=True)
+                if status != "OK":
+                    raise ImapError(
+                        f"Could not open folder {folder.name!r} to count its messages.",
+                        detail=_first(data),
+                    )
+                text = _first(data).strip()
+                messages = int(text) if text.isdigit() else 0
+                # Leave it: some servers refuse to delete the selected folder.
+                # CLOSE on a folder opened read-only removes nothing.
+                conn.close()
+                self._selected = None
+            if messages or children or dry_run:
+                return messages, False
+            status, data = conn.delete(quote(raw))
+            if status != "OK":
+                raise ImapError(
+                    f"The server refused to delete {folder.name!r}.", detail=_first(data)
+                )
+            return 0, True
+
+        # Never retried: a DELETE whose answer was lost may already be done.
+        messages, deleted = await self._call(_delete, retry=False)
+        if deleted:
+            self._folders = None
+        return {"name": folder.name, "messages": messages, "children": children,
+                "deleted": deleted}
+
     async def status(self, folder: str | None = None) -> dict[str, Any]:
         raw = await self.resolve_folder(folder)
 

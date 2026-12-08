@@ -407,8 +407,52 @@ async def test_move_without_uids_refuses(tools):
     assert "nothing to move" in out
 
 
-async def test_create_folder_respects_a_read_only_mailbox(tools, account, imap_server):
+async def test_folders_come_and_go_on_a_read_only_mailbox(tools, account, imap_server):
+    # An empty folder holds no mail: creating or deleting one loses nothing.
     account.read_only = True
     out = await tools.create_folder(name="Nouveau")
-    assert "read-only" in out
+    assert "Created folder 'Nouveau'" in out
+    assert "Nouveau" in imap_server.state.folders
+    out = await tools.delete_folder(name="Nouveau", dry_run=True)
+    assert "Dry run: nothing was deleted" in out and "Nouveau" in imap_server.state.folders
+    out = await tools.delete_folder(name="Nouveau")
+    assert "Deleted the empty folder 'Nouveau'" in out
     assert "Nouveau" not in imap_server.state.folders
+
+
+async def test_a_folder_that_holds_mail_is_not_deleted(tools, imap_server):
+    await tools.create_folder(name="Clients")
+    await tools.move_messages(uids=[1, 3], destination="Clients")
+    out = await tools.delete_folder(name="Clients")
+    assert out.startswith("Error: Not deleted: 'Clients'")
+    assert "holds 2 messages" in out and "move_messages" in out
+    assert len(imap_server.state.folders["Clients"].messages) == 2
+    # The count is taken on the server: a message moved in by someone else counts.
+    await tools.move_messages(uids=[1, 2], destination="INBOX", folder="Clients")
+    imap_server.state.folders["Clients"].add(b"Subject: late\r\n\r\nhi\r\n")
+    assert "holds 1 message." in await tools.delete_folder(name="Clients")
+
+
+async def test_a_folder_with_subfolders_is_not_deleted(tools, imap_server):
+    await tools.create_folder(name="Clients")
+    await tools.create_folder(name="Clients/Acme")
+    out = await tools.delete_folder(name="Clients")
+    assert "holds 1 subfolder (Clients/Acme)" in out
+    assert "Clients" in imap_server.state.folders
+    assert "Deleted" in await tools.delete_folder(name="Clients/Acme")
+    assert "Deleted" in await tools.delete_folder(name="Clients")
+
+
+@pytest.mark.parametrize(
+    "name, words",
+    [
+        ("INBOX", "The inbox cannot be deleted."),
+        ("Trash", "is the mailbox's trash folder"),
+        ("Sent", "is the mailbox's sent folder"),
+        ("Nowhere", "No folder named 'Nowhere'"),
+    ],
+)
+async def test_folders_that_are_never_deleted(tools, imap_server, name, words):
+    out = await tools.delete_folder(name=name)
+    assert out.startswith("Error:") and words in out
+    assert {"INBOX", "Trash", "Sent"} <= set(imap_server.state.folders)
