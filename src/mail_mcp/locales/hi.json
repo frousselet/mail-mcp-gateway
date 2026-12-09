@@ -1318,10 +1318,6 @@
  "Scanning": "जाँच हो रही है",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "सूचियाँ नया मेल आते ही जाँचती हैं। इनबॉक्स में पहले से मौजूद मेल ढूँढने के लिए इनबॉक्स जाँचें: जब तक आप न चुनें, कुछ नहीं हटता।",
  "The scan stopped: {error}": "जाँच रुक गई: {error}",
- "The {count} oldest message was left out.": {
-  "one": "सबसे पुराना संदेश नहीं पढ़ा गया।",
-  "other": "सबसे पुराने {count} संदेश नहीं पढ़े गए।"
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "one": "{count} संदेश पकड़ा गया। जिन्हें रखना है उनका निशान हटाएँ, फिर बाक़ी को जंक में ले जाएँ।",
   "other": "{count} संदेश पकड़े गए। जिन्हें रखना है उनका निशान हटाएँ, फिर बाक़ी को जंक में ले जाएँ।"

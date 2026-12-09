@@ -4550,10 +4550,6 @@ def scan_panel(view: dict[str, Any]) -> str:
                                     error=_scan_problem(scan["error"])), "error"))
         read = trn("Scanned {count} message {age}.", "Scanned {count} messages {age}.",
                    scan["done"], age=_ago(scan["finished_at"], now))
-        if scan["left_out"]:
-            read += " " + esc(trn("The {count} oldest message was left out.",
-                                  "The {count} oldest messages were left out.",
-                                  scan["left_out"]))
         found = scan["found"]
         if found:
             read += " " + esc(trn(

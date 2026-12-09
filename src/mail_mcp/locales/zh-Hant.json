@@ -1257,9 +1257,6 @@
  "Scanning": "正在掃描",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "清單會在新郵件到達時檢查它們。掃描收件匣可以找出已經在裡面的郵件：在你選擇之前不會移動任何郵件。",
  "The scan stopped: {error}": "掃描已停止：{error}",
- "The {count} oldest message was left out.": {
-  "other": "最舊的 {count} 封郵件未讀取。"
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "other": "發現 {count} 封郵件。取消勾選要保留的郵件，然後把其餘的移到垃圾郵件。"
  },

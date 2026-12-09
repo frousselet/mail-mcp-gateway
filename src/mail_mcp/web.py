@@ -1824,7 +1824,6 @@ def _scan_view(box: MailAccount) -> dict[str, Any] | None:
         "finished_at": scan.finished_at,
         "total": scan.total,
         "done": scan.done,
-        "left_out": scan.left_out,
         "error": scan.error,
         "problem": scan.problem,
         "moved": scan.moved,

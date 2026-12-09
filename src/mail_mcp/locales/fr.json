@@ -1318,10 +1318,6 @@
  "Scanning": "Analyse en cours",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "Les listes vérifient le nouveau courrier à son arrivée. Analysez la boîte de réception pour trouver ce qui s'y trouve déjà : rien ne bouge tant que vous n'avez pas choisi.",
  "The scan stopped: {error}": "L'analyse s'est arrêtée : {error}",
- "The {count} oldest message was left out.": {
-  "one": "Le message le plus ancien n'a pas été lu.",
-  "other": "Les {count} messages les plus anciens n'ont pas été lus."
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "one": "{count} message repéré. Décochez ceux à garder, puis déplacez les autres dans Indésirables.",
   "other": "{count} messages repérés. Décochez ceux à garder, puis déplacez les autres dans Indésirables."

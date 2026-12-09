@@ -1562,14 +1562,6 @@
  "Scanning": "جارٍ الفحص",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "تفحص القوائم البريد الجديد عند وصوله. افحص البريد الوارد للعثور على ما فيه أصلًا: لا يُنقل شيء حتى تختار.",
  "The scan stopped: {error}": "توقف الفحص: {error}",
- "The {count} oldest message was left out.": {
-  "zero": "لم تُقرأ {count} رسالة من الأقدم.",
-  "one": "لم تُقرأ الرسالة الأقدم.",
-  "two": "لم تُقرأ الرسالتان الأقدم.",
-  "few": "لم تُقرأ أقدم {count} رسائل.",
-  "many": "لم تُقرأ أقدم {count} رسالة.",
-  "other": "لم تُقرأ أقدم {count} رسالة."
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "zero": "التُقطت {count} رسالة. ألغِ تحديد ما تريد إبقاءه، ثم انقل الباقي إلى البريد غير المرغوب فيه.",
   "one": "التُقطت رسالة واحدة. ألغِ تحديدها إن أردت إبقاءها، ثم انقل الباقي إلى البريد غير المرغوب فيه.",

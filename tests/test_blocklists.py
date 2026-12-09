@@ -412,7 +412,7 @@ async def test_a_scan_finds_the_mail_already_there_and_moves_nothing(guarded, im
     watcher = Watcher(guarded.store, blocklists=guarded.keeper)
     scan = await _scanned(watcher, guarded.account)
     assert not scan.running and not scan.error
-    assert scan.total == scan.done == len(inbox.messages) and scan.left_out == 0
+    assert scan.total == scan.done == len(inbox.messages)
     assert [found["uid"] for found in scan.found] == [old_evil, evil]  # newest first
     assert scan.found[0]["subject"] == "Old one"
     assert scan.found[0]["said"] == "on Phishing.Database (evil.example, login-bank.example)"
@@ -458,15 +458,17 @@ async def test_a_read_only_mailbox_is_not_scanned(guarded):
     assert watcher.scan(guarded.account.account_id) is None
 
 
-async def test_a_scan_reads_the_newest_mail_first_up_to_its_limit(guarded, imap_server,
-                                                                  monkeypatch):
+
+async def test_a_scan_reads_the_whole_inbox_newest_first(guarded, imap_server, monkeypatch):
     from mail_mcp import watch
 
-    monkeypatch.setattr(watch, "SCAN_LIMIT", 2)
+    monkeypatch.setattr(watch, "BATCH", 2)  # several reads, none left out
     inbox = imap_server.state.folders["INBOX"]
-    evil = inbox.add(EVIL)
-    inbox.add(HELLO)
+    first = inbox.add(EVIL.replace(b"Subject: Verify", b"Subject: First"))
+    for _ in range(4):
+        inbox.add(HELLO)
+    last = inbox.add(EVIL)
     watcher = Watcher(guarded.store, blocklists=guarded.keeper)
     scan = await _scanned(watcher, guarded.account)
-    assert (scan.total, scan.left_out) == (2, len(inbox.messages) - 2)
-    assert [found["uid"] for found in scan.found] == [evil]
+    assert scan.total == scan.done == len(inbox.messages)
+    assert [found["uid"] for found in scan.found] == [last, first]

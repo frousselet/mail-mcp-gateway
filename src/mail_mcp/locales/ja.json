@@ -1257,9 +1257,6 @@
  "Scanning": "スキャン中",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "リストは新着メールを届いた時点で照合します。すでに受信トレイにあるメールはスキャンで見つけられます。選ぶまで何も移動しません。",
  "The scan stopped: {error}": "スキャンが止まりました：{error}",
- "The {count} oldest message was left out.": {
-  "other": "古い {count} 通は読んでいません。"
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "other": "{count} 通が見つかりました。残すものはチェックを外し、残りを迷惑メールに移動してください。"
  },
