@@ -307,6 +307,20 @@ def test_the_compose_single_profile_stays_on_loopback():
     assert "NO authentication" in compose
 
 
+@pytest.mark.parametrize("name", ["docker-compose.yml", "docker-compose.dev.yml"])
+def test_the_compose_web_service_is_confined(name):
+    import yaml
+
+    root = Path(__file__).parent.parent
+    service = yaml.safe_load((root / name).read_text())["services"]["mail-mcp"]
+    assert service["security_opt"] == ["no-new-privileges:true"]
+    assert service["cap_drop"] == ["ALL"]
+    # The readers give up root (SETUID, SETGID); the gateway stops them (KILL).
+    assert sorted(service["cap_add"]) == ["KILL", "SETGID", "SETUID"]
+    assert service["read_only"] is True and service["tmpfs"] == ["/tmp"]
+    assert service["mem_limit"] and service["pids_limit"] > 0
+
+
 async def test_connection_tests_are_rate_limited(client):
     statuses = [
         (await client.post("/discover", json={"address": "a@icloud.com"})).status_code

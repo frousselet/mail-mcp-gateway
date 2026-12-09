@@ -14,7 +14,11 @@ OpenDocument, PGP and S/MIME payloads) are skipped rather than opened.
 How: text files are decoded here. PDF, office files and pictures are parsed
 in a child process (``python -I -m mail_mcp.extract``) started for each file,
 which sets its own CPU, memory, file-size and core limits, gives up root, and
-is killed after :data:`TIMEOUT` seconds (:data:`OCR_TIMEOUT` with OCR).
+then shuts itself in with a seccomp filter (:func:`_lock_in`): no network, no
+other program, no new process, no look into another process. It runs in a
+process group of its own, killed whole after :data:`TIMEOUT` seconds
+(:data:`OCR_TIMEOUT` with OCR). A child that cannot install the filter reads
+nothing.
 :func:`read_many` runs as many of them at once as the administrator allows
 (``MAIL_INDEX_WORKERS``, one by default). A file crafted to hang or exhaust a
 parser costs that child, never the gateway.
@@ -29,7 +33,9 @@ import html
 import io
 import logging
 import os
+import platform
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -55,6 +61,8 @@ MEMBER_BYTES = 32 * 1024 * 1024  # decompressed bytes read from one archive memb
 # What the reader process says on stderr about its OCR: "start" before, then
 # "done <pages> <characters>" or "failed".
 OCR_REPORT = "mail-mcp-ocr:"
+# The exit status of a reader that could not shut itself in (see _lock_in).
+NOT_LOCKED_IN = 4
 
 TEXT_TYPES = frozenset(
     {
@@ -286,30 +294,69 @@ def _ocr_report(stderr: bytes | str | None, kind: str, finished: bool) -> dict[s
     return {"ocr": done or failed, "ocr_text": done and chars > 0, "ocr_failed": failed}
 
 
+_warned_not_locked_in = False
+_warned_not_killed = False
+
+
+def _kill_group(process: subprocess.Popen) -> None:
+    """Kill the reader and anything it started: they share its process group."""
+    global _warned_not_killed
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if process.poll() is None and not _warned_not_killed:
+            _warned_not_killed = True
+            logger.warning(
+                "Could not stop an attachment reader out of time: the container "
+                "needs the KILL capability (cap_add: KILL). Its CPU limit ends it."
+            )
+
+
 def _sandboxed(kind: str, data: bytes, max_chars: int, *, ocr: bool = False) -> Reading:
+    global _warned_not_locked_in
     timeout = OCR_TIMEOUT if ocr else TIMEOUT
     command = [sys.executable, "-I", "-m", "mail_mcp.extract", kind, str(int(max_chars))]
     try:
-        done = subprocess.run(
+        process = subprocess.Popen(
             [*command, "ocr"] if ocr else command,
-            input=data,
-            capture_output=True,
-            timeout=timeout,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             # One thread for Tesseract: the workers already run side by side.
             env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "OMP_THREAD_LIMIT": "1"},
-            check=False,
+            start_new_session=True,  # a group of its own, killed whole
         )
-    except subprocess.TimeoutExpired as e:
-        logger.info("Gave up reading a %s attachment after %d s.", kind, timeout)
-        return Reading(failed=True, **_ocr_report(e.stderr, kind, False))
     except OSError as e:
         logger.warning("Could not start the attachment reader: %s", e)
         return Reading(failed=True)
-    if done.returncode != 0:
-        logger.debug("The %s reader failed: %s", kind, done.stderr[-300:])
-        return Reading(failed=True, **_ocr_report(done.stderr, kind, False))
-    text = done.stdout.decode("utf-8", errors="replace")[:max_chars]
-    return Reading(text, **_ocr_report(done.stderr, kind, True))
+    try:
+        stdout, stderr = process.communicate(data, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(process)
+        try:
+            _, stderr = process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            stderr = b""
+        logger.info("Gave up reading a %s attachment after %d s.", kind, timeout)
+        return Reading(failed=True, **_ocr_report(stderr, kind, False))
+    finally:
+        _kill_group(process)
+    if process.returncode == NOT_LOCKED_IN:
+        if not _warned_not_locked_in:
+            _warned_not_locked_in = True
+            logger.warning(
+                "The attachment reader could not shut itself off from the network "
+                "(seccomp): attachments are not read. %s",
+                stderr.decode("utf-8", errors="replace")[-300:].strip(),
+            )
+        return Reading(failed=True)
+    if process.returncode != 0:
+        logger.debug("The %s reader failed: %s", kind, stderr[-300:])
+        return Reading(failed=True, **_ocr_report(stderr, kind, False))
+    text = stdout.decode("utf-8", errors="replace")[:max_chars]
+    return Reading(text, **_ocr_report(stderr, kind, True))
 
 
 File = tuple[str, str, bytes, str, str]  # kind, filename, content, charset, content type
@@ -557,6 +604,110 @@ def _confine(cpu_seconds: int = CPU_SECONDS) -> None:
             os.setuid(65534)  # nobody: the gateway's data and key are out of reach
         except OSError:
             pass
+    _lock_in()
+
+
+# The system calls a reader may not make once it holds the file, by the
+# architecture seccomp reports (AUDIT_ARCH_*): the network (socket and what
+# serves one), other programs (execve), other processes (fork, vfork, and
+# clone unless it makes a thread), another process's memory (ptrace,
+# process_vm_*), new namespaces, and io_uring, which can open sockets by
+# itself. clone3 answers "not implemented", so that the C library falls back
+# to clone, whose flags the filter can read.
+_DENIED_CALLS: dict[str, tuple[int, frozenset[int], int, int, int]] = {
+    # machine: (AUDIT_ARCH, denied calls, clone, clone3, seccomp)
+    "x86_64": (
+        0xC000003E,
+        frozenset({41, 42, 43, 49, 50, 53, 288,  # socket .. accept4
+                   57, 58, 59, 322,  # fork, vfork, execve, execveat
+                   101, 310, 311,  # ptrace, process_vm_readv/writev
+                   272, 308,  # unshare, setns
+                   425, 426, 427}),  # io_uring
+        56, 435, 317,
+    ),
+    "aarch64": (
+        0xC00000B7,
+        frozenset({198, 199, 200, 201, 202, 203, 242,
+                   221, 281,
+                   117, 270, 271,
+                   97, 268,
+                   425, 426, 427}),
+        220, 435, 277,
+    ),
+}
+_CLONE_THREAD = 0x00010000
+_X32_BIT = 0x40000000  # x86_64 calls of the x32 ABI
+
+
+def _seccomp_program(machine: str) -> list[tuple[int, int, int, int]]:
+    """The classic BPF program of the filter, as (code, jt, jf, k)."""
+    arch, denied, clone, clone3, _ = _DENIED_CALLS[machine]
+    # BPF_LD|BPF_W|BPF_ABS, BPF_JMP|BPF_JEQ/JGE/JSET|BPF_K, BPF_RET|BPF_K
+    load, jeq, jge, jset, ret = 0x20, 0x15, 0x35, 0x45, 0x06
+    allow, kill = 0x7FFF0000, 0x80000000
+    eperm, enosys = 0x00050000 | 1, 0x00050000 | 38
+    program = [
+        (load, 0, 0, 4),  # seccomp_data.arch
+        (jeq, 1, 0, arch),
+        (ret, 0, 0, kill),  # another ABI than the one the filter knows
+        (load, 0, 0, 0),  # seccomp_data.nr
+        (jge, 0, 1, _X32_BIT),
+        (ret, 0, 0, eperm),
+        (jeq, 0, 1, clone3),
+        (ret, 0, 0, enosys),
+        (jeq, 0, 4, clone),
+        (load, 0, 0, 16),  # the low half of clone's flags (little-endian)
+        (jset, 0, 1, _CLONE_THREAD),
+        (ret, 0, 0, allow),  # a thread
+        (ret, 0, 0, eperm),  # a process
+    ]
+    for number in sorted(denied):
+        program += [(jeq, 0, 1, number), (ret, 0, 0, eperm)]
+    program.append((ret, 0, 0, allow))
+    return program
+
+
+def _lock_in() -> None:
+    """Shut this process in, for good: no new privileges, then the filter.
+
+    A process that cannot is not allowed to read the file: it exits with
+    :data:`NOT_LOCKED_IN`.
+    """
+    import ctypes
+
+    machine = platform.machine().lower()
+    machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+    try:
+        if not sys.platform.startswith("linux") or machine not in _DENIED_CALLS:
+            raise OSError(f"no filter for {sys.platform} {machine}")
+
+        class SockFilter(ctypes.Structure):
+            _fields_ = [("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte),
+                        ("jf", ctypes.c_ubyte), ("k", ctypes.c_uint)]
+
+        class SockFprog(ctypes.Structure):
+            _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(SockFilter))]
+
+        program = _seccomp_program(machine)
+        instructions = (SockFilter * len(program))(*program)
+        fprog = SockFprog(len(program), instructions)
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong,
+                               ctypes.c_ulong, ctypes.c_ulong]
+        libc.prctl.restype = ctypes.c_int
+        if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+            raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
+        # seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program):
+        # every thread of the process, a library's own included, not only this one.
+        libc.syscall.argtypes = [ctypes.c_long, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p]
+        libc.syscall.restype = ctypes.c_long
+        done = libc.syscall(_DENIED_CALLS[machine][4], 1, 1, ctypes.addressof(fprog))
+        if done != 0:
+            raise OSError(ctypes.get_errno() if done < 0 else 0, f"seccomp ({done})")
+    except (OSError, AttributeError) as e:
+        print(f"mail-mcp-extract: cannot shut the reader in: {e}", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(NOT_LOCKED_IN)
 
 
 def main() -> None:
