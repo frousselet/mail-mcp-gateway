@@ -1486,7 +1486,10 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
         totals=figures.get("totals"),
         state=tr("Reading the last 30 days of your mailboxes.") if figures["reading"]
         else tr("The last 30 days of your mailboxes could not be read."),
-        counted_above=True,
+        counted_above=True, received=figures.get("received"),
+        period_form=received_period_form(
+            "/", {"view": "mail"}, figures.get("received_key", "30d")
+        ) if figures.get("index") else "",
     )
     boxes = figures.get("boxes") or []
     links = "".join(
@@ -3069,6 +3072,9 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
                 _ring(done / whole, pct(done * 100 // whole / 100),
                       tone="good" if done >= whole else "", size="sm"),
                 _number(done), tr("read by meaning")))
+    naming = index.get("naming") or {}
+    if naming.get("enabled"):
+        glance.append(_naming_fact(naming, now))
     if files.get("mailboxes"):
         glance.append(_fact(_ico("paperclip", "", "sm"), _number(files["files"]),
                             tr("files read, {failed} failed", failed=_number(files["failed"]))))
@@ -3095,7 +3101,11 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         tip=text_tip + ". " + tr(
             "Text: messages read, with their attachments as each mailbox asks. "
             "By meaning: newest first. Files: attached files that gave text. "
-            "The encrypted file is saved at most once an hour, and when the gateway stops."),
+            "The encrypted file is saved at most once an hour, and when the gateway stops.")
+        + (" " + tr("Themes: a language model names the themes of the home page, apart "
+                    "from the index and at low priority, on {threads} threads.",
+                    threads=num(naming["threads"]))
+           if naming.get("enabled") else ""),
     )
 
     # --- each mailbox
@@ -3250,6 +3260,27 @@ def _calendar_index_section(
                "agent changes one."))
     return _tile(f"{problem}{listing}", title=tr("Calendar index"), name="calendar-days",
                  span="span-12", ident="calendar-index", action=f"{live}{tip}{state}")
+
+
+def _naming_fact(naming: dict[str, Any], now: float) -> str:
+    """The language model of the theme names: the batch it is naming, or
+    the last one, or why it stopped."""
+    if naming["running"]:
+        return _fact(
+            _ico("sparkles", "", "sm"),
+            trn("{count} theme to name", "{count} themes to name", naming["groups"]),
+            tr("naming for {took}, at low priority", took=_duration(now - naming["since"])),
+        )
+    if not naming["available"]:
+        return _fact(_ico("sparkles", "bad", "sm"), tr("Stopped"),
+                     naming["problem"] or tr("no model"))
+    if naming["last_at"]:
+        return _fact(
+            _ico("sparkles", "", "sm"), _short_age(naming["last_at"], now),
+            trn("last naming: {count} theme in {took}", "last naming: {count} themes in {took}",
+                naming["last_groups"], took=_duration(naming["last_seconds"])),
+        )
+    return _fact(_ico("sparkles", "idle", "sm"), tr("Idle"), tr("theme naming"))
 
 
 def admin_indexes_fragment(index: dict[str, Any], now: float, *, busy: bool) -> str:
@@ -3656,6 +3687,61 @@ def _sentence(*parts: str) -> str:
     return f'<p class="lead">{esc(text)}</p>' if text else ""
 
 
+# The chart of the mail received, by the period shown (admin.RECEIVED_PERIODS).
+_RECEIVED_TITLES = {
+    "hour": N_("Mail received per hour"),
+    "day": N_("Mail received per day"),
+    "week": N_("Mail received per week"),
+    "month": N_("Mail received per month"),
+    "year": N_("Mail received per year"),
+}
+_RECEIVED_OPTIONS = [
+    ("24h", N_("Last 24 hours"), N_("24 h")),
+    ("7d", N_("Last 7 days"), N_("7 days")),
+    ("30d", N_("Last 30 days"), N_("30 days")),
+    ("90d", N_("Last 90 days"), N_("90 days")),
+    ("1y", N_("Last year"), N_("1 year")),
+    ("all", N_("All indexed mail"), N_("All")),
+]
+
+
+def received_period_form(action: str, hidden: dict[str, str], current: str) -> str:
+    """The period of the chart of the mail received: a row of buttons that
+    loads the page again on the chart."""
+    fields = "".join(
+        f'<input type="hidden" name="{esc(name)}" value="{esc(value)}">'
+        for name, value in hidden.items()
+    )
+    options = [(key, tr(label)) for key, label, _ in _RECEIVED_OPTIONS]
+    short = {key: tr(label) for key, _, label in _RECEIVED_OPTIONS}
+    return (
+        f'<form method="get" action="{esc(action)}#volume" class="period-bar" '
+        f'aria-label="{tr("Period shown")}" data-auto>{fields}'
+        + _segmented("received", tr("Period"), options, current, short)
+        + f'<button type="submit" class="small">{tr("Show")}</button></form>'
+    )
+
+
+def _received_chart(received: dict[str, Any]) -> str:
+    """The mail received and its spam over a period read from the index."""
+    points = [
+        charts.DayPoint(label=bucket.label, full=bucket.full, ok=bucket.ok, failed=bucket.failed)
+        for bucket in received["buckets"]
+    ]
+    sub = next((tr(label) for key, label, _ in _RECEIVED_OPTIONS if key == received["key"]),
+               received["label"])
+    chart = charts.daily_activity_chart(
+        points, title=tr(_RECEIVED_TITLES[received["unit"]]),
+        names=(tr("Received"), tr("Spam")), sub=sub,
+        empty=tr("No mail arrived in this period."),
+    )
+    if received["key"] in ("90d", "1y", "all"):
+        chart += (f'<p class="chart-note">'
+                  f'{esc(tr("Spam: only what Junk still holds. Servers empty it after a while."))}'
+                  "</p>")
+    return chart
+
+
 def mail_blocks(
     recent: Any,
     *,
@@ -3669,6 +3755,8 @@ def mail_blocks(
     totals: Any = None,
     state: str = "",
     counted_above: bool = False,
+    received: dict[str, Any] | None = None,
+    period_form: str = "",
 ) -> list[tuple[str, str, str]]:
     """The statistics of one mailbox or of several, as ``(id, label, html)``.
 
@@ -3690,28 +3778,31 @@ def mail_blocks(
 
     # --- volume
     volume = [_panel(curve, wide=True)]
-    if recent is None:
-        volume.append(_panel(f'<p class="panel-empty">{esc(state or tr("Not read yet."))}</p>',
-                             wide=True))
+    if received is not None:  # another period than the last 30 days, from the index
+        volume.append(_panel(period_form + _received_chart(received), wide=True))
+    elif recent is None:
+        volume.append(_panel(
+            period_form + f'<p class="panel-empty">{esc(state or tr("Not read yet."))}</p>',
+            wide=True))
     else:
         days = [
             charts.DayPoint(label=str(int(day[8:])), full=day, ok=recent.received[index_],
                             failed=recent.spam[index_])
             for index_, day in enumerate(recent.days)
         ]
-        volume.append(_panel(charts.daily_activity_chart(
+        volume.append(_panel(period_form + charts.daily_activity_chart(
             days, title=tr("Mail received per day"), names=(tr("Received"), tr("Spam")), sub=month,
             empty=tr("No mail arrived in the last 30 days."),
         ), wide=True))
-        if recent.has_sent:
-            sent_points = [
-                charts.Point(str(int(day[8:])), day, recent.sent[index_])
-                for index_, day in enumerate(recent.days)
-            ]
-            volume.append(_panel(charts.column_chart(
-                sent_points, title=tr("Mail sent per day"), value_name="Messages",
-                unit="messages", column="Day", sub=month,
-            ) or _empty_chart(tr("Mail sent per day"), tr("No mail sent in the last 30 days."), month)))
+    if recent is not None and recent.has_sent:
+        sent_points = [
+            charts.Point(str(int(day[8:])), day, recent.sent[index_])
+            for index_, day in enumerate(recent.days)
+        ]
+        volume.append(_panel(charts.column_chart(
+            sent_points, title=tr("Mail sent per day"), value_name="Messages",
+            unit="messages", column="Day", sub=month,
+        ) or _empty_chart(tr("Mail sent per day"), tr("No mail sent in the last 30 days."), month)))
     if index:
         volume.append(_panel(charts.week_heatmap(
             index["week_grid"], title=tr("When mail arrives"), unit="messages", zone=zone,
@@ -3778,28 +3869,33 @@ def mail_blocks(
                 _ranked(mailstats.top(by_domain, few), title=tr("Top sender domains"),
                         unit="messages", sub=tr("All indexed mail"), empty="", faces=True),
             ]
-        if totals is not None and totals.has_sent:
-            pairs += [
-                _ranked(mailstats.top(totals.recipients, few), title=tr("People you write to"),
-                        unit="messages", sub=tr("All indexed mail"),
-                        empty=tr("No sent mail indexed."), faces=True),
-                _ranked(mailstats.top(totals.recipient_domains, few),
-                        title=tr("Domains you write to"), unit="messages",
-                        sub=tr("All indexed mail"), empty=tr("No sent mail indexed."),
-                        faces=True),
-            ]
-        elif recent is not None and recent.has_sent:
-            pairs += [
-                _ranked(mailstats.top(recent.recipients, few), title=tr("People you write to"),
-                        unit="messages", sub=month, empty=tr("No mail sent in 30 days."),
-                        faces=True),
-                _ranked(mailstats.top(recent.recipient_domains, few),
-                        title=tr("Domains you write to"), unit="messages", sub=month,
-                        empty=tr("No mail sent in 30 days."), faces=True),
-            ]
         if pairs:
             blocks.append(("senders", tr("Senders"), _block(
                 "senders", tr("Senders"), _panels(*(_panel(item) for item in pairs)), name="users"
+            )))
+        # The same for the mail sent: the last 30 days, then all of it.
+        written = [
+            _ranked(mailstats.top(recent.recipients, few), title=tr("Top recipients"),
+                    unit="messages", sub=month, empty=tr("No mail sent in 30 days."),
+                    faces=True),
+            _ranked(mailstats.top(recent.recipient_domains, few),
+                    title=tr("Top recipient domains"), unit="messages", sub=month,
+                    empty=tr("No mail sent in 30 days."), faces=True),
+        ] if recent is not None and recent.has_sent else []
+        if totals is not None and totals.has_sent:
+            written += [
+                _ranked(mailstats.top(totals.recipients, few), title=tr("Top recipients"),
+                        unit="messages", sub=tr("All indexed mail"),
+                        empty=tr("No sent mail indexed."), faces=True),
+                _ranked(mailstats.top(totals.recipient_domains, few),
+                        title=tr("Top recipient domains"), unit="messages",
+                        sub=tr("All indexed mail"), empty=tr("No sent mail indexed."),
+                        faces=True),
+            ]
+        if written:
+            blocks.append(("recipients", tr("Recipients"), _block(
+                "recipients", tr("Recipients"), _panels(*(_panel(item) for item in written)),
+                name="send",
             )))
 
     if totals is not None:
@@ -4007,6 +4103,14 @@ def _growth_chart(days: dict[int, int] | None, now: float, *, title: str, waitin
     return _empty_chart(title, tr("No message yet.") if days is not None else waiting, sub)
 
 
+def _box_address(box: dict[str, Any], current: str) -> tuple[str, dict[str, str]]:
+    """Where the page of a mailbox is: its path and its query string."""
+    if current == "admin":
+        return f"/admin/mailboxes/{box['account_id']}", {}
+    return "/mailboxes/stats", {"connection_id": box["connection_id"],
+                                "account_id": box["account_id"]}
+
+
 def admin_mailbox_page(
     email: str, box: dict[str, Any], *, owner_id: str, now: float, zone: str
 ) -> str:
@@ -4103,6 +4207,9 @@ def mailbox_stats_page(
         people=bool(box.get("people")), zone=zone, curve=curve, index=index,
         senders=box.get("indexed_senders") if index else None,
         totals=box.get("indexed_totals") if index else None, state=reading,
+        received=box.get("received") if index else None,
+        period_form=received_period_form(*_box_address(box, current),
+                                         box.get("received_key", "30d")) if index else "",
     )
     if index is None and box["indexed"]:
         index_note = _notice(tr("The index has not read this mailbox yet."), "info")

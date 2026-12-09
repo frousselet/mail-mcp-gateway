@@ -201,6 +201,12 @@ class Namer:
         self.named = 0  # groups named since the gateway started
         self.busy_seconds = 0.0
         self.last_seconds_per_group = 0.0
+        # What the admin page shows: the batch under way, then the last one.
+        self.running_since = 0.0  # when the batch under way started, 0: none
+        self.running_groups = 0
+        self.last_finished_at = 0.0
+        self.last_groups = 0
+        self.last_seconds = 0.0
         self._one_at_a_time = threading.Lock()  # one model in memory, whoever asks
 
     @property
@@ -232,6 +238,7 @@ class Namer:
     def _run(self, request: str, groups: int) -> list[str]:
         assert self.info is not None
         started = time.monotonic()
+        self.running_since, self.running_groups = time.time(), groups
         try:
             done = subprocess.run(
                 [sys.executable, "-m", "mail_mcp.namer", "--serve", str(self.directory),
@@ -248,7 +255,10 @@ class Namer:
             self._fail(f"the language model could not start: {e}", for_good=False)
             raise NamerError(self.problem) from e
         finally:
-            self.busy_seconds += time.monotonic() - started
+            took = time.monotonic() - started
+            self.busy_seconds += took
+            self.last_finished_at, self.last_groups, self.last_seconds = time.time(), groups, took
+            self.running_since, self.running_groups = 0.0, 0
         if done.returncode != 0:
             reason, for_good = _exit_reason(done.returncode)
             self._fail(reason, for_good=for_good)

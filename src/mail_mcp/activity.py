@@ -27,6 +27,7 @@ import logging
 import os
 import secrets
 import time
+from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -915,6 +916,16 @@ def timeline(entries: list[ActivityEntry], period: Period) -> tuple[str, list[Bu
     The unit keeps the chart between about 7 and 60 columns. Returns
     ``(unit, buckets)``, oldest first, in the server's time zone.
     """
+    return columns(((entry.ts, entry.status == "ok") for entry in entries), period)
+
+
+def columns(
+    stamps: Iterable[tuple[float, bool]], period: Period, *, years: bool = False
+) -> tuple[str, list[Bucket]]:
+    """Moments over the period in columns of an hour, a day, a week or a
+    month, as :func:`timeline` draws calls: ``(time, ok)``, ``ok`` False
+    counting apart (a failure, a spam). ``years``: a period of more than
+    five years goes in columns of a year."""
     import datetime as _dt
 
     start = _dt.datetime.fromtimestamp(period.start)
@@ -930,6 +941,9 @@ def timeline(entries: list[ActivityEntry], period: Period) -> tuple[str, list[Bu
         unit = "week"
         first = start.replace(hour=0, minute=0, second=0, microsecond=0)
         first -= _dt.timedelta(days=first.weekday())
+    elif years and days > 5 * 366:
+        unit = "year"
+        first = start.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
     else:
         unit = "month"
         first = start.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -941,6 +955,8 @@ def timeline(entries: list[ActivityEntry], period: Period) -> tuple[str, list[Bu
             return moment + _dt.timedelta(days=1)
         if unit == "week":
             return moment + _dt.timedelta(days=7)
+        if unit == "year":
+            return moment.replace(year=moment.year + 1)
         return (moment.replace(day=28) + _dt.timedelta(days=4)).replace(day=1)
 
     def names(moment: _dt.datetime) -> tuple[str, str]:
@@ -950,6 +966,8 @@ def timeline(entries: list[ActivityEntry], period: Period) -> tuple[str, list[Bu
             return moment.strftime("%d"), moment.date().isoformat()
         if unit == "week":
             return moment.strftime("%d/%m"), tr("Week of {date}", date=moment.date().isoformat())
+        if unit == "year":
+            return moment.strftime("%Y"), moment.strftime("%Y")
         return short_month(moment.month), moment.strftime("%Y-%m")
 
     edges: list[_dt.datetime] = []
@@ -958,17 +976,17 @@ def timeline(entries: list[ActivityEntry], period: Period) -> tuple[str, list[Bu
         edges.append(moment)
         moment = step(moment)
     buckets = [Bucket(*names(edge)) for edge in edges]
-    stamps = [edge.timestamp() for edge in edges]
+    edges_ts = [edge.timestamp() for edge in edges]
 
     import bisect
 
-    for entry in entries:
-        if not period.start <= entry.ts < period.end:
+    for moment_ts, ok in stamps:
+        if not period.start <= moment_ts < period.end:
             continue
-        position = bisect.bisect_right(stamps, entry.ts) - 1
+        position = bisect.bisect_right(edges_ts, moment_ts) - 1
         if position < 0:
             continue
-        if entry.status == "ok":
+        if ok:
             buckets[position].ok += 1
         else:
             buckets[position].failed += 1

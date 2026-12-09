@@ -1165,6 +1165,7 @@ details.tile.fold[open] > summary { margin-bottom: var(--s4); }
 .period-bar .dates .i { width: 1rem; height: 1rem; }
 .period-bar:has(input[name="period"][value="custom"]:not(:checked)) .dates { display: none; }
 .period-bar.auto:has(input[name="period"][value="custom"]:not(:checked)) button[type="submit"] { display: none; }
+.period-bar.auto:not(:has(input[value="custom"])) button[type="submit"] { display: none; }
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s4); }
 .filter-bar select { width: auto; flex: 1 1 9rem; min-height: 2.25rem; padding-top: .3rem; padding-bottom: .3rem; font-size: var(--t-sm); }
 .filter-bar .limit { display: inline-flex; align-items: center; gap: var(--s1); margin: 0; color: var(--ink-3); }
@@ -2064,7 +2065,8 @@ function liveLog() {
   follow();
 }
 
-// The period of the activity page: a preset shows at once, dates pick "Dates".
+// A period (the activity page, the chart of the mail received): a preset
+// shows at once, dates pick "Dates".
 function periodBar() {
   for (const form of document.querySelectorAll('form[data-auto]')) {
     form.classList.add('auto');
@@ -2075,7 +2077,7 @@ function periodBar() {
         if (custom) custom.checked = true;
         return;
       }
-      if (target.name === 'period' && target.value !== 'custom') form.requestSubmit();
+      if (target.type === 'radio' && target.value !== 'custom') form.requestSubmit();
     });
   }
 }

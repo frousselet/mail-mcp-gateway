@@ -853,9 +853,7 @@
  "Top senders": "Người gửi nhiều nhất",
  "No mail received in 30 days.": "Không nhận được thư nào trong 30 ngày.",
  "Top sender domains": "Tên miền gửi nhiều nhất",
- "People you write to": "Người bạn viết thư cho",
  "No mail sent in 30 days.": "Không gửi thư nào trong 30 ngày.",
- "Domains you write to": "Tên miền bạn viết thư cho",
  "Files received": "Tệp đã nhận",
  "None in 30 days.": "Không có trong 30 ngày.",
  "Files sent": "Tệp đã gửi",
@@ -1093,5 +1091,22 @@
  "Not kept: {what}.": "Không lưu: {what}.",
  "Back to the calls": "Quay lại các lệnh gọi",
  "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "Nhật ký lưu mỗi lệnh gọi và {count} ký tự đầu của phản hồi, đã mã hóa. Không bao giờ lưu tệp đính kèm hay mật khẩu.",
- "Sending is off for this connector.": "Trình kết nối này đã tắt gửi."
+ "Sending is off for this connector.": "Trình kết nối này đã tắt gửi.",
+ "Idle": "Đang nghỉ",
+ "theme naming": "đặt tên chủ đề",
+ "{count} theme to name": {
+  "other": "{count} chủ đề cần đặt tên"
+ },
+ "naming for {took}, at low priority": "đang đặt tên được {took}, ưu tiên thấp",
+ "last naming: {count} theme in {took}": {
+  "other": "lần đặt tên gần nhất: {count} chủ đề trong {took}"
+ },
+ "Recipients": "Người nhận",
+ "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "Chủ đề: một mô hình ngôn ngữ đặt tên cho các chủ đề của trang chủ, tách khỏi chỉ mục và với mức ưu tiên thấp, trên {threads} luồng.",
+ "Top recipients": "Người nhận nhiều nhất",
+ "Top recipient domains": "Tên miền nhận nhiều nhất",
+ "Mail received per hour": "Thư nhận mỗi giờ",
+ "Mail received per week": "Thư nhận mỗi tuần",
+ "No mail arrived in this period.": "Không có thư nào đến trong khoảng thời gian này.",
+ "Spam: only what Junk still holds. Servers empty it after a while.": "Thư rác: chỉ những thư còn trong thư mục Thư rác. Máy chủ sẽ xóa sau một thời gian."
 }

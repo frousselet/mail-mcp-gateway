@@ -893,9 +893,7 @@
  "Top senders": "Principaux expéditeurs",
  "No mail received in 30 days.": "Aucun courrier reçu en 30 jours.",
  "Top sender domains": "Principaux domaines d'expéditeurs",
- "People you write to": "Personnes à qui vous écrivez",
  "No mail sent in 30 days.": "Aucun courrier envoyé en 30 jours.",
- "Domains you write to": "Domaines auxquels vous écrivez",
  "Files received": "Fichiers reçus",
  "None in 30 days.": "Aucun en 30 jours.",
  "Files sent": "Fichiers envoyés",
@@ -1148,5 +1146,24 @@
  "Not kept: {what}.": "Non conservé : {what}.",
  "Back to the calls": "Retour aux appels",
  "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "Le journal conserve chaque appel et les {count} premiers caractères de sa réponse, chiffrés. Jamais les pièces jointes ni les mots de passe.",
- "Sending is off for this connector.": "L'envoi est coupé pour ce connecteur."
+ "Sending is off for this connector.": "L'envoi est coupé pour ce connecteur.",
+ "Idle": "Au repos",
+ "theme naming": "nommage des thèmes",
+ "{count} theme to name": {
+  "one": "{count} thème à nommer",
+  "other": "{count} thèmes à nommer"
+ },
+ "naming for {took}, at low priority": "en cours depuis {took}, en priorité basse",
+ "last naming: {count} theme in {took}": {
+  "one": "dernier nommage : {count} thème en {took}",
+  "other": "dernier nommage : {count} thèmes en {took}"
+ },
+ "Recipients": "Destinataires",
+ "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "Thèmes : un modèle de langue nomme les thèmes de l'accueil, à part de l'index et en priorité basse, sur {threads} fils.",
+ "Top recipients": "Principaux destinataires",
+ "Top recipient domains": "Principaux domaines de destinataires",
+ "Mail received per hour": "Courrier reçu par heure",
+ "Mail received per week": "Courrier reçu par semaine",
+ "No mail arrived in this period.": "Aucun courrier reçu sur cette période.",
+ "Spam: only what Junk still holds. Servers empty it after a while.": "Spam : seulement ce que le dossier Indésirables contient encore. Les serveurs le vident au bout d'un moment."
 }

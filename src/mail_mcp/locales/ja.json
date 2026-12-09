@@ -853,9 +853,7 @@
  "Top senders": "主な差出人",
  "No mail received in 30 days.": "30 日間に受信したメールはありません。",
  "Top sender domains": "主な差出人ドメイン",
- "People you write to": "よく送る相手",
  "No mail sent in 30 days.": "30 日間に送信したメールはありません。",
- "Domains you write to": "よく送るドメイン",
  "Files received": "受信したファイル",
  "None in 30 days.": "30 日間にファイルはありません。",
  "Files sent": "送信したファイル",
@@ -1093,5 +1091,22 @@
  "Not kept: {what}.": "保存されていません：{what}。",
  "Back to the calls": "呼び出し一覧に戻る",
  "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "ログには各呼び出しと、その応答の先頭 {count} 文字を暗号化して保存します。添付ファイルとパスワードは保存しません。",
- "Sending is off for this connector.": "このコネクタは送信オフです。"
+ "Sending is off for this connector.": "このコネクタは送信オフです。",
+ "Idle": "待機中",
+ "theme naming": "テーマの命名",
+ "{count} theme to name": {
+  "other": "命名待ちのテーマ {count} 件"
+ },
+ "naming for {took}, at low priority": "命名中（{took} 経過、低優先度）",
+ "last naming: {count} theme in {took}": {
+  "other": "前回の命名：{count} 件を {took} で"
+ },
+ "Recipients": "宛先",
+ "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "テーマ：言語モデルがホームページのテーマに名前を付けます。インデックスとは別に、低優先度で {threads} スレッドを使います。",
+ "Top recipients": "主な宛先",
+ "Top recipient domains": "主な宛先ドメイン",
+ "Mail received per hour": "1 時間あたりの受信メール",
+ "Mail received per week": "週ごとの受信メール",
+ "No mail arrived in this period.": "この期間に届いたメールはありません。",
+ "Spam: only what Junk still holds. Servers empty it after a while.": "スパム：迷惑メールフォルダーに残っている分だけです。サーバーはしばらくすると空にします。"
 }
