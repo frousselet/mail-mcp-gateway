@@ -84,6 +84,7 @@ from mail_mcp import (
     discovery,
     growth,
     health,
+    i18n,
     mailstats,
     server,
     smtp_client,
@@ -97,6 +98,7 @@ from mail_mcp.calendars import CalendarAccount, CalendarConfigError
 from mail_mcp.carddav_client import CardDavClient, CardDavError
 from mail_mcp.config import public_url
 from mail_mcp.contacts import ContactsAccount, ContactsConfigError
+from mail_mcp.i18n import N_, num, tr, trn
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
 from mail_mcp.sieve import SieveClient, SieveError
@@ -165,21 +167,28 @@ def _index_view(account: MailAccount) -> str:
     if not account.index or server.INDEX is None:
         return ""
     if not server.INDEX.available:
-        return f"Full-text index unavailable: {server.INDEX.problem}."
+        return tr("Full-text index unavailable: {problem}.", problem=server.INDEX.problem)
     status = server.INDEX.status(account.account_id)
     if status is None:
-        return "Full-text index: waiting for its first round."
-    files = (" with attachments and OCR" if account.index_ocr else " with attachments") \
-        if account.index_attachments else ""
-    text = f"Full-text index{files}: "
-    text += f"{status['messages']:,} messages"
+        return tr("Full-text index: waiting for its first round.")
+    if not account.index_attachments:
+        text = trn("Full-text index: {count} message", "Full-text index: {count} messages",
+                   status["messages"])
+    elif account.index_ocr:
+        text = trn("Full-text index with attachments and OCR: {count} message",
+                   "Full-text index with attachments and OCR: {count} messages",
+                   status["messages"])
+    else:
+        text = trn("Full-text index with attachments: {count} message",
+                   "Full-text index with attachments: {count} messages", status["messages"])
     if status["backlog"]:
-        text += f", {status['backlog']:,} still to read"
+        text += ", " + tr("{count} still to read", count=num(status["backlog"]))
     if status["synced_at"]:
-        text += f", updated {activity.humanise_age(status['synced_at'], time.time())}"
+        text += ", " + tr("updated {age}",
+                          age=activity.humanise_age(status["synced_at"], time.time()))
     text += _pace_view(account)
     if status["error"]:
-        text += f". Last round failed: {status['error']}"
+        text += ". " + tr("Last round failed: {error}", error=status["error"])
     return text + "." + _files_view(account) + _meaning_view(account)
 
 
@@ -190,14 +199,15 @@ def _files_view(account: MailAccount) -> str:
     figures = server.INDEX.file_figures(account.account_id)
     if not figures["counted"]:
         return ""
-    text = f" Attached files: {figures['files']:,} read, {figures['failed']:,} failed"
+    text = " " + tr("Attached files: {read} read, {failed} failed",
+                    read=num(figures["files"]), failed=num(figures["failed"]))
     if account.index_ocr:
-        text += (
-            f"; OCR: {figures['ocr']:,} pictures and scans with text, "
-            f"{figures['ocr_blank']:,} without, {figures['ocr_failed']:,} failed"
-        )
+        text += "; " + tr("OCR: {text} pictures and scans with text, {blank} without, "
+                          "{failed} failed", text=num(figures["ocr"]),
+                          blank=num(figures["ocr_blank"]), failed=num(figures["ocr_failed"]))
     if figures["counted"] < figures["readable"]:
-        text += f" (counted on {figures['counted']:,} of {figures['readable']:,} messages)"
+        text += " " + tr("(counted on {done} of {total} messages)",
+                         done=num(figures["counted"]), total=num(figures["readable"]))
     return text + "."
 
 
@@ -207,13 +217,17 @@ def _meaning_view(account: MailAccount) -> str:
         return ""
     embedder = server.SEMANTIC.embedder
     if not embedder.available:
-        return f" Search by meaning stopped: {embedder.problem or 'no model'}."
+        return " " + tr("Search by meaning stopped: {problem}.",
+                        problem=embedder.problem or tr("no model"))
     done, total = server.INDEX.vector_status(account.account_id)
     if not total:
         return ""
     if done >= total:
-        return f" Search by meaning: all {total:,} messages."
-    return f" Search by meaning: {done:,} of {total:,} messages, newest first."
+        return " " + trn("Search by meaning: all {count} message.",
+                         "Search by meaning: all {count} messages.", total)
+    return " " + trn("Search by meaning: {done} of {count} message, newest first.",
+                     "Search by meaning: {done} of {count} messages, newest first.", total,
+                     done=num(done))
 
 
 def _recalendar() -> None:
@@ -228,25 +242,29 @@ def _calendar_index_view(calendar: CalendarAccount) -> str:
     if not calendar.index or index is None:
         return ""
     if not index.available:
-        return f"Index unavailable: {index.problem}."
+        return tr("Index unavailable: {problem}.", problem=index.problem)
     status = index.status(calendar.account_id)
     if status is None:
-        return "Index: waiting for its first round."
-    text = f"Index: {status['events']:,} events and {status['tasks']:,} tasks"
+        return tr("Index: waiting for its first round.")
+    text = tr("Index: {events} and {tasks}",
+              events=trn("{count} event", "{count} events", status["events"]),
+              tasks=trn("{count} task", "{count} tasks", status["tasks"]))
     if status["synced_at"]:
-        text += f", read {activity.humanise_age(status['synced_at'], time.time())}"
+        text += ", " + tr("read {age}", age=activity.humanise_age(status["synced_at"], time.time()))
     if status["error"]:
-        text += f". Last round failed: {status['error']}"
+        text += ". " + tr("Last round failed: {error}", error=status["error"])
     text += "."
     if calendar.index_semantic and server.SEMANTIC is not None:
         embedder = server.SEMANTIC.embedder
         done, total = index.vector_status(calendar.account_id)
         if not embedder.available:
-            text += f" Search by meaning stopped: {embedder.problem or 'no model'}."
+            text += " " + tr("Search by meaning stopped: {problem}.",
+                             problem=embedder.problem or tr("no model"))
         elif total and done >= total:
-            text += f" Search by meaning: all {total:,}."
+            text += " " + tr("Search by meaning: all {count}.", count=num(total))
         elif total:
-            text += f" Search by meaning: {done:,} of {total:,}."
+            text += " " + tr("Search by meaning: {done} of {count}.", done=num(done),
+                             count=num(total))
     return text
 
 
@@ -257,8 +275,8 @@ def _pace_view(account: MailAccount) -> str:
     minutes = max(1, round(server.INDEXER.cadence(account) / 60))
     watch = server.WATCHER.state(account.account_id) if server.WATCHER is not None else None
     if watch is not None and watch.mode == "idle":
-        return f", inbox at once, other folders every {minutes} min"
-    return f", checked every {minutes} min"
+        return ", " + tr("inbox at once, other folders every {minutes} min", minutes=num(minutes))
+    return ", " + tr("checked every {minutes} min", minutes=num(minutes))
 
 
 def _base_url(request: Request) -> str:
@@ -313,27 +331,41 @@ class BrowserGuard:
         ui.IS_ADMIN.set(False)  # until _uid says otherwise for this request
         path = scope.get("path", "")
         machine = path.startswith(_MACHINE_PATHS)
+        # The browser's language until _uid finds the person's own setting.
+        # What an agent reads stays in English.
+        i18n.LANGUAGE.set(
+            i18n.DEFAULT if machine else i18n.choose(None, _header(scope, b"accept-language"))
+        )
         if scope["method"] in ("POST", "PUT", "PATCH", "DELETE") and not machine:
-            problem = self._problem(Request(scope))
+            problem, values = self._problem(Request(scope))
             if problem:
-                logger.warning("Refused %s %s: %s", scope["method"], path, problem)
-                response = HTMLResponse(ui.expired_page(problem), status_code=403)
+                logger.warning("Refused %s %s: %s", scope["method"], path,
+                               problem.format(**values))
+                response = HTMLResponse(ui.expired_page(tr(problem, **values)), status_code=403)
                 await response(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
     @staticmethod
-    def _problem(request: Request) -> str:
+    def _problem(request: Request) -> tuple[str, dict[str, str]]:
+        """Why the request is refused, in English with its values apart; "" when it is not."""
         site = request.headers.get("sec-fetch-site", "")
         if site and site not in ("same-origin", "none"):
-            return f"the request came from another site ({site})"
+            return N_("the request came from another site ({site})"), {"site": site}
         origin = request.headers.get("origin", "")
         if origin and origin != "null" and origin.rstrip("/") != _base_url(request):
-            return "the request came from another origin"
+            return N_("the request came from another origin"), {}
         content_type = request.headers.get("content-type", "").split(";")[0].strip()
         if content_type and content_type.lower() not in _BODY_TYPES:
-            return f"unexpected body type {content_type}"
-        return ""
+            return N_("unexpected body type {type}"), {"type": content_type}
+        return "", {}
+
+
+def _header(scope, name: bytes) -> str:
+    for key, value in scope.get("headers") or []:
+        if key == name:
+            return value.decode("latin-1")
+    return ""
 
 
 async def _form(request: Request):
@@ -350,7 +382,7 @@ async def _form(request: Request):
 
 
 def _expired() -> HTMLResponse:
-    return HTMLResponse(ui.expired_page("the form was out of date"), status_code=403)
+    return HTMLResponse(ui.expired_page(tr("the form was out of date")), status_code=403)
 
 
 def _uid(request: Request) -> str | None:
@@ -374,6 +406,9 @@ def _uid(request: Request) -> str | None:
             request.session["email"] = user["email"]
         # The masthead shows the Admin link to administrators only.
         ui.IS_ADMIN.set(store.is_admin(uid))
+        # The pages speak the language the person chose, else their browser's.
+        if user.get("language") in i18n.LANGUAGES:
+            i18n.LANGUAGE.set(user["language"])
     return uid
 
 
@@ -448,22 +483,29 @@ def _connection_view(
 
 
 NOTICES = {
-    "mailbox_added": "Mailbox added. The agent can use it right away.",
-    "calendar_added": "Calendar added. The agent can use it right away.",
-    "mailbox_removed": "Mailbox removed from that connector.",
-    "calendar_removed": "Calendar removed from that connector.",
-    "contacts_added": "Address book added. The agent can search it right away.",
-    "contacts_updated": "Address book settings saved.",
-    "contacts_removed": "Address book removed from that connector.",
-    "connector_deleted": "Connector deleted. Any agent using it has lost access.",
-    "connector_renamed": "Connector renamed. The agent keeps its access.",
-    "default_changed": "Default account changed.",
-    "sending_allowed": "This connector may now send mail, within each mailbox's limits.",
-    "sending_stopped": "This connector may no longer send mail. Drafts still work.",
-    "mailbox_updated": "Mailbox updated. The agent uses the new settings from its next call.",
-    "calendar_updated": "Calendar updated. The agent uses the new settings from its next call.",
-    "passkey_removed": "Passkey removed.",
+    "mailbox_added": N_("Mailbox added. The agent can use it right away."),
+    "calendar_added": N_("Calendar added. The agent can use it right away."),
+    "mailbox_removed": N_("Mailbox removed from that connector."),
+    "calendar_removed": N_("Calendar removed from that connector."),
+    "contacts_added": N_("Address book added. The agent can search it right away."),
+    "contacts_updated": N_("Address book settings saved."),
+    "contacts_removed": N_("Address book removed from that connector."),
+    "connector_deleted": N_("Connector deleted. Any agent using it has lost access."),
+    "connector_renamed": N_("Connector renamed. The agent keeps its access."),
+    "default_changed": N_("Default account changed."),
+    "sending_allowed": N_("This connector may now send mail, within each mailbox's limits."),
+    "sending_stopped": N_("This connector may no longer send mail. Drafts still work."),
+    "mailbox_updated": N_("Mailbox updated. The agent uses the new settings from its next call."),
+    "calendar_updated": N_("Calendar updated. The agent uses the new settings from its next call."),
+    "passkey_removed": N_("Passkey removed."),
+    "language_saved": N_("Language saved."),
 }
+
+
+def _notice_text(key: str, table: dict[str, str] | None = None) -> str:
+    """The message a redirect asked for, in the language of the page."""
+    text = (NOTICES if table is None else table).get(key, "")
+    return tr(text) if text else ""
 
 
 async def _views(request: Request):
@@ -487,7 +529,7 @@ async def _dashboard(request: Request, error: str = "", notice: str = "") -> HTM
     """The connectors page (named for what it used to be: the home page)."""
     email, connections, _ = await _views(request)
     if not notice:
-        notice = NOTICES.get(request.query_params.get("notice", ""), "")
+        notice = _notice_text(request.query_params.get("notice", ""))
     return HTMLResponse(
         ui.connectors_page(
             email,
@@ -565,10 +607,10 @@ def _invite_check(source: str, supplied: str) -> str:
     return "invalid"
 
 
-INVITE_LOCKED = "Too many wrong invite codes. Wait 15 minutes, then try again."
+INVITE_LOCKED = N_("Too many wrong invite codes. Wait 15 minutes, then try again.")
 SIGNUP_CLOSED = (
-    "Sign-up is closed: this gateway does not take new accounts. Sign in "
-    "with your passkey, or ask its administrator for an invitation link."
+    N_("Sign-up is closed: this gateway does not take new accounts. Sign in "
+    "with your passkey, or ask its administrator for an invitation link.")
 )
 
 
@@ -596,8 +638,8 @@ async def register_get(request: Request) -> Response:
 
 
 INVITE_GONE = (
-    "This invitation link no longer works: it was used already, it expired, or "
-    "a newer one replaced it. Ask an administrator for a new one."
+    N_("This invitation link no longer works: it was used already, it expired, or "
+    "a newer one replaced it. Ask an administrator for a new one.")
 )
 
 
@@ -608,7 +650,7 @@ async def invite_get(request: Request) -> Response:
     token = request.path_params["token"]
     user_id = store.user_for_invite(token) if store else None
     if user_id is None:
-        return HTMLResponse(ui.invite_gone_page(INVITE_GONE), status_code=404)
+        return HTMLResponse(ui.invite_gone_page(tr(INVITE_GONE)), status_code=404)
     return HTMLResponse(
         ui.register_page(invited_email=store.get_user(user_id)["email"], invite=token)
     )
@@ -618,7 +660,7 @@ async def invite_get(request: Request) -> Response:
 async def register_begin(request: Request) -> JSONResponse:
     store = _store()
     if store is None:
-        return JSONResponse({"error": "server misconfigured"}, status_code=500)
+        return JSONResponse({"error": tr("server misconfigured")}, status_code=500)
     body = await request.json()
 
     invite = str(body.get("invite", ""))
@@ -627,7 +669,7 @@ async def register_begin(request: Request) -> JSONResponse:
         # in place of open sign-up and the invite code.
         invited = store.user_for_invite(invite)
         if invited is None:
-            return JSONResponse({"error": INVITE_GONE}, status_code=403)
+            return JSONResponse({"error": tr(INVITE_GONE)}, status_code=403)
         email = store.get_user(invited)["email"]
         request.session["wa_reg_invite"] = invite
         return _registration_options(request, store, email, invited)
@@ -635,17 +677,17 @@ async def register_begin(request: Request) -> JSONResponse:
 
     uid = _uid(request)
     if uid is None and not _signup_open(store):
-        return JSONResponse({"error": SIGNUP_CLOSED}, status_code=403)
+        return JSONResponse({"error": tr(SIGNUP_CLOSED)}, status_code=403)
 
     problem = _invite_check(_client_source(request), str(body.get("code", "")))
     if problem == "locked":
-        return JSONResponse({"error": INVITE_LOCKED}, status_code=429)
+        return JSONResponse({"error": tr(INVITE_LOCKED)}, status_code=429)
     if problem:
-        return JSONResponse({"error": "invalid invite code"}, status_code=403)
+        return JSONResponse({"error": tr("invalid invite code")}, status_code=403)
 
     email = str(body.get("email", "")).strip() or request.session.get("email", "")
     if not email:
-        return JSONResponse({"error": "email required"}, status_code=400)
+        return JSONResponse({"error": tr("email required")}, status_code=400)
 
     existing = store.find_user_by_email(email)
     if uid is None and existing is not None:
@@ -655,8 +697,8 @@ async def register_begin(request: Request) -> JSONResponse:
         # one already, so it happens while signed in, never here.
         return JSONResponse(
             {
-                "error": "An account already exists for this email. Sign in with "
-                "your passkey, then add another one from the Passkeys page."
+                "error": tr("An account already exists for this email. Sign in with "
+                "your passkey, then add another one from the Passkeys page.")
             },
             status_code=409,
         )
@@ -694,19 +736,19 @@ def _registration_options(request: Request, store, email: str, owner: str | None
 async def register_complete(request: Request) -> JSONResponse:
     store = _store()
     if store is None:
-        return JSONResponse({"error": "server misconfigured"}, status_code=500)
+        return JSONResponse({"error": tr("server misconfigured")}, status_code=500)
     challenge = request.session.pop("wa_challenge", None)
     email = request.session.pop("wa_reg_email", None)
     if not challenge or not email:
-        return JSONResponse({"error": "no registration in progress"}, status_code=400)
+        return JSONResponse({"error": tr("no registration in progress")}, status_code=400)
 
     invite = request.session.pop("wa_reg_invite", None)
     invited = store.user_for_invite(invite) if invite else None
     if invite and invited is None:
-        return JSONResponse({"error": INVITE_GONE}, status_code=403)
+        return JSONResponse({"error": tr(INVITE_GONE)}, status_code=403)
     if not invited and _uid(request) is None and not _signup_open(store):
         # Begun while sign-up was open, finished after the owner signed up.
-        return JSONResponse({"error": SIGNUP_CLOSED}, status_code=403)
+        return JSONResponse({"error": tr(SIGNUP_CLOSED)}, status_code=403)
 
     body = await request.json()
     try:
@@ -721,7 +763,7 @@ async def register_complete(request: Request) -> JSONResponse:
         )
     except Exception as e:
         logger.warning("Passkey registration failed: %s", e)
-        return JSONResponse({"error": "verification failed"}, status_code=400)
+        return JSONResponse({"error": tr("verification failed")}, status_code=400)
 
     # An invitation gives its account its passkey; a new passkey while signed
     # in adds a credential; otherwise it creates an account.
@@ -757,7 +799,7 @@ async def login_get(request: Request) -> Response:
 async def login_begin(request: Request) -> JSONResponse:
     store = _store()
     if store is None or not store.has_user():
-        return JSONResponse({"error": "no accounts yet"}, status_code=400)
+        return JSONResponse({"error": tr("no accounts yet")}, status_code=400)
     # Usernameless: let the authenticator offer any resident passkey for this RP.
     options = generate_authentication_options(
         rp_id=_rp_id(request),
@@ -771,15 +813,15 @@ async def login_begin(request: Request) -> JSONResponse:
 async def login_complete(request: Request) -> JSONResponse:
     store = _store()
     if store is None:
-        return JSONResponse({"error": "server misconfigured"}, status_code=500)
+        return JSONResponse({"error": tr("server misconfigured")}, status_code=500)
     challenge = request.session.pop("wa_challenge", None)
     if not challenge:
-        return JSONResponse({"error": "no login in progress"}, status_code=400)
+        return JSONResponse({"error": tr("no login in progress")}, status_code=400)
 
     credential = (await request.json())["credential"]
     record = store.get_credential(credential.get("id", ""))
     if record is None:
-        return JSONResponse({"error": "unknown passkey"}, status_code=400)
+        return JSONResponse({"error": tr("unknown passkey")}, status_code=400)
     try:
         verification = verify_authentication_response(
             credential=credential,
@@ -792,7 +834,7 @@ async def login_complete(request: Request) -> JSONResponse:
         )
     except Exception as e:
         logger.warning("Passkey login failed: %s", e)
-        return JSONResponse({"error": "verification failed"}, status_code=400)
+        return JSONResponse({"error": tr("verification failed")}, status_code=400)
 
     await store.update_sign_count(credential["id"], verification.new_sign_count)
     user = store.get_user(record["user_id"])
@@ -823,13 +865,32 @@ async def account(request: Request) -> Response:
         }
         for record in (store.list_credentials(uid) if store else [])
     ]
+    user = store.get_user(uid) if store else None
     return HTMLResponse(
         ui.account_page(
             request.session.get("email", ""),
             credentials,
             open_registration=_signup_open_to_anyone(_store()),
+            language=(user or {}).get("language", ""),
+            notice=_notice_text(request.query_params.get("notice", "")),
         )
     )
+
+
+@mcp.custom_route("/account/language", methods=["POST"])
+async def account_language(request: Request) -> Response:
+    """The language of the pages: one of them, or the browser's."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    choice = str(form.get("language", ""))
+    if store is not None and (choice in i18n.LANGUAGES or choice == i18n.AUTOMATIC):
+        await store.set_user_language(uid, None if choice == i18n.AUTOMATIC else choice)
+    return _redirect("/account", "language_saved")
 
 
 @mcp.custom_route("/account/passkeys/delete", methods=["POST"])
@@ -892,7 +953,7 @@ async def home(request: Request) -> Response:
             overview=overview,
             now=time.time(),
             open_registration=_signup_open_to_anyone(_store()),
-            notice=NOTICES.get(request.query_params.get("notice", ""), ""),
+            notice=_notice_text(request.query_params.get("notice", "")),
             figures=_personal_figures(_uid(request) or ""),
             services=_health_view(_uid(request) or ""),
             zone=_zone(),
@@ -914,7 +975,7 @@ async def themes_form(request: Request) -> Response:
         request.session.get("email", ""),
         themes.DEFAULT_LIST if custom is None else custom,
         custom=custom is not None,
-        notice="Themes saved. The cloud follows in a minute or two."
+        notice=tr("Themes saved. The cloud follows in a minute or two.")
         if request.query_params.get("notice") == "themes_saved" else "",
     ))
 
@@ -939,7 +1000,7 @@ async def themes_save(request: Request) -> Response:
 
 
 def _zone() -> str:
-    return time.strftime("%Z") or "the server's time zone"
+    return time.strftime("%Z") or tr("the server's time zone")
 
 
 def _personal_figures(uid: str) -> dict[str, Any]:
@@ -1047,7 +1108,7 @@ async def stats_pending(request: Request) -> JSONResponse:
     """How many of your mailboxes and calendars are still being read."""
     uid = _uid(request)
     if not uid:
-        return JSONResponse({"error": "not signed in"}, status_code=401)
+        return JSONResponse({"error": tr("not signed in")}, status_code=401)
     connections = _store().list_connections(owner_id=uid)
     pending = sum(
         1 for connection in connections for account in connection.accounts
@@ -1086,7 +1147,7 @@ async def connection_new(request: Request) -> Response:
         return RedirectResponse("/login", status_code=303)
     store = _store()
     if store is None:
-        return HTMLResponse(ui.page("Server misconfigured."), status_code=500)
+        return HTMLResponse(ui.page(tr("Server misconfigured.")), status_code=500)
 
     form = await _form(request)
     if form is None:
@@ -1097,7 +1158,7 @@ async def connection_new(request: Request) -> Response:
     if not label:
         return HTMLResponse(
             ui.new_connector_page(
-                request.session.get("email", ""), error="Give the connector a name."
+                request.session.get("email", ""), error=tr("Give the connector a name.")
             ),
             status_code=400,
         )
@@ -1123,7 +1184,7 @@ async def connection_rename_form(request: Request) -> Response:
         return RedirectResponse("/login", status_code=303)
     connection = _owned_connection(uid, request.path_params["connection_id"])
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     view = _connection_view(
         connection, _base_url(request), email=request.session.get("email", "")
     )
@@ -1141,18 +1202,18 @@ async def connection_rename(request: Request) -> Response:
         return _expired()
     connection = _owned_connection(uid, request.path_params["connection_id"])
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     label = str(form.get("label", "")).strip()
     if not label:
         view = _connection_view(
             connection, _base_url(request), email=request.session.get("email", "")
         )
         return HTMLResponse(
-            ui.rename_connector_page(view, error="Give the connector a name."),
+            ui.rename_connector_page(view, error=tr("Give the connector a name.")),
             status_code=400,
         )
     if not await _store().rename_connection(connection.connection_id, label, owner_id=uid):
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     logger.info("User %s renamed connector %s to %r", uid, connection.connection_id, label)
     return _redirect("/connectors", "connector_renamed")
 
@@ -1197,7 +1258,7 @@ async def connection_credentials(request: Request) -> Response:
     store = _store()
     connection = store.get_connection(request.path_params["connection_id"]) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     base_url = _base_url(request)
     shown = _may_see_secret(request, connection.connection_id)
     return HTMLResponse(
@@ -1216,7 +1277,7 @@ async def reauth_begin(request: Request) -> JSONResponse:
     uid = _uid(request)
     store = _store()
     if not uid or store is None:
-        return JSONResponse({"error": "sign in first"}, status_code=401)
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
     options = generate_authentication_options(
         rp_id=_rp_id(request),
         allow_credentials=[
@@ -1234,15 +1295,15 @@ async def reauth_complete(request: Request) -> JSONResponse:
     uid = _uid(request)
     store = _store()
     if not uid or store is None:
-        return JSONResponse({"error": "sign in first"}, status_code=401)
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
     challenge = request.session.pop("wa_reauth_challenge", None)
     if not challenge:
-        return JSONResponse({"error": "no confirmation in progress"}, status_code=400)
+        return JSONResponse({"error": tr("no confirmation in progress")}, status_code=400)
     credential = (await request.json()).get("credential") or {}
     record = store.get_credential(str(credential.get("id", "")))
     # Only a passkey of the person signed in counts.
     if record is None or record.get("user_id") != uid:
-        return JSONResponse({"error": "that passkey is not yours"}, status_code=400)
+        return JSONResponse({"error": tr("that passkey is not yours")}, status_code=400)
     try:
         verification = verify_authentication_response(
             credential=credential,
@@ -1255,7 +1316,7 @@ async def reauth_complete(request: Request) -> JSONResponse:
         )
     except Exception as e:
         logger.warning("Passkey confirmation failed for %s: %s", uid, e)
-        return JSONResponse({"error": "verification failed"}, status_code=400)
+        return JSONResponse({"error": tr("verification failed")}, status_code=400)
     await store.update_sign_count(credential["id"], verification.new_sign_count)
     request.session[_REAUTH_AT] = time.time()
     return JSONResponse({"ok": True})
@@ -1271,20 +1332,20 @@ async def connection_remove_confirm(request: Request) -> Response:
     connection_id = request.query_params.get("connection_id", "")
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     return HTMLResponse(
         ui.confirm_page(
-            title="Delete this connector",
-            question=f"Delete the connector {connection.label!r}?",
-            detail=(
-                f"Any agent connected through it loses access immediately. Its "
-                f"{len(connection.accounts)} mailbox(es) and "
-                f"{len(connection.calendars)} calendar(s) are detached; the mail "
-                "itself is untouched. This cannot be undone."
+            title=tr("Delete this connector"),
+            question=tr("Delete the connector {name}?", name=repr(connection.label)),
+            detail=tr(
+                "Any agent connected through it loses access immediately. Its {mailboxes} and "
+                "{calendars} are detached; the mail itself is untouched. This cannot be undone.",
+                mailboxes=trn("{count} mailbox", "{count} mailboxes", len(connection.accounts)),
+                calendars=trn("{count} calendar", "{count} calendars", len(connection.calendars)),
             ),
             action="/connections/delete",
             fields={"connection_id": connection_id},
-            confirm_label="Delete connector",
+            confirm_label=tr("Delete connector"),
             email=request.session.get("email", ""),
         )
     )
@@ -1300,7 +1361,7 @@ async def connection_delete(request: Request) -> Response:
     if form is None:
         return _expired()
     if str(form.get("confirm", "")) != "yes":
-        return await _dashboard(request, error="That delete was not confirmed.")
+        return await _dashboard(request, error=tr("That delete was not confirmed."))
     connection_id = str(form.get("connection_id", ""))
     if store and connection_id:
         existing = store.get_connection(connection_id)
@@ -1322,18 +1383,18 @@ async def connection_rotate_confirm(request: Request) -> Response:
     connection_id = request.query_params.get("connection_id", "")
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     return HTMLResponse(
         ui.confirm_page(
-            title="Issue a new secret",
-            question=f"Issue a new client secret for {connection.label!r}?",
+            title=tr("Issue a new secret"),
+            question=tr("Issue a new client secret for {name}?", name=repr(connection.label)),
             detail=(
-                "The current secret stops working at once, and the agent will "
-                "refuse to connect until you paste the new one into it."
+                tr("The current secret stops working at once, and the agent will "
+                "refuse to connect until you paste the new one into it.")
             ),
             action="/connections/rotate",
             fields={"connection_id": connection_id},
-            confirm_label="Issue a new secret",
+            confirm_label=tr("Issue a new secret"),
             email=request.session.get("email", ""),
         )
     )
@@ -1349,13 +1410,13 @@ async def connection_rotate(request: Request) -> Response:
     if form is None:
         return _expired()
     if str(form.get("confirm", "")) != "yes":
-        return await _dashboard(request, error="That rotation was not confirmed.")
+        return await _dashboard(request, error=tr("That rotation was not confirmed."))
     connection_id = str(form.get("connection_id", ""))
     if store is None or not connection_id:
         return RedirectResponse("/connectors", status_code=303)
     secret = await store.rotate_client_secret(connection_id, owner_id=uid)
     if secret is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     existing = store.get_connection(connection_id)
     if existing is not None:
         _forget(existing.client_id)
@@ -1374,7 +1435,7 @@ async def connection_detail(request: Request) -> Response:
     connection_id = request.path_params["connection_id"]
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     return HTMLResponse(
         ui.mailbox_form_page(
             _connection_view(
@@ -1457,7 +1518,7 @@ async def mailbox_add(request: Request) -> Response:
     connection_id = request.path_params["connection_id"]
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
 
     view = _connection_view(
         connection, _base_url(request), email=request.session.get("email", "")
@@ -1483,7 +1544,7 @@ async def mailbox_add(request: Request) -> Response:
         return HTMLResponse(
             ui.mailbox_form_page(
                 view,
-                error=f"{probe['message']} The mailbox was not saved.",
+                error=probe["message"] + " " + tr("The mailbox was not saved."),
                 values=typed,
                 wizard=wizard,
             ),
@@ -1493,7 +1554,7 @@ async def mailbox_add(request: Request) -> Response:
     account.settings_source = "manual"
     saved = await store.add_account(connection_id, account, owner_id=uid)
     if saved is None:
-        return await _dashboard(request, error="Could not attach that mailbox.")
+        return await _dashboard(request, error=tr("Could not attach that mailbox."))
     logger.info("User %s attached %s to %s", uid, account.address, connection_id)
     _reindex()
     if wizard:
@@ -1570,9 +1631,9 @@ async def mailbox_stats(request: Request) -> Response:
         request.query_params.get("account_id", ""),
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if box is None:
-        return await _dashboard(request, error="That mailbox is no longer there.")
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
     COUNTER.refresh([box])
     view = admin.mailbox_stats(
         box, connection, _email_of(uid),
@@ -1581,7 +1642,7 @@ async def mailbox_stats(request: Request) -> Response:
     return HTMLResponse(
         ui.mailbox_stats_page(
             _email_of(uid), view, now=time.time(),
-            zone=time.strftime("%Z") or "the server's time zone",
+            zone=time.strftime("%Z") or tr("the server's time zone"),
         )
     )
 
@@ -1598,10 +1659,10 @@ async def mailbox_filters(request: Request) -> Response:
         request.query_params.get("account_id", ""),
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if box is None:
-        return await _dashboard(request, error="That mailbox is no longer there.")
-    notice = "Rules saved. They apply to mail that arrives from now on." if (
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
+    notice = tr("Rules saved. They apply to mail that arrives from now on.") if (
         request.query_params.get("saved") == "rules"
     ) else ""
     view = await _filters_view(connection, box, rules_notice=notice)
@@ -1672,9 +1733,9 @@ async def mailbox_rules(request: Request) -> Response:
         uid, str(form.get("connection_id", "")), str(form.get("account_id", ""))
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if box is None:
-        return await _dashboard(request, error="That mailbox is no longer there.")
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
     script = str(form.get("rules", "") or "").replace("\r\n", "\n")
     email = _email_of(uid)
 
@@ -1683,17 +1744,18 @@ async def mailbox_rules(request: Request) -> Response:
         return HTMLResponse(ui.mailbox_filters_page(email, view), status_code=status)
 
     if not box.rules_on:
-        return await again(400, rules_error="Rules in the gateway are off for this mailbox.")
+        return await again(400, rules_error=tr("Rules in the gateway are off for this mailbox."))
     try:
         compiled = rulebook.compile_rules(script)
     except rulebook.RuleError as e:
-        return await again(400, rules_error=f"Not saved. {e}")
+        return await again(400, rules_error=tr("Not saved. {error}", error=str(e)))
     if str(form.get("do", "save")) == "preview":
         client = ImapClient(box)
         try:
             found = await server.WATCHER.preview(compiled, client) if server.WATCHER else []
         except ImapError as e:
-            return await again(502, rules_error=f"Could not read the inbox: {e.message}")
+            return await again(502, rules_error=tr("Could not read the inbox: {error}",
+                                                   error=e.message))
         finally:
             await client.close()
         return await again(preview=found)
@@ -1701,7 +1763,7 @@ async def mailbox_rules(request: Request) -> Response:
         connection.connection_id, box.account_id, script, owner_id=uid
     )
     if not saved:
-        return await _dashboard(request, error="That mailbox is no longer there.")
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
     logger.info("User %s changed the rules of %s", uid, box.address)
     return RedirectResponse(
         f"/mailboxes/filters?connection_id={connection.connection_id}"
@@ -1735,9 +1797,9 @@ async def mailbox_edit(request: Request) -> Response:
         request.query_params.get("account_id", ""),
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if box is None:
-        return await _dashboard(request, error="That mailbox is no longer there.")
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
     view = _connection_view(
         connection, _base_url(request), email=request.session.get("email", "")
     )
@@ -1758,9 +1820,9 @@ async def mailbox_update(request: Request) -> Response:
         uid, str(form.get("connection_id", "")), str(form.get("account_id", ""))
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if box is None:
-        return await _dashboard(request, error="That mailbox is no longer there.")
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
 
     view = _connection_view(
         connection, _base_url(request), email=request.session.get("email", "")
@@ -1788,12 +1850,12 @@ async def mailbox_update(request: Request) -> Response:
 
     probe = await _probe(account)
     if not probe["ok"]:
-        return refused(f"{probe['message']} Nothing was changed.")
+        return refused(probe["message"] + " " + tr("Nothing was changed."))
 
     account.settings_source = "manual"
     saved = await _store().update_account(connection.connection_id, account, owner_id=uid)
     if saved is None:
-        return await _dashboard(request, error="That mailbox is no longer there.")
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
     logger.info("User %s updated %s on %s", uid, account.address, connection.connection_id)
     _reindex()
     HEALTH.forget(account.account_id)
@@ -1810,21 +1872,22 @@ async def mailbox_remove_confirm(request: Request) -> Response:
     account_id = request.query_params.get("account_id", "")
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     box = next((a for a in connection.accounts if a.account_id == account_id), None)
     if box is None:
-        return await _dashboard(request, error="That mailbox is already gone.")
+        return await _dashboard(request, error=tr("That mailbox is already gone."))
     return HTMLResponse(
         ui.confirm_page(
-            title="Remove this mailbox",
-            question=f"Remove {box.address} from {connection.label!r}?",
+            title=tr("Remove this mailbox"),
+            question=tr("Remove {address} from {name}?", address=box.address,
+                        name=repr(connection.label)),
             detail=(
-                "The agent loses access to it. Nothing in the mailbox itself is "
-                "touched, and you can attach it again later."
+                tr("The agent loses access to it. Nothing in the mailbox itself is "
+                "touched, and you can attach it again later.")
             ),
             action="/mailboxes/delete",
             fields={"connection_id": connection_id, "account_id": account_id},
-            confirm_label="Remove mailbox",
+            confirm_label=tr("Remove mailbox"),
             email=request.session.get("email", ""),
         )
     )
@@ -1840,7 +1903,7 @@ async def mailbox_delete(request: Request) -> Response:
     if form is None:
         return _expired()
     if str(form.get("confirm", "")) != "yes":
-        return await _dashboard(request, error="That removal was not confirmed.")
+        return await _dashboard(request, error=tr("That removal was not confirmed."))
     connection_id = str(form.get("connection_id", ""))
     account_id = str(form.get("account_id", ""))
     if store and connection_id and account_id:
@@ -1878,7 +1941,7 @@ async def connection_sending(request: Request) -> Response:
     connection_id = request.path_params["connection_id"]
     allowed = str(form.get("allow", "")) == "1"
     if store is None or not await store.set_can_send(connection_id, allowed, owner_id=uid):
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     logger.info(
         "User %s %s sending for connector %s",
         uid,
@@ -1948,8 +2011,8 @@ def _borrow_password(
     )
     if mailbox is None or mailbox.auth != AUTH_PASSWORD:
         raise error(
-            "That mailbox is not in this connector any more, or it signs in without a "
-            "password. Type the password instead."
+            tr("That mailbox is not in this connector any more, or it signs in without a "
+            "password. Type the password instead.")
         )
     calendar.secret = mailbox.secret
 
@@ -1971,11 +2034,12 @@ async def _probe_calendar(account: CalendarAccount) -> dict[str, Any]:
     finally:
         await client.close()
 
-    names = ", ".join(c["name"] for c in report["calendars"]) or "none"
-    lists = ", ".join(c["name"] for c in report["task_lists"]) or "none"
+    names = ", ".join(c["name"] for c in report["calendars"]) or tr("none")
+    lists = ", ".join(c["name"] for c in report["task_lists"]) or tr("none")
     return {
         "ok": True,
-        "message": f"Connected. Calendars found: {names}. Task lists found: {lists}.",
+        "message": tr("Connected. Calendars found: {names}. Task lists found: {lists}.",
+                      names=names, lists=lists),
         "calendars": report["calendars"],
         "task_lists": report["task_lists"],
     }
@@ -1990,7 +2054,7 @@ async def calendar_form(request: Request) -> Response:
     connection_id = request.path_params["connection_id"]
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     return HTMLResponse(
         ui.calendar_form_page(
             _connection_view(
@@ -2009,7 +2073,7 @@ async def calendar_add(request: Request) -> Response:
     connection_id = request.path_params["connection_id"]
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
 
     view = _connection_view(
         connection, _base_url(request), email=request.session.get("email", "")
@@ -2032,7 +2096,7 @@ async def calendar_add(request: Request) -> Response:
         return HTMLResponse(
             ui.calendar_form_page(
                 view,
-                error=f"{probe['message']} The calendar was not saved.",
+                error=probe["message"] + " " + tr("The calendar was not saved."),
                 values=typed,
             ),
             status_code=400,
@@ -2040,7 +2104,7 @@ async def calendar_add(request: Request) -> Response:
 
     saved = await store.add_calendar(connection_id, calendar, owner_id=uid)
     if saved is None:
-        return await _dashboard(request, error="Could not attach that calendar.")
+        return await _dashboard(request, error=tr("Could not attach that calendar."))
     logger.info("User %s attached calendar %s to %s", uid, calendar.address, connection_id)
     _recalendar()
     return _redirect("/connectors", "calendar_added")
@@ -2100,9 +2164,9 @@ async def calendar_stats(request: Request) -> Response:
         request.query_params.get("calendar_id", ""),
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if calendar is None:
-        return await _dashboard(request, error="That calendar is no longer there.")
+        return await _dashboard(request, error=tr("That calendar is no longer there."))
     CAL_COUNTER.refresh([calendar])
     view = {
         "address": calendar.address,
@@ -2129,9 +2193,9 @@ async def calendar_edit(request: Request) -> Response:
         request.query_params.get("calendar_id", ""),
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if calendar is None:
-        return await _dashboard(request, error="That calendar is no longer there.")
+        return await _dashboard(request, error=tr("That calendar is no longer there."))
     view = _connection_view(
         connection, _base_url(request), email=request.session.get("email", "")
     )
@@ -2154,9 +2218,9 @@ async def calendar_update(request: Request) -> Response:
         uid, str(form.get("connection_id", "")), str(form.get("calendar_id", ""))
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if current is None:
-        return await _dashboard(request, error="That calendar is no longer there.")
+        return await _dashboard(request, error=tr("That calendar is no longer there."))
 
     view = _connection_view(
         connection, _base_url(request), email=request.session.get("email", "")
@@ -2182,11 +2246,11 @@ async def calendar_update(request: Request) -> Response:
 
     probe = await _probe_calendar(calendar)
     if not probe["ok"]:
-        return refused(f"{probe['message']} Nothing was changed.")
+        return refused(probe["message"] + " " + tr("Nothing was changed."))
 
     saved = await _store().update_calendar(connection.connection_id, calendar, owner_id=uid)
     if saved is None:
-        return await _dashboard(request, error="That calendar is no longer there.")
+        return await _dashboard(request, error=tr("That calendar is no longer there."))
     logger.info(
         "User %s updated calendar %s on %s", uid, calendar.address, connection.connection_id
     )
@@ -2205,23 +2269,24 @@ async def calendar_remove_confirm(request: Request) -> Response:
     calendar_id = request.query_params.get("calendar_id", "")
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     calendar = next(
         (c for c in connection.calendars if c.account_id == calendar_id), None
     )
     if calendar is None:
-        return await _dashboard(request, error="That calendar is already gone.")
+        return await _dashboard(request, error=tr("That calendar is already gone."))
     return HTMLResponse(
         ui.confirm_page(
-            title="Remove this calendar",
-            question=f"Remove {calendar.address} from {connection.label!r}?",
+            title=tr("Remove this calendar"),
+            question=tr("Remove {address} from {name}?", address=calendar.address,
+                        name=repr(connection.label)),
             detail=(
-                "The agent loses access to those calendars. No event is changed, "
-                "and you can attach the account again later."
+                tr("The agent loses access to those calendars. No event is changed, "
+                "and you can attach the account again later.")
             ),
             action="/calendars/delete",
             fields={"connection_id": connection_id, "calendar_id": calendar_id},
-            confirm_label="Remove calendar",
+            confirm_label=tr("Remove calendar"),
             email=request.session.get("email", ""),
         )
     )
@@ -2237,7 +2302,7 @@ async def calendar_delete(request: Request) -> Response:
     if form is None:
         return _expired()
     if str(form.get("confirm", "")) != "yes":
-        return await _dashboard(request, error="That removal was not confirmed.")
+        return await _dashboard(request, error=tr("That removal was not confirmed."))
     connection_id = str(form.get("connection_id", ""))
     calendar_id = str(form.get("calendar_id", ""))
     if store and connection_id and calendar_id:
@@ -2280,8 +2345,8 @@ async def _probe_contacts(account: ContactsAccount) -> dict[str, Any]:
         return {"ok": False, "message": e.message}
     finally:
         await client.close()
-    names = ", ".join(report["books"]) or "none"
-    return {"ok": True, "message": f"Connected. Address books found: {names}."}
+    names = ", ".join(report["books"]) or tr("none")
+    return {"ok": True, "message": tr("Connected. Address books found: {names}.", names=names)}
 
 
 def _owned_contacts(uid: str, connection_id: str, contacts_id: str):
@@ -2335,7 +2400,7 @@ async def contacts_form(request: Request) -> Response:
     store = _store()
     connection = store.get_connection(request.path_params["connection_id"]) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
     return HTMLResponse(ui.contacts_form_page(view))
 
@@ -2349,7 +2414,7 @@ async def contacts_add(request: Request) -> Response:
     connection_id = request.path_params["connection_id"]
     connection = store.get_connection(connection_id) if store else None
     if connection is None or connection.owner_id != uid:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     form = await _form(request)
     if form is None:
         return _expired()
@@ -2360,12 +2425,12 @@ async def contacts_add(request: Request) -> Response:
     if problem:
         return HTMLResponse(
             ui.contacts_form_page(
-                view, error=f"{problem} The address book was not saved.", values=typed
+                view, error=problem + " " + tr("The address book was not saved."), values=typed
             ),
             status_code=400,
         )
     if await store.add_contacts(connection_id, book, owner_id=uid) is None:
-        return await _dashboard(request, error="Could not attach that address book.")
+        return await _dashboard(request, error=tr("Could not attach that address book."))
     logger.info("User %s attached address book %s to %s", uid, book.address, connection_id)
     return _redirect("/connectors", "contacts_added")
 
@@ -2381,9 +2446,9 @@ async def contacts_edit(request: Request) -> Response:
         request.query_params.get("contacts_id", ""),
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if book is None:
-        return await _dashboard(request, error="That address book is no longer there.")
+        return await _dashboard(request, error=tr("That address book is no longer there."))
     view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
     return HTMLResponse(
         ui.contacts_form_page(view, values=_contacts_values(book), editing=book.account_id)
@@ -2402,9 +2467,9 @@ async def contacts_update(request: Request) -> Response:
         uid, str(form.get("connection_id", "")), str(form.get("contacts_id", ""))
     )
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if current is None:
-        return await _dashboard(request, error="That address book is no longer there.")
+        return await _dashboard(request, error=tr("That address book is no longer there."))
     view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
     typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
     book = _contacts_from_form(form)
@@ -2414,14 +2479,14 @@ async def contacts_update(request: Request) -> Response:
     if problem:
         return HTMLResponse(
             ui.contacts_form_page(
-                view, error=f"{problem} Nothing was changed.", values=typed,
+                view, error=problem + " " + tr("Nothing was changed."), values=typed,
                 editing=current.account_id,
             ),
             status_code=400,
         )
     saved = await _store().update_contacts(connection.connection_id, book, owner_id=uid)
     if saved is None:
-        return await _dashboard(request, error="That address book is no longer there.")
+        return await _dashboard(request, error=tr("That address book is no longer there."))
     logger.info("User %s updated address book %s", uid, book.address)
     HEALTH.forget(book.account_id)
     return _redirect("/connectors", "contacts_updated")
@@ -2436,20 +2501,21 @@ async def contacts_remove_confirm(request: Request) -> Response:
     contacts_id = request.query_params.get("contacts_id", "")
     connection, book = _owned_contacts(uid, connection_id, contacts_id)
     if connection is None:
-        return await _dashboard(request, error="That connector no longer exists.")
+        return await _dashboard(request, error=tr("That connector no longer exists."))
     if book is None:
-        return await _dashboard(request, error="That address book is already gone.")
+        return await _dashboard(request, error=tr("That address book is already gone."))
     return HTMLResponse(
         ui.confirm_page(
-            title="Remove this address book",
-            question=f"Remove {book.address} from {connection.label!r}?",
+            title=tr("Remove this address book"),
+            question=tr("Remove {address} from {name}?", address=book.address,
+                        name=repr(connection.label)),
             detail=(
-                "The agent can no longer find these contacts. Nothing changes on the "
-                "server, and you can attach the account again later."
+                tr("The agent can no longer find these contacts. Nothing changes on the "
+                "server, and you can attach the account again later.")
             ),
             action="/contacts/delete",
             fields={"connection_id": connection_id, "contacts_id": contacts_id},
-            confirm_label="Remove address book",
+            confirm_label=tr("Remove address book"),
             email=request.session.get("email", ""),
         )
     )
@@ -2465,7 +2531,7 @@ async def contacts_delete(request: Request) -> Response:
     if form is None:
         return _expired()
     if str(form.get("confirm", "")) != "yes":
-        return await _dashboard(request, error="That removal was not confirmed.")
+        return await _dashboard(request, error=tr("That removal was not confirmed."))
     connection_id = str(form.get("connection_id", ""))
     contacts_id = str(form.get("contacts_id", ""))
     if store and connection_id and contacts_id:
@@ -2495,8 +2561,8 @@ def _probe_allowed(uid: str) -> bool:
 
 def _slow_down() -> JSONResponse:
     return JSONResponse(
-        {"ok": False, "found": False, "error": "Too many tests in a row.",
-         "message": "Too many tests in a row. Wait a minute, then try again."},
+        {"ok": False, "found": False, "error": tr("Too many tests in a row."),
+         "message": tr("Too many tests in a row. Wait a minute, then try again.")},
         status_code=429,
     )
 
@@ -2505,7 +2571,7 @@ def _slow_down() -> JSONResponse:
 async def test_calendar(request: Request) -> JSONResponse:
     uid = _uid(request)
     if not uid:
-        return JSONResponse({"error": "sign in first"}, status_code=401)
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
     if not _probe_allowed(uid):
         return _slow_down()
     payload = await request.json()
@@ -2519,7 +2585,7 @@ async def test_calendar(request: Request) -> JSONResponse:
             _keep_calendar_settings(calendar, current)
         if calendar.password_from:
             if connection is None:
-                raise CalendarConfigError("That connector no longer exists.")
+                raise CalendarConfigError(tr("That connector no longer exists."))
             _borrow_password(calendar, connection)
         calendar.validate()
     except CalendarConfigError as e:
@@ -2531,7 +2597,7 @@ async def test_calendar(request: Request) -> JSONResponse:
 async def test_contacts(request: Request) -> JSONResponse:
     uid = _uid(request)
     if not uid:
-        return JSONResponse({"error": "sign in first"}, status_code=401)
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
     if not _probe_allowed(uid):
         return _slow_down()
     payload = await request.json()
@@ -2544,7 +2610,7 @@ async def test_contacts(request: Request) -> JSONResponse:
             _keep_contacts_settings(book, current)
         if book.password_from:
             if connection is None:
-                raise ContactsConfigError("That connector no longer exists.")
+                raise ContactsConfigError(tr("That connector no longer exists."))
             _borrow_password(book, connection, ContactsConfigError)
         book.validate()
     except ContactsConfigError as e:
@@ -2655,7 +2721,7 @@ async def logs_feed(request: Request) -> Response:
     """
     uid = _uid(request)
     if not uid:
-        return JSONResponse({"error": "sign in first"}, status_code=401)
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
     params = request.query_params
     filters = _log_filters(params)
     limit = _log_limit(params)
@@ -2762,16 +2828,18 @@ async def _log_statistics(request: Request, uid: str) -> Response:
 async def discover_settings(request: Request) -> JSONResponse:
     uid = _uid(request)
     if not uid:
-        return JSONResponse({"error": "sign in first"}, status_code=401)
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
     if not _probe_allowed(uid):
         return _slow_down()
     address = str((await request.json()).get("address", "")).strip()
     if "@" not in address:
-        return JSONResponse({"error": "enter a full email address"}, status_code=400)
+        return JSONResponse({"error": tr("enter a full email address")}, status_code=400)
     settings = await discovery.discover(address)
     if settings is None:
         return JSONResponse({"found": False})
-    return JSONResponse({"found": True, "settings": settings.as_dict()})
+    found = settings.as_dict()
+    found["notes"] = [tr(note) for note in found["notes"]]
+    return JSONResponse({"found": True, "settings": found})
 
 
 _ANSWER_LIMIT = 300
@@ -2795,7 +2863,7 @@ def _failure(error: ImapError | SmtpError, account: MailAccount) -> str:
         answer = answer.replace(secret, "[password]")
     if len(answer) > _ANSWER_LIMIT:
         answer = answer[: _ANSWER_LIMIT - 1] + "…"
-    return f"{error.message} The server answered: {answer}"
+    return error.message + " " + tr("The server answered: {answer}", answer=answer)
 
 
 async def _probe(account: MailAccount) -> dict[str, Any]:
@@ -2809,13 +2877,13 @@ async def _probe(account: MailAccount) -> dict[str, Any]:
     finally:
         await client.close()
 
-    message = f"IMAP OK ({report['folders']} folders)."
+    message = trn("IMAP OK ({count} folder).", "IMAP OK ({count} folders).", report["folders"])
     try:
         await smtp_client.check(account)
     except SmtpError as e:
         logger.info("SMTP probe for %s failed: %s %s", account.address, e.message, e.detail)
         return {"ok": False, "message": f"{message} SMTP: {_failure(e, account)}"}
-    message += " SMTP OK."
+    message += " " + tr("SMTP OK.")
     if account.sieve:
         try:
             count = await asyncio.to_thread(_sieve_check, account)
@@ -2825,11 +2893,13 @@ async def _probe(account: MailAccount) -> dict[str, Any]:
             )
             return {
                 "ok": False,
-                "message": f"{message} Filters (ManageSieve): {e.message} Turn "
-                "server-side filters off to save the mailbox without them.",
+                "message": message + " " + tr(
+                    "Filters (ManageSieve): {error} Turn server-side filters off to save the "
+                    "mailbox without them.", error=e.message),
             }
-        message += f" Filters OK ({count} script(s))."
-    return {"ok": True, "message": f"{message} These settings work."}
+        message += " " + trn("Filters OK ({count} script).", "Filters OK ({count} scripts).",
+                             count)
+    return {"ok": True, "message": message + " " + tr("These settings work.")}
 
 
 def _sieve_check(account: MailAccount) -> int:
@@ -2841,7 +2911,7 @@ def _sieve_check(account: MailAccount) -> int:
 async def test_settings(request: Request) -> JSONResponse:
     uid = _uid(request)
     if not uid:
-        return JSONResponse({"error": "sign in first"}, status_code=401)
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
     if not _probe_allowed(uid):
         return _slow_down()
     payload = await request.json()
@@ -2965,14 +3035,16 @@ def _health_view(uid: str) -> dict[str, Any]:
 THEMES = themes.ThemeCache()
 
 ADMIN_NOTICES = {
-    "counting": "Counting the messages of every mailbox again.",
-    "index_round": "The index is checking every indexed mailbox now.",
-    "signed_out": "Every session of that user is closed. Their connectors keep working.",
-    "user_deleted": "User deleted, with their passkeys, connectors and activity log.",
-    "user_created": "User created. Send them the link below: it is shown only now.",
-    "invite_renewed": "New link created; the previous one no longer works. It is shown only now.",
-    "user_updated": "User updated.",
-    "retention": "Activity log retention saved.",
+    "counting": N_("Counting the messages of every mailbox again."),
+    "index_round": N_("The index is checking every indexed mailbox now."),
+    "signed_out": N_("Every session of that user is closed. Their connectors keep working."),
+    "user_deleted": N_("User deleted, with their passkeys, connectors and activity log."),
+    "user_created": N_("User created. Send them the link below: it is shown only now."),
+    "invite_renewed": N_(
+        "New link created; the previous one no longer works. It is shown only now."
+    ),
+    "user_updated": N_("User updated."),
+    "retention": N_("Activity log retention saved."),
 }
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+$")
@@ -3104,7 +3176,7 @@ async def admin_home(request: Request) -> Response:
             index_busy=admin.index_busy(index),
             signup=_signup_state(store),
             now=time.time(),
-            notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+            notice=_notice_text(request.query_params.get("notice", ""), ADMIN_NOTICES),
             system=admin.system_view(
                 store=store, log=log, history=COUNTER.history, entries=entries,
                 tools=await _tool_count(),
@@ -3143,19 +3215,21 @@ async def admin_activity_retention(request: Request) -> Response:
         doomed = sum(1 for entry in entries if entry.ts < cutoff)
         if doomed:
             question = (
-                "Stop recording calls and delete the whole activity log?"
+                tr("Stop recording calls and delete the whole activity log?")
                 if choice == "off"
-                else f"Keep calls for {label.lower()} and delete the older ones?"
+                else tr("Keep calls for {period} and delete the older ones?",
+                        period=tr(label).lower())
             )
             return HTMLResponse(
                 ui.confirm_page(
-                    title="Shorten the activity log",
+                    title=tr("Shorten the activity log"),
                     question=question,
-                    detail=f"{doomed:,} recorded call(s) will be deleted for every user. "
-                    "This cannot be undone.",
+                    detail=trn("{count} recorded call will be deleted for every user.",
+                               "{count} recorded calls will be deleted for every user.", doomed)
+                    + " " + tr("This cannot be undone."),
                     action="/admin/activity",
                     fields={"retention": choice, "confirm": "1"},
-                    confirm_label="Delete them" if choice != "off" else "Delete the log",
+                    confirm_label=tr("Delete them") if choice != "off" else tr("Delete the log"),
                     email=_email_of(uid),
                     cancel="/admin#activity-log",
                 )
@@ -3187,7 +3261,7 @@ async def admin_mailbox(request: Request) -> Response:
                 return HTMLResponse(
                     ui.admin_mailbox_page(
                         _email_of(uid), box, owner_id=connection.owner_id, now=time.time(),
-                        zone=time.strftime("%Z") or "the server's time zone",
+                        zone=time.strftime("%Z") or tr("the server's time zone"),
                     )
                 )
     return _redirect("/admin")
@@ -3255,7 +3329,7 @@ async def admin_user(request: Request) -> Response:
             users[0],
             me=uid,
             now=time.time(),
-            notice=ADMIN_NOTICES.get(request.query_params.get("notice", ""), ""),
+            notice=_notice_text(request.query_params.get("notice", ""), ADMIN_NOTICES),
             invite_link=link,
             can_delete=user_id not in (store.owner_id(), uid),
         )
@@ -3293,9 +3367,9 @@ async def admin_user_new(request: Request) -> Response:
         )
 
     if not email:
-        return await refused("Enter the person's email address.")
+        return await refused(tr("Enter the person's email address."))
     if store.find_user_by_email(email):
-        return await refused(f"There is already an account for {email}.")
+        return await refused(tr("There is already an account for {email}.", email=email))
     user_id, token = await store.create_invited_user(email, admin=admin_rights)
     request.session["invite_link"] = {"user_id": user_id, "token": token}
     logger.info("Admin %s created user %s (admin: %s)", uid, user_id, admin_rights)
@@ -3342,9 +3416,9 @@ async def admin_user_edit(request: Request) -> Response:
 def _rights_locked(store, user_id: str, uid: str) -> str:
     """Why this user's administrator rights cannot be changed here, if they cannot."""
     if user_id == store.owner_id():
-        return "The owner of the gateway is always an administrator."
+        return tr("The owner of the gateway is always an administrator.")
     if user_id == uid:
-        return "You cannot remove your own administrator rights."
+        return tr("You cannot remove your own administrator rights.")
     return ""
 
 
@@ -3378,12 +3452,12 @@ async def admin_user_update(request: Request) -> Response:
         )
 
     if not email:
-        return refused("Enter an email address.")
+        return refused(tr("Enter an email address."))
     problem = await store.update_user(
         user_id, email=email, admin=None if locked else admin_rights
     )
     if problem == "taken":
-        return refused(f"There is already an account for {email}.")
+        return refused(tr("There is already an account for {email}.", email=email))
     if problem:
         return _redirect("/admin")
     logger.info("Admin %s updated user %s", uid, user_id)
@@ -3402,17 +3476,17 @@ async def admin_signout_confirm(request: Request) -> Response:
     yourself = user_id == uid
     return HTMLResponse(
         ui.confirm_page(
-            title="Sign out everywhere",
-            question=f"Close every session of {email}?",
+            title=tr("Sign out everywhere"),
+            question=tr("Close every session of {email}?", email=email),
             detail=(
-                "Every browser signed in to this account has to sign in again with a "
-                "passkey"
-                + (", this one included." if yourself else ".")
-                + " Connectors are not touched: agents keep their access."
-            ),
+                tr("Every browser signed in to this account has to sign in again with a "
+                   "passkey, this one included.") if yourself else
+                tr("Every browser signed in to this account has to sign in again with a "
+                   "passkey.")
+            ) + " " + tr("Connectors are not touched: agents keep their access."),
             action=f"/admin/users/{user_id}/signout",
             fields={},
-            confirm_label="Sign out everywhere",
+            confirm_label=tr("Sign out everywhere"),
             email=_email_of(uid),
             cancel=f"/admin/users/{user_id}",
         )
@@ -3456,18 +3530,20 @@ async def admin_delete_confirm(request: Request) -> Response:
     calendars = sum(len(c.calendars) for c in connections)
     return HTMLResponse(
         ui.confirm_page(
-            title="Delete this user",
-            question=f"Delete {email} and everything they set up here?",
-            detail=(
-                f"Their passkeys, their {len(connections)} connector(s) with "
-                f"{mailboxes} mailbox(es) and {calendars} calendar(s), and their "
-                "activity log are deleted. Agents using those connectors lose access "
-                "at once. Nothing on the mail and calendar servers is touched. This "
-                "cannot be undone."
+            title=tr("Delete this user"),
+            question=tr("Delete {email} and everything they set up here?", email=email),
+            detail=tr(
+                "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and "
+                "their activity log are deleted. Agents using those connectors lose access "
+                "at once. Nothing on the mail and calendar servers is touched. This cannot "
+                "be undone.",
+                connectors=trn("{count} connector", "{count} connectors", len(connections)),
+                mailboxes=trn("{count} mailbox", "{count} mailboxes", mailboxes),
+                calendars=trn("{count} calendar", "{count} calendars", calendars),
             ),
             action=f"/admin/users/{user_id}/delete",
             fields={},
-            confirm_label="Delete user",
+            confirm_label=tr("Delete user"),
             email=_email_of(uid),
             cancel=f"/admin/users/{user_id}",
         )

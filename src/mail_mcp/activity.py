@@ -27,6 +27,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from mail_mcp.i18n import N_, short_month, tr, trn
+
 logger = logging.getLogger("mail-mcp.activity")
 
 VALUE_LIMIT = 160
@@ -34,13 +36,13 @@ VALUE_LIMIT = 160
 # How long the log keeps a call: key -> (what the admin page says, seconds).
 # None keeps every call; 0 records nothing.
 RETENTION: dict[str, tuple[str, int | None]] = {
-    "off": ("None", 0),
-    "24h": ("24 hours", 86400),
-    "7d": ("7 days", 7 * 86400),
-    "30d": ("30 days", 30 * 86400),
-    "90d": ("90 days", 90 * 86400),
-    "1y": ("1 year", 365 * 86400),
-    "forever": ("Forever", None),
+    "off": (N_("None"), 0),
+    "24h": (N_("24 hours"), 86400),
+    "7d": (N_("7 days"), 7 * 86400),
+    "30d": (N_("30 days"), 30 * 86400),
+    "90d": (N_("90 days"), 90 * 86400),
+    "1y": (N_("1 year"), 365 * 86400),
+    "forever": (N_("Forever"), None),
 }
 DEFAULT_RETENTION = "30d"
 PRUNE_EVERY = 3600.0  # expired calls leave the file at most this long after expiring
@@ -672,17 +674,14 @@ def humanise_age(stamp: float, now: float) -> str:
         return ""
     seconds = max(0, int(now - stamp))
     if seconds < 60:
-        return "just now"
-    for below, unit, name in (
-        (3600, 60, "minute"),
-        (86400, 3600, "hour"),
-        (604800, 86400, "day"),
-    ):
-        if seconds < below:
-            count = max(1, seconds // unit)
-            return f"{count} {name}{'s' if count > 1 else ''} ago"
-    weeks = max(1, seconds // 604800)
-    return f"{weeks} week{'s' if weeks > 1 else ''} ago"
+        return tr("just now")
+    if seconds < 3600:
+        return trn("{count} minute ago", "{count} minutes ago", max(1, seconds // 60))
+    if seconds < 86400:
+        return trn("{count} hour ago", "{count} hours ago", max(1, seconds // 3600))
+    if seconds < 604800:
+        return trn("{count} day ago", "{count} days ago", max(1, seconds // 86400))
+    return trn("{count} week ago", "{count} weeks ago", max(1, seconds // 604800))
 
 
 # ---------------------------------------------------------------------------
@@ -691,12 +690,12 @@ def humanise_age(stamp: float, now: float) -> str:
 
 # Preset periods: key -> (label, seconds). None shows every call kept.
 PERIODS: dict[str, tuple[str, int | None]] = {
-    "24h": ("Last 24 hours", 86400),
-    "7d": ("Last 7 days", 7 * 86400),
-    "30d": ("Last 30 days", 30 * 86400),
-    "90d": ("Last 90 days", 90 * 86400),
-    "1y": ("Last year", 365 * 86400),
-    "all": ("Everything recorded", None),
+    "24h": (N_("Last 24 hours"), 86400),
+    "7d": (N_("Last 7 days"), 7 * 86400),
+    "30d": (N_("Last 30 days"), 30 * 86400),
+    "90d": (N_("Last 90 days"), 90 * 86400),
+    "1y": (N_("Last year"), 365 * 86400),
+    "all": (N_("Everything recorded"), None),
 }
 DEFAULT_PERIOD = "7d"
 
@@ -746,13 +745,14 @@ def parse_period(
         end = _parse_day(until) if until else None
         problem = ""
         if (since and start is None) or (until and end is None):
-            problem = "Enter dates as YYYY-MM-DD."
+            problem = tr("Enter dates as YYYY-MM-DD.")
         elif start is not None and end is not None and end < start:
-            problem = "The end date comes before the start date."
+            problem = tr("The end date comes before the start date.")
         if not problem:
             start = start if start is not None else (oldest or now - 7 * 86400)
             end = end + 86400 if end is not None else now
-            label = f"{since or 'the first call'} to {until or 'now'}"
+            label = tr("{start} to {end}", start=since or tr("the first call"),
+                       end=until or tr("now"))
             return Period("custom", start, min(end, now), label, since, until)
         period = parse_period(DEFAULT_PERIOD, "", "", now=now, oldest=oldest)
         period.since, period.until, period.problem = since, until, problem
@@ -761,7 +761,7 @@ def parse_period(
         key = DEFAULT_PERIOD
     label, seconds = PERIODS[key]
     start = now - seconds if seconds is not None else (oldest or now - 7 * 86400)
-    return Period(key, start, now, label)
+    return Period(key, start, now, tr(label))
 
 
 def oldest_kept(entries: list[ActivityEntry]) -> float | None:
@@ -821,8 +821,8 @@ def timeline(entries: list[ActivityEntry], period: Period) -> tuple[str, list[Bu
         if unit == "day":
             return moment.strftime("%d"), moment.date().isoformat()
         if unit == "week":
-            return moment.strftime("%d/%m"), f"Week of {moment.date().isoformat()}"
-        return moment.strftime("%b"), moment.strftime("%Y-%m")
+            return moment.strftime("%d/%m"), tr("Week of {date}", date=moment.date().isoformat())
+        return short_month(moment.month), moment.strftime("%Y-%m")
 
     edges: list[_dt.datetime] = []
     moment = first

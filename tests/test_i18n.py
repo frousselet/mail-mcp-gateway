@@ -1,0 +1,246 @@
+"""The languages of the pages: the catalogs, the choice of language, and the
+numbers and words that follow it."""
+
+from __future__ import annotations
+
+import html
+import json
+
+import httpx
+import pytest
+from asgi_lifespan import LifespanManager
+from conftest import FormClient
+
+from mail_mcp import i18n, server, web
+from mail_mcp.activity import ActivityLog
+from mail_mcp.store import ConnectionStore, MailboxRegistry
+
+REAL_UID = web._uid  # captured at import, before a fixture stands in for it
+
+FRENCH = "fr-FR,fr;q=0.9,en;q=0.8"
+
+
+@pytest.fixture
+def speak():
+    """Draw in a language for the length of a test."""
+    tokens = []
+
+    def use(language: str) -> None:
+        tokens.append(i18n.LANGUAGE.set(language))
+
+    yield use
+    for token in reversed(tokens):
+        i18n.LANGUAGE.reset(token)
+
+
+# --- the catalogs -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["fr", "es", "ja", "vi"])
+def test_every_text_of_the_pages_is_translated(language):
+    assert i18n.problems(language) == []
+
+
+def test_the_catalogs_hold_nothing_but_texts():
+    for language in ("fr", "es", "ja", "vi"):
+        path = i18n.LOCALES / f"{language}.json"
+        for key, entry in json.loads(path.read_text(encoding="utf-8")).items():
+            forms = entry.values() if isinstance(entry, dict) else [entry]
+            for form in forms:
+                assert isinstance(form, str) and form.strip(), (language, key)
+                assert "\u2014" not in form, (language, key)  # no em dash
+
+
+def test_french_spaces_its_punctuation():
+    catalog = i18n.catalog("fr")
+    assert catalog["Sign out?"] == "Se déconnecter\u202f?"
+    assert "\u00a0:" in catalog["Busiest: {when}"]
+    for key, entry in catalog.items():
+        for form in entry.values() if isinstance(entry, dict) else [entry]:
+            assert " :" not in form and " ?" not in form and " !" not in form, key
+
+
+def test_a_problem_shows_when_a_catalog_lacks_a_text(tmp_path):
+    source = tmp_path / "page.py"
+    source.write_text('tr("A text nobody translated")\ntrn("{count} cat", "{count} cats", 2)\n')
+    found = i18n.problems("fr", tmp_path)
+    assert "missing: 'A text nobody translated'" in found
+    assert "missing: '{count} cat'" in found
+
+
+# --- choosing the language ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("header", "language"),
+    [
+        (FRENCH, "fr"),
+        ("es-419,es;q=0.9", "es"),
+        ("ja", "ja"),
+        ("vi-VN,vi;q=0.9,en-US;q=0.8", "vi"),
+        ("de-DE,de;q=0.9,ja;q=0.5", "ja"),  # the first one this gateway speaks
+        ("en-GB;q=0.4,fr;q=0.8", "fr"),  # by preference, not by position
+        ("de-DE", "en"),
+        ("fr;q=0", "en"),
+        ("", "en"),
+        (None, "en"),
+        ("*", "en"),
+    ],
+)
+def test_the_browser_language_is_followed(header, language):
+    assert i18n.negotiate(header) == language
+
+
+def test_the_persons_setting_wins_over_the_browser():
+    assert i18n.choose("ja", FRENCH) == "ja"
+    assert i18n.choose(None, FRENCH) == "fr"
+    assert i18n.choose("klingon", FRENCH) == "fr"
+
+
+# --- texts, plurals, numbers ------------------------------------------------------
+
+
+def test_a_text_is_drawn_in_the_language_of_the_request(speak):
+    assert i18n.tr("Sign out") == "Sign out"
+    speak("ja")
+    assert i18n.tr("Sign out") == "サインアウト"
+    assert i18n.tr("Last {days} days", days=7) == "過去 7 日間"
+    assert i18n.tr("A text that no catalog holds") == "A text that no catalog holds"
+
+
+def test_plurals_follow_each_language(speak):
+    def calls(count):
+        return i18n.trn("{count} call", "{count} calls", count)
+
+    assert [calls(0), calls(1), calls(2)] == ["0 calls", "1 call", "2 calls"]
+    speak("fr")  # French treats 0 like 1
+    assert [calls(0), calls(1), calls(2)] == ["0 appel", "1 appel", "2 appels"]
+    speak("es")
+    assert [calls(0), calls(1), calls(2)] == ["0 llamadas", "1 llamada", "2 llamadas"]
+    speak("ja")  # one form only
+    assert calls(1) == "1 回の呼び出し" and calls(5) == "5 回の呼び出し"
+
+
+def test_numbers_follow_the_language(speak):
+    assert i18n.num(1234567) == "1,234,567" and i18n.pct(0.125, 1) == "12.5%"
+    speak("fr")
+    assert i18n.num(1234567) == "1\u202f234\u202f567"
+    assert i18n.num(3.5, 1) == "3,5" and i18n.pct(0.125, 1) == "12,5\u202f%"
+    speak("es")  # groups from five digits only
+    assert (i18n.num(1234), i18n.num(12345)) == ("1234", "12.345")
+    speak("vi")
+    assert i18n.num(-1234.5, 1) == "-1.234,5"
+
+
+def test_months_and_days_follow_the_language(speak):
+    assert i18n.month_year(3, 2026) == "March 2026"
+    speak("fr")
+    assert (i18n.month_year(3, 2026), i18n.day_month(3, 2)) == ("mars 2026", "3 févr.")
+    speak("es")
+    assert i18n.month_year(3, 2026) == "marzo de 2026"
+    speak("ja")
+    assert (i18n.month_year(3, 2026), i18n.weekdays()[0]) == ("2026年3月", "月")
+    speak("vi")
+    assert i18n.month_year(3, 2026) == "tháng 3 năm 2026"
+
+
+def test_the_pseudo_language_marks_every_text(speak):
+    speak(i18n.PSEUDO)
+    assert i18n.tr("Sign out") == "⟦Sign out⟧"
+    assert i18n.trn("{count} call", "{count} calls", 3) == "⟦3 calls⟧"
+
+
+# --- the pages ------------------------------------------------------------------
+
+
+@pytest.fixture
+async def gateway(store_path, tmp_path, monkeypatch):
+    store = ConnectionStore(store_path)
+    user = await store.create_user("ana@example.test")
+    await store.add_credential(user, "cred-ana", "pk", 0)
+    monkeypatch.setattr(server, "STORE", store)
+    monkeypatch.setattr(server, "REGISTRY", MailboxRegistry(store))
+    monkeypatch.setattr(server, "ACTIVITY", ActivityLog(str(tmp_path / "log.jsonl"), "1y"))
+
+    def signed_in(request):  # the real check, on a session that names Ana
+        request.session["uid"] = user
+        return REAL_UID(request)
+
+    monkeypatch.setattr(web, "_uid", signed_in)
+    return store, user
+
+
+@pytest.fixture
+async def client(gateway):
+    async with LifespanManager(web.build_app()) as manager, FormClient(
+        transport=httpx.ASGITransport(app=manager.app),
+        base_url="https://gateway.test",
+        follow_redirects=False,
+    ) as http:
+        yield http
+
+
+async def test_a_page_speaks_the_browser_language(client):
+    page = await client.get("/account", headers={"Accept-Language": FRENCH})
+    assert page.status_code == 200
+    assert '<html lang="fr"' in page.text
+    assert ">Langue<" in page.text and "Se déconnecter" in page.text
+    # The page script gets its own texts in the same language.
+    assert html.escape('"Copied.": "Copié."', quote=True) in page.text
+
+    english = await client.get("/account")
+    assert '<html lang="en"' in english.text and ">Language<" in english.text
+    assert "data-i18n" not in english.text
+
+
+async def test_the_persons_language_wins_over_the_browser(client, gateway):
+    store, user = gateway
+    saved = await client.post(
+        "/account/language", data={"language": "ja"}, headers={"Accept-Language": FRENCH}
+    )
+    assert saved.status_code == 303
+    assert saved.headers["location"] == "/account?notice=language_saved"
+    assert store.get_user(user)["language"] == "ja"
+
+    page = await client.get(saved.headers["location"], headers={"Accept-Language": FRENCH})
+    assert '<html lang="ja"' in page.text
+    assert "言語を保存しました。" in page.text
+    assert '<option value="ja" lang="ja" selected>' in page.text
+
+    await client.post("/account/language", data={"language": "auto"})
+    assert "language" not in store.get_user(user)
+    page = await client.get("/account", headers={"Accept-Language": FRENCH})
+    assert '<html lang="fr"' in page.text
+    assert '<option value="auto" lang="" selected>Comme le navigateur</option>' in page.text
+
+
+async def test_an_unknown_language_is_not_kept(client, gateway):
+    store, user = gateway
+    await client.post("/account/language", data={"language": "ja"})
+    await client.post("/account/language", data={"language": "klingon"})
+    assert store.get_user(user)["language"] == "ja"
+
+
+async def test_the_language_setting_needs_the_form_token(client, gateway):
+    store, user = gateway
+    refused = await client.post("/account/language", data={"language": "ja", "csrf": "forged"})
+    assert refused.status_code == 403
+    assert "language" not in store.get_user(user)
+
+
+async def test_what_an_agent_reads_stays_in_english():
+    seen = {}
+
+    async def app(scope, receive, send):
+        seen[scope["path"]] = i18n.current()
+
+    guard = web.BrowserGuard(app)
+    for path in ("/mcp", "/mcp/", "/token", "/connectors"):
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": path,
+            "headers": [(b"accept-language", b"ja,fr;q=0.8")],
+        }
+        await guard(scope, None, None)
+    assert seen == {"/mcp": "en", "/mcp/": "en", "/token": "en", "/connectors": "ja"}

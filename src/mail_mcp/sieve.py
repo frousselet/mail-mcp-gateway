@@ -31,6 +31,7 @@ from dataclasses import dataclass
 
 from mail_mcp import netguard
 from mail_mcp.accounts import AUTH_PASSWORD, SECURITY_SSL, MailAccount
+from mail_mcp.i18n import tr
 from mail_mcp.imap_client import ssl_context
 
 DEFAULT_PORT = 4190
@@ -262,7 +263,7 @@ class _Reader:
     def line(self) -> bytes:
         raw = self.file.readline(64 * 1024 + 2)
         if not raw:
-            raise SieveError("The ManageSieve server closed the connection.")
+            raise SieveError(tr("The ManageSieve server closed the connection."))
         return raw.rstrip(b"\r\n")
 
     def response(self) -> tuple[str, str, list[str]]:
@@ -278,7 +279,7 @@ class _Reader:
             if literal:
                 size = int(literal.group(1))
                 if size > MAX_SCRIPT_BYTES * 2:
-                    raise SieveError("The ManageSieve server sent more than a script can hold.")
+                    raise SieveError(tr("The ManageSieve server sent more than a script can hold."))
                 body = self.file.read(size)
                 head = line[: literal.start()].strip()
                 status = head.split(b" ", 1)[0].upper()
@@ -346,7 +347,7 @@ class SieveClient:
         account = self.account
         if account.auth != AUTH_PASSWORD:
             raise SieveError(
-                "Filters need a mailbox that signs in with a password; this one uses OAuth."
+                tr("Filters need a mailbox that signs in with a password; this one uses OAuth.")
             )
         try:
             sock = netguard.connect(self.host, self.port, timeout=account.timeout)
@@ -354,9 +355,12 @@ class SieveClient:
             raise SieveError(str(e)) from e
         except OSError as e:
             raise SieveError(
-                f"Cannot reach the ManageSieve server at {self.host}:{self.port} "
-                f"({_reason(e, account.timeout)}). This mail service may not offer "
-                "server-side filters (iCloud and Gmail do not).",
+                tr(
+                    "Cannot reach the ManageSieve server at {host}:{port} ({timeout}). This "
+                    "mail service may not offer server-side filters (iCloud and Gmail do "
+                    "not).",
+                    host=self.host, port=self.port, timeout=_reason(e, account.timeout),
+                ),
                 detail=str(e),
             ) from e
         context = ssl_context(account.verify_ssl)
@@ -368,8 +372,11 @@ class SieveClient:
             if account.sieve_security != SECURITY_SSL:
                 if "STARTTLS" not in self.capabilities:
                     raise SieveError(
-                        f"{self.host}:{self.port} offers no STARTTLS, so the password "
-                        "would travel in clear. Nothing was sent."
+                        tr(
+                            "{host}:{port} offers no STARTTLS, so the password would travel "
+                            "in clear. Nothing was sent.",
+                            host=self.host, port=self.port
+                        )
                     )
                 self._command(b"STARTTLS")
                 sock = context.wrap_socket(sock, server_hostname=self.host)
@@ -379,7 +386,10 @@ class SieveClient:
         except (OSError, ssl.SSLError) as e:
             self.close()
             raise SieveError(
-                f"The ManageSieve connection to {self.host}:{self.port} failed.", detail=str(e)
+                tr(
+                    "The ManageSieve connection to {host}:{port} failed.",
+                    host=self.host, port=self.port
+                ), detail=str(e)
             ) from e
         except SieveError:
             self.close()
@@ -405,7 +415,7 @@ class SieveClient:
     def _read_capabilities(self) -> dict[str, str]:
         status, text, lines = self.reader.response()
         if status != "OK":
-            raise SieveError(f"The ManageSieve server did not greet: {text}")
+            raise SieveError(tr("The ManageSieve server did not greet: {answer}", answer=text))
         capabilities: dict[str, str] = {}
         for line in lines:
             match = re.match(r'^\s*"([^"]+)"\s*(?:"((?:[^"\\]|\\.)*)")?', line)
@@ -421,13 +431,13 @@ class SieveClient:
         self._send(line + payload + b"\r\n")
         status, text, data = self.reader.response()
         if status == "BYE":
-            raise SieveError(f"The ManageSieve server ended the session: {text}")
+            raise SieveError(tr("The ManageSieve server ended the session: {answer}", answer=text))
         return status, text, data
 
     def _authenticate(self) -> None:
         mechanisms = self.capabilities.get("SASL", "").upper().split()
         if "PLAIN" not in mechanisms:
-            raise SieveError("The ManageSieve server does not accept a password login (PLAIN).")
+            raise SieveError(tr("The ManageSieve server does not accept a password login (PLAIN)."))
         username = self.account.imap_username or self.account.address
         token = base64.b64encode(
             b"\0" + username.encode() + b"\0" + self.account.secret.encode()
@@ -435,7 +445,7 @@ class SieveClient:
         status, text, _ = self._command(f'AUTHENTICATE "PLAIN" "{token}"'.encode())
         if status != "OK":
             raise SieveError(
-                f"ManageSieve login rejected for {username}.",
+                tr("ManageSieve login rejected for {username}.", username=username),
                 detail=text,
             )
 

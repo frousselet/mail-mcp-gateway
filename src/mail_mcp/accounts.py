@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from mail_mcp.i18n import tr
+
 # Transport security for a mail server socket.
 SECURITY_SSL = "ssl"  # implicit TLS (IMAPS 993 / SMTPS 465)
 SECURITY_STARTTLS = "starttls"  # explicit TLS (IMAP 143 / submission 587)
@@ -160,56 +162,67 @@ class MailAccount:
     def validate(self) -> None:
         """Raise :class:`AccountConfigError` if the account cannot be used."""
         if not _ADDRESS_RE.match(self.address):
-            raise AccountConfigError(f"{self.address!r} is not a valid email address.")
+            raise AccountConfigError(tr(
+                "{address} is not a valid email address.",
+                address=repr(self.address),
+            ))
         if not self.imap_host:
-            raise AccountConfigError("An IMAP host is required.")
+            raise AccountConfigError(tr("An IMAP host is required."))
         if not self.smtp_host:
-            raise AccountConfigError("An SMTP host is required.")
+            raise AccountConfigError(tr("An SMTP host is required."))
         for name, value in (("IMAP", self.imap_security), ("SMTP", self.smtp_security)):
             if value not in SECURITY_CHOICES:
                 raise AccountConfigError(
-                    f"{name} security must be one of {', '.join(SECURITY_CHOICES)}."
+                    tr("{name} security must be one of {choices}.", name=name,
+                       choices=", ".join(SECURITY_CHOICES))
                 )
         if self.auth not in AUTH_CHOICES:
-            raise AccountConfigError(f"auth must be one of {', '.join(AUTH_CHOICES)}.")
+            raise AccountConfigError(
+                tr("auth must be one of {choices}.", choices=", ".join(AUTH_CHOICES))
+            )
         if not self.secret:
-            what = "password" if self.auth == AUTH_PASSWORD else "refresh token"
-            raise AccountConfigError(f"A {what} is required.")
+            raise AccountConfigError(
+                tr("A password is required.") if self.auth == AUTH_PASSWORD
+                else tr("A refresh token is required.")
+            )
         for rule in self.allowed_recipients:
             target = rule[1:] if rule.startswith("@") else rule
             if not (_ADDRESS_RE.match(rule) or _DOMAIN_RE.match(target)):
                 raise AccountConfigError(
-                    f"{rule!r} is neither an address nor a domain (@example.com) "
-                    "for the allowed recipients."
+                    tr(
+                        "{rule} is neither an address nor a domain (@example.com) for the "
+                        "allowed recipients.",
+                        rule=repr(rule),
+                    )
                 )
         if self.auth == AUTH_XOAUTH2:
             if self.oauth_provider not in ("google", "microsoft"):
                 raise AccountConfigError(
-                    "XOAUTH2 requires oauth_provider to be 'google' or 'microsoft'."
+                    tr("XOAUTH2 requires oauth_provider to be 'google' or 'microsoft'.")
                 )
             if not self.oauth_client_id:
-                raise AccountConfigError("XOAUTH2 requires an OAuth client ID.")
+                raise AccountConfigError(tr("XOAUTH2 requires an OAuth client ID."))
         for port, name in (
             (self.imap_port, "IMAP"),
             (self.smtp_port, "SMTP"),
             (self.sieve_port, "ManageSieve"),
         ):
             if not 1 <= int(port) <= 65535:
-                raise AccountConfigError(f"{name} port must be between 1 and 65535.")
+                raise AccountConfigError(tr("{name} port must be between 1 and 65535.", name=name))
         if self.sieve_security not in (SECURITY_SSL, SECURITY_STARTTLS):
             raise AccountConfigError(
-                "ManageSieve security must be ssl or starttls: the password must not "
-                "travel in clear."
+                tr("ManageSieve security must be ssl or starttls: the password must not "
+                "travel in clear.")
             )
         if self.rules_on and self.read_only:
             raise AccountConfigError(
-                "The gateway cannot apply rules to a read-only mailbox: rules move and "
-                "flag mail. Choose another access, or turn the rules off."
+                tr("The gateway cannot apply rules to a read-only mailbox: rules move and "
+                "flag mail. Choose another access, or turn the rules off.")
             )
         if self.sieve and self.auth != AUTH_PASSWORD:
             raise AccountConfigError(
-                "Server-side filters need a mailbox that signs in with a password. "
-                "Google and Microsoft do not offer ManageSieve."
+                tr("Server-side filters need a mailbox that signs in with a password. "
+                "Google and Microsoft do not offer ManageSieve.")
             )
 
     # --- identity ---

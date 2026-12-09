@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from mail_mcp.i18n import tr
+
 _ADDRESS_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Servers that need no URL: discovery starts from this well-known host.
@@ -67,19 +69,22 @@ class ContactsAccount:
     def validate(self) -> None:
         """Raise :class:`ContactsConfigError` if the account cannot be used."""
         if not self.address:
-            raise ContactsConfigError("An account identity (email address) is required.")
+            raise ContactsConfigError(tr("An account identity (email address) is required."))
         if not _ADDRESS_RE.match(self.address) and not self.url:
             raise ContactsConfigError(
-                f"{self.address!r} is not an email address, so a CardDAV URL is required."
+                tr(
+                    "{address} is not an email address, so a CardDAV URL is required.",
+                    address=repr(self.address),
+                )
             )
         if not self.secret:
             raise ContactsConfigError(
-                "A password is required (an app-specific password on iCloud)."
+                tr("A password is required (an app-specific password on iCloud).")
             )
         url = self.entry_point()
         if not url:
             raise ContactsConfigError(
-                "No CardDAV server known for this domain. Enter the server URL."
+                tr("No CardDAV server known for this domain. Enter the server URL.")
             )
         if not url.startswith("https://"):
             # The password travels in every request (HTTP Basic).
@@ -87,8 +92,8 @@ class ContactsAccount:
             local = host in ("localhost", "127.0.0.1", "::1")
             if not (url.startswith("http://") and local):
                 raise ContactsConfigError(
-                    "The CardDAV URL must start with https:// (plain http is only "
-                    "accepted for a server on localhost)."
+                    tr("The CardDAV URL must start with https:// (plain http is only "
+                    "accepted for a server on localhost).")
                 )
 
     def entry_point(self) -> str:

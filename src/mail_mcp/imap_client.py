@@ -28,6 +28,7 @@ from typing import Any
 
 from mail_mcp import bodystructure, mutf7, netguard
 from mail_mcp.accounts import AUTH_XOAUTH2, SECURITY_NONE, SECURITY_SSL, MailAccount
+from mail_mcp.i18n import tr
 from mail_mcp.xoauth2 import TokenError, access_token_for, sasl_xoauth2_raw
 
 logger = logging.getLogger("mail-mcp.imap")
@@ -251,7 +252,7 @@ def quote(value: str) -> str:
     for character in value:
         if character in "\r\n\x00" or (ord(character) < 0x20 and character != "\t"):
             raise ImapError(
-                "That name contains a control character, which IMAP does not allow."
+                tr("That name contains a control character, which IMAP does not allow.")
             )
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
@@ -312,7 +313,10 @@ class ImapClient:
             raise ImapError(str(e)) from e
         except (OSError, imaplib.IMAP4.error, ssl.SSLError) as e:
             raise ImapError(
-                f"Cannot reach the IMAP server {account.imap_host}:{account.imap_port}.",
+                tr(
+                    "Cannot reach the IMAP server {imap_host}:{imap_port}.",
+                    imap_host=account.imap_host, imap_port=account.imap_port
+                ),
                 detail=str(e),
             ) from e
         return conn
@@ -331,7 +335,7 @@ class ImapClient:
                 conn.login(account.imap_username, account.secret)
         except imaplib.IMAP4.error as e:
             raise ImapError(
-                f"IMAP login rejected for {account.address}.",
+                tr("IMAP login rejected for {address}.", address=account.address),
                 detail=_readable(e)
                 + " Check the password (many providers require an app password).",
                 answer=_readable(e),
@@ -351,7 +355,7 @@ class ImapClient:
                     tenant=self.account.oauth_tenant,
                 )
             except TokenError as e:
-                raise ImapError("OAuth token refresh failed.", detail=str(e)) from e
+                raise ImapError(tr("OAuth token refresh failed."), detail=str(e)) from e
 
         def _open() -> imaplib.IMAP4:
             conn = self._connect_sync()

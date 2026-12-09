@@ -1131,6 +1131,20 @@ class ConnectionStore:
             await self._save()
             return True
 
+    async def set_user_language(self, user_id: str, language: str | None) -> bool:
+        """Keep the language a person wants the pages in (mail_mcp.i18n);
+        None follows their browser."""
+        async with self._lock:
+            user = self._data["users"].get(user_id)
+            if user is None:
+                return False
+            if language is None:
+                user.pop("language", None)
+            else:
+                user["language"] = language
+            await self._save()
+            return True
+
     def owner_id(self) -> str | None:
         """The first account created on this gateway: its owner and admin."""
         users = self._data["users"]

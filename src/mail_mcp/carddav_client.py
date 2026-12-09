@@ -28,6 +28,7 @@ import httpx
 
 from mail_mcp import netguard
 from mail_mcp.contacts import Contact, ContactsAccount, parse_vcard
+from mail_mcp.i18n import tr
 
 logger = logging.getLogger("mail-mcp.carddav")
 
@@ -97,7 +98,10 @@ class CardDavClient:
         self._entry_point = account.entry_point()
         if not self._entry_point:
             raise CardDavError(
-                f"No CardDAV server is known for {account.address}. Set the URL."
+                tr(
+                    "No CardDAV server is known for {address}. Set the URL.",
+                    address=account.address
+                )
             )
         self._client = httpx.AsyncClient(
             auth=httpx.BasicAuth(account.username, account.secret),
@@ -139,11 +143,11 @@ class CardDavClient:
             raise CardDavError(str(e)) from e
         except httpx.HTTPError as e:
             raise CardDavError(
-                f"Cannot reach the CardDAV server at {url}.", detail=str(e)
+                tr("Cannot reach the CardDAV server at {url}.", url=url), detail=str(e)
             ) from e
         if response.status_code in (401, 403):
             raise CardDavError(
-                f"CardDAV login rejected for {self.account.address}.",
+                tr("CardDAV login rejected for {address}.", address=self.account.address),
                 detail="Apple iCloud needs an app-specific password, not your "
                 "Apple ID password.",
                 status=response.status_code,
@@ -170,7 +174,7 @@ class CardDavClient:
             return ET.fromstring(response.content)
         except ET.ParseError as e:
             raise CardDavError(
-                "The CardDAV server sent a reply I could not parse.", detail=str(e)
+                tr("The CardDAV server sent a reply I could not parse."), detail=str(e)
             ) from e
 
     # --- discovery -----------------------------------------------------------
@@ -196,7 +200,7 @@ class CardDavClient:
         if last_error is not None:
             raise last_error
         raise CardDavError(
-            "The server did not say which principal this login belongs to.",
+            tr("The server did not say which principal this login belongs to."),
             detail="It may not be a CardDAV server, or the URL may point elsewhere.",
         )
 
@@ -211,7 +215,7 @@ class CardDavClient:
         )
         node = self._tree(response).find(".//card:addressbook-home-set/d:href", NS)
         if node is None or not node.text:
-            raise CardDavError("The server exposed no address book for this account.")
+            raise CardDavError(tr("The server exposed no address book for this account."))
         self._home = self.absolute(node.text.strip())
         self.account.discovered_home = self._home
         logger.info("CardDAV home for %s: %s", self.account.address, self._home)

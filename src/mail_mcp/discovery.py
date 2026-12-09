@@ -27,6 +27,7 @@ import httpx
 
 from mail_mcp import netguard
 from mail_mcp.accounts import SECURITY_NONE, SECURITY_SSL, SECURITY_STARTTLS
+from mail_mcp.i18n import N_
 
 logger = logging.getLogger("mail-mcp.discovery")
 
@@ -78,9 +79,9 @@ _PRESETS: dict[str, ServerSettings] = {
     "gmail.com": ServerSettings(
         "imap.gmail.com", 993, SECURITY_SSL, "smtp.gmail.com", 587, SECURITY_STARTTLS,
         provider_name="Gmail",
-        notes=["Gmail rejects your normal password: create an App Password "
+        notes=[N_("Gmail rejects your normal password: create an App Password "
                "(Google Account > Security > 2-Step Verification > App passwords), "
-               "or use XOAUTH2."],
+               "or use XOAUTH2.")],
     ),
     "googlemail.com": ServerSettings(
         "imap.gmail.com", 993, SECURITY_SSL, "smtp.gmail.com", 587, SECURITY_STARTTLS,
@@ -90,8 +91,8 @@ _PRESETS: dict[str, ServerSettings] = {
         "outlook.office365.com", 993, SECURITY_SSL,
         "smtp.office365.com", 587, SECURITY_STARTTLS,
         provider_name="Outlook / Microsoft 365",
-        notes=["Microsoft disabled password (basic) auth for most tenants: use "
-               "XOAUTH2 unless your tenant still allows app passwords."],
+        notes=[N_("Microsoft disabled password (basic) auth for most tenants: use "
+               "XOAUTH2 unless your tenant still allows app passwords.")],
     ),
     "hotmail.com": ServerSettings(
         "outlook.office365.com", 993, SECURITY_SSL,
@@ -102,7 +103,7 @@ _PRESETS: dict[str, ServerSettings] = {
         "imap.mail.me.com", 993, SECURITY_SSL,
         "smtp.mail.me.com", 587, SECURITY_STARTTLS,
         provider_name="iCloud Mail",
-        notes=["iCloud requires an app-specific password (appleid.apple.com)."],
+        notes=[N_("iCloud requires an app-specific password (appleid.apple.com).")],
     ),
     "me.com": ServerSettings(
         "imap.mail.me.com", 993, SECURITY_SSL,
@@ -113,21 +114,21 @@ _PRESETS: dict[str, ServerSettings] = {
         "imap.fastmail.com", 993, SECURITY_SSL,
         "smtp.fastmail.com", 465, SECURITY_SSL,
         provider_name="Fastmail",
-        notes=["Fastmail requires an app password with the Mail scope."],
+        notes=[N_("Fastmail requires an app password with the Mail scope.")],
     ),
     "yahoo.com": ServerSettings(
         "imap.mail.yahoo.com", 993, SECURITY_SSL,
         "smtp.mail.yahoo.com", 465, SECURITY_SSL,
         provider_name="Yahoo Mail",
-        notes=["Yahoo requires a generated app password."],
+        notes=[N_("Yahoo requires a generated app password.")],
     ),
     # Proton Mail is only reachable through the local Proton Mail Bridge, which
     # listens on 127.0.0.1 with a self-signed certificate.
     "proton.me": ServerSettings(
         "127.0.0.1", 1143, SECURITY_STARTTLS, "127.0.0.1", 1025, SECURITY_STARTTLS,
         provider_name="Proton Mail Bridge",
-        notes=["Requires Proton Mail Bridge running on the same host; use the "
-               "bridge-generated password and turn certificate verification off."],
+        notes=[N_("Requires Proton Mail Bridge running on the same host; use the "
+               "bridge-generated password and turn certificate verification off.")],
     ),
     "protonmail.com": ServerSettings(
         "127.0.0.1", 1143, SECURITY_STARTTLS, "127.0.0.1", 1025, SECURITY_STARTTLS,
@@ -204,7 +205,7 @@ def parse_autoconfig(xml_text: str, source: str = "autoconfig") -> ServerSetting
         return None
     if not settings.smtp_host:
         settings.notes.append(
-            "The provider published no SMTP server; fill the outgoing server in by hand."
+            N_("The provider published no SMTP server; fill the outgoing server in by hand.")
         )
     return settings
 

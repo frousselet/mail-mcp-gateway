@@ -19,6 +19,8 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from mail_mcp.i18n import tr
+
 _ADDRESS_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Servers that need no URL: discovery starts from this well-known host.
@@ -74,19 +76,22 @@ class CalendarAccount:
     def validate(self) -> None:
         """Raise :class:`CalendarConfigError` if the account cannot be used."""
         if not self.address:
-            raise CalendarConfigError("An account identity (email address) is required.")
+            raise CalendarConfigError(tr("An account identity (email address) is required."))
         if not _ADDRESS_RE.match(self.address) and not self.url:
             raise CalendarConfigError(
-                f"{self.address!r} is not an email address, so a CalDAV URL is required."
+                tr(
+                    "{address} is not an email address, so a CalDAV URL is required.",
+                    address=repr(self.address),
+                )
             )
         if not self.secret:
             raise CalendarConfigError(
-                "A password is required (an app-specific password on iCloud)."
+                tr("A password is required (an app-specific password on iCloud).")
             )
         url = self.entry_point()
         if not url:
             raise CalendarConfigError(
-                "No CalDAV server known for this domain. Enter the server URL."
+                tr("No CalDAV server known for this domain. Enter the server URL.")
             )
         if not url.startswith("https://"):
             # The password travels in every request (HTTP Basic): over plain
@@ -96,14 +101,17 @@ class CalendarAccount:
             local = host in ("localhost", "127.0.0.1", "::1")
             if not (url.startswith("http://") and local):
                 raise CalendarConfigError(
-                    "The CalDAV URL must start with https:// (plain http is only "
-                    "accepted for a server on localhost)."
+                    tr("The CalDAV URL must start with https:// (plain http is only "
+                    "accepted for a server on localhost).")
                 )
         try:
             ZoneInfo(self.timezone or "UTC")
         except (ZoneInfoNotFoundError, ValueError) as e:
             raise CalendarConfigError(
-                f"{self.timezone!r} is not a known timezone (use e.g. Europe/Paris)."
+                tr(
+                    "{timezone} is not a known timezone (use e.g. Europe/Paris).",
+                    timezone=repr(self.timezone),
+                )
             ) from e
 
     def entry_point(self) -> str:
