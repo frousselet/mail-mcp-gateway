@@ -893,9 +893,7 @@
  "Top senders": "Principales remitentes",
  "No mail received in 30 days.": "Ningún correo recibido en 30 días.",
  "Top sender domains": "Principales dominios remitentes",
- "People you write to": "Personas a las que escribes",
  "No mail sent in 30 days.": "Ningún correo enviado en 30 días.",
- "Domains you write to": "Dominios a los que escribes",
  "Files received": "Archivos recibidos",
  "None in 30 days.": "Ninguno en 30 días.",
  "Files sent": "Archivos enviados",
@@ -1148,5 +1146,24 @@
  "Not kept: {what}.": "No conservado: {what}.",
  "Back to the calls": "Volver a las llamadas",
  "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "El registro guarda cada llamada y los primeros {count} caracteres de su respuesta, cifrados. Nunca guarda los adjuntos ni las contraseñas.",
- "Sending is off for this connector.": "El envío está desactivado para este conector."
+ "Sending is off for this connector.": "El envío está desactivado para este conector.",
+ "Idle": "En reposo",
+ "theme naming": "nombres de los temas",
+ "{count} theme to name": {
+  "one": "{count} tema por nombrar",
+  "other": "{count} temas por nombrar"
+ },
+ "naming for {took}, at low priority": "nombrando desde hace {took}, con prioridad baja",
+ "last naming: {count} theme in {took}": {
+  "one": "último nombrado: {count} tema en {took}",
+  "other": "último nombrado: {count} temas en {took}"
+ },
+ "Recipients": "Destinatarios",
+ "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "Temas: un modelo de lenguaje pone nombre a los temas de la página de inicio, aparte del índice y con prioridad baja, en {threads} hilos.",
+ "Top recipients": "Principales destinatarios",
+ "Top recipient domains": "Principales dominios destinatarios",
+ "Mail received per hour": "Correo recibido por hora",
+ "Mail received per week": "Correo recibido por semana",
+ "No mail arrived in this period.": "No ha llegado correo en este periodo.",
+ "Spam: only what Junk still holds. Servers empty it after a while.": "Spam: solo lo que aún guarda la carpeta Correo no deseado. Los servidores la vacían al cabo de un tiempo."
 }

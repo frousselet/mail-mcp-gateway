@@ -955,7 +955,9 @@ async def home(request: Request) -> Response:
             now=time.time(),
             open_registration=_signup_open_to_anyone(_store()),
             notice=_notice_text(request.query_params.get("notice", "")),
-            figures=_personal_figures(_uid(request) or ""),
+            figures=_personal_figures(
+                _uid(request) or "", received=request.query_params.get("received", "")
+            ),
             services=_health_view(_uid(request) or ""),
             zone=_zone(),
             view=request.query_params.get("view", "")
@@ -1004,7 +1006,7 @@ def _zone() -> str:
     return time.strftime("%Z") or tr("the server's time zone")
 
 
-def _personal_figures(uid: str) -> dict[str, Any]:
+def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
     """Every mailbox and calendar of one user, added up for the dashboard.
 
     Reading them starts in the background when a figure is missing or more
@@ -1068,6 +1070,8 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         "index": figures,
         "senders": index.senders(indexed) if indexed else None,
         "totals": index.totals(indexed) if indexed else None,
+        "received": admin.received_chart(index, indexed, received) if indexed else None,
+        "received_key": admin.received_period(received),
         "calendar": calstats.combine(cal_results),
         "themes": found,
         "themes_naming": themes_naming,
@@ -1649,6 +1653,7 @@ async def mailbox_stats(request: Request) -> Response:
     view = admin.mailbox_stats(
         box, connection, _email_of(uid),
         counter=COUNTER, history=COUNTER.history, index=server.INDEX, people=True,
+        received=request.query_params.get("received", ""),
     )
     return HTMLResponse(
         ui.mailbox_stats_page(
@@ -3150,7 +3155,7 @@ def _admin_indexes_view(store, mailboxes: list[tuple[MailAccount, str]]) -> dict
     """Both indexes, for the admin page."""
     return admin.index_view(
         server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC,
-        calendars=_every_calendar(store), calendar_index=server.CAL_INDEX,
+        calendars=_every_calendar(store), calendar_index=server.CAL_INDEX, namer=server.NAMER,
     )
 
 
@@ -3299,6 +3304,7 @@ async def admin_mailbox(request: Request) -> Response:
                 box = admin.mailbox_stats(
                     account, connection, emails.get(connection.owner_id, ""),
                     counter=COUNTER, history=COUNTER.history, index=server.INDEX,
+                    received=request.query_params.get("received", ""),
                 )
                 return HTMLResponse(
                     ui.admin_mailbox_page(

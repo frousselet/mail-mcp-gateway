@@ -153,3 +153,32 @@ def test_the_check_names_two_groups(tmp_path, fake_llama, capsys, monkeypatch, c
     out = capsys.readouterr().out
     assert "names 'Votre' for 'Votre facture EDF de novembre'" in out
     assert namer.check(tmp_path / "none") == 1
+
+
+def test_the_batch_under_way_and_the_last_one_are_known(tmp_path, monkeypatch):
+    named = Namer(_model(tmp_path))
+    seen = []
+
+    def answer(command, **kwargs):
+        seen.append((named.running_since > 0, named.running_groups))
+        return subprocess.CompletedProcess(command, 0, json.dumps(
+            {"names": ["A", "B"], "seconds": 4, "load_seconds": 1}).encode(), b"")
+
+    monkeypatch.setattr(namer.subprocess, "run", answer)
+    assert not named.running_since and not named.last_finished_at
+    assert named.name_groups([["a"], ["b"]], [[], []]) == ["A", "B"]
+    assert seen == [(True, 2)]  # while the model runs
+    assert named.running_since == 0 and named.running_groups == 0
+    assert named.last_finished_at > 0 and named.last_groups == 2 and named.last_seconds >= 0
+
+
+def test_a_batch_that_fails_is_no_longer_under_way(tmp_path, monkeypatch):
+    named = Namer(_model(tmp_path))
+
+    def slow(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(namer.subprocess, "run", slow)
+    with pytest.raises(NamerError):
+        named.name_groups([["a"]], [[]])
+    assert named.running_since == 0 and named.last_groups == 1

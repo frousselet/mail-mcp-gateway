@@ -1120,3 +1120,57 @@ async def test_the_list_of_themes_needs_the_form_token(client, gateway):
     refused = await client.post("/themes", data={"themes": "x", "csrf": "wrong"})
     assert refused.status_code == 403
     assert "themes" not in gateway.store.get_user(gateway.owner)
+
+
+# --- the naming of the themes, beside the index -------------------------------
+
+
+def _naming(**changes):
+    naming = {"enabled": True, "model": "Qwen3.5-2B-GGUF", "available": True, "problem": "",
+              "threads": 2, "running": False, "since": 0.0, "groups": 0, "last_at": 0.0,
+              "last_groups": 0, "last_seconds": 0.0, "named": 0, "busy_seconds": 0.0}
+    return {**naming, **changes}
+
+
+def _read_box():
+    return _box(vectors=(10, 10), status={"messages": 10, "backlog": 0, "synced_at": 0,
+                                          "error": ""})
+
+
+def test_the_admin_shows_the_themes_being_named_while_the_index_is_up_to_date():
+    now = time.time()
+    view = _view([_read_box()], naming=_naming(running=True, since=now - 240, groups=12))
+    assert admin.index_busy(view)  # the page updates by itself meanwhile
+    html = ui.index_sections(view, now, busy=True)
+    assert "Up to date" in html  # the index itself
+    assert "12 themes to name" in html and "naming for 4 min, at low priority" in html
+    assert "names the themes of the home page, apart from the index and at low priority, " \
+           "on 2 threads" in html
+
+
+def test_the_admin_shows_the_last_naming_or_why_it_stopped():
+    now = time.time()
+    done = _view([_read_box()],
+                 naming=_naming(last_at=now - 600, last_groups=1, last_seconds=45))
+    assert not admin.index_busy(done)
+    html = ui.index_sections(done, now, busy=False)
+    assert "10 min" in html and "last naming: 1 theme in 45 s" in html
+    stopped = _view([_read_box()],
+                    naming=_naming(available=False, problem="the language model failed"))
+    assert "the language model failed" in ui.index_sections(stopped, now, busy=False)
+    idle = ui.index_sections(_view([_read_box()], naming=_naming()), now, busy=False)
+    assert "Idle" in idle and "theme naming" in idle
+    assert "theme naming" not in ui.index_sections(_view([_read_box()]), now, busy=False)
+
+
+def test_the_naming_view_reads_the_namer():
+    assert admin.naming_view(None) == {"enabled": False}
+    assert admin.naming_view(SimpleNamespace(info=None)) == {"enabled": False}
+    namer = SimpleNamespace(
+        info=SimpleNamespace(short_name="Qwen3.5-2B-GGUF"), available=True, problem="",
+        threads=2, running_since=100.0, running_groups=3, last_finished_at=50.0,
+        last_groups=2, last_seconds=30.0, named=5, busy_seconds=80.0,
+    )
+    view = admin.naming_view(namer)
+    assert view["running"] and view["since"] == 100.0 and view["groups"] == 3
+    assert view["last_groups"] == 2 and view["model"] == "Qwen3.5-2B-GGUF"

@@ -691,6 +691,43 @@ class MailIndex:
             )
         ]
 
+    # Dates before this are a broken Date header, not mail that arrived.
+    EARLIEST_ARRIVAL = 631_152_000.0  # 1990-01-01
+
+    def arrival_marks(
+        self, account_ids: list[str], since: float, until: float
+    ) -> list[tuple[float, bool]]:
+        """When the mail of some mailboxes is dated, from ``since`` to
+        ``until``, oldest first: ``(date, received)``, ``received`` False
+        for spam (in Junk). Sent, Drafts and Trash are left out."""
+        if not account_ids:
+            return []
+        marks = ",".join("?" * len(account_ids))
+        return [
+            (float(date), not junk)
+            for date, junk in self.db.execute(
+                "SELECT d.date, coalesce(f.role, '') = 'junk' FROM docs d LEFT JOIN folders f "
+                "ON f.account_id = d.account_id AND f.raw = d.folder "
+                f"WHERE d.account_id IN ({marks}) AND d.date >= ? AND d.date < ? "
+                "AND coalesce(f.role, '') NOT IN ('sent', 'drafts', 'trash') ORDER BY d.date",
+                (*account_ids, max(since, self.EARLIEST_ARRIVAL), until),
+            )
+        ]
+
+    def oldest_arrival(self, account_ids: list[str]) -> float | None:
+        """The date of the oldest mail :meth:`arrival_marks` counts, if any."""
+        if not account_ids:
+            return None
+        marks = ",".join("?" * len(account_ids))
+        (oldest,) = self.db.execute(
+            "SELECT min(d.date) FROM docs d LEFT JOIN folders f "
+            "ON f.account_id = d.account_id AND f.raw = d.folder "
+            f"WHERE d.account_id IN ({marks}) AND d.date >= ? "
+            "AND coalesce(f.role, '') NOT IN ('sent', 'drafts', 'trash')",
+            (*account_ids, self.EARLIEST_ARRIVAL),
+        ).fetchone()
+        return float(oldest) if oldest is not None else None
+
     def remove(self, account_id: str, raw: str, uids: set[int]) -> int:
         removed = 0
         ordered = sorted(uids)

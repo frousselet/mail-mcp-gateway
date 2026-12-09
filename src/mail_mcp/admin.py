@@ -519,13 +519,15 @@ def index_view(
     semantic: Any = None,
     calendars: list[tuple[CalendarAccount, str]] | None = None,
     calendar_index: Any = None,
+    namer: Any = None,
 ) -> dict[str, Any]:
     """Where the full-text index stands, overall and for each indexed mailbox,
     and the index of the calendars.
 
     ``accounts`` are every mailbox with its owner's address; ``semantic`` the
     search by meaning (:class:`mail_mcp.semantic.SemanticIndexer`), if any;
-    ``calendars`` every calendar account with its owner's address.
+    ``calendars`` every calendar account with its owner's address; ``namer``
+    the language model that names the themes (:class:`mail_mcp.namer.Namer`).
     """
     if index is None:
         return {"enabled": False}
@@ -587,6 +589,7 @@ def index_view(
             total - done for box in boxes if box["vectors"] for done, total in [box["vectors"]]
         ),
         "calendars": calendar_index_view(calendar_index, calendars or [], semantic),
+        "naming": naming_view(namer),
         "files": {
             "mailboxes": len(counted),
             "files": sum(figures["files"] for figures in counted),
@@ -643,15 +646,69 @@ def calendar_index_view(
 
 
 def index_busy(view: dict[str, Any]) -> bool:
-    """True while an index still has something to read: the admin page then
-    updates its index sections by itself."""
+    """True while an index still has something to read, or the themes are
+    being named: the admin page then updates its index sections by itself."""
     if not view.get("enabled") or not view.get("available"):
         return False
     calendars = view.get("calendars") or {}
     return bool(
         view["backlog"] or view["waiting"] or view["meaning_left"]
         or (calendars.get("enabled") and (calendars["waiting"] or calendars["meaning_left"]))
+        or (view.get("naming") or {}).get("running")
     )
+
+
+# The periods of the chart of the mail received: the 30 days read on the
+# mail server by default, the others from the index.
+RECEIVED_PERIODS = ("24h", "7d", "30d", "90d", "1y", "all")
+RECEIVED_DEFAULT = "30d"
+
+
+def received_period(key: str | None) -> str:
+    return key if key in RECEIVED_PERIODS else RECEIVED_DEFAULT
+
+
+def received_chart(
+    index: Any, account_ids: list[str], key: str, *, now: float | None = None
+) -> dict[str, Any] | None:
+    """The mail received over a period other than the last 30 days, and its
+    spam, in columns of an hour, a day, a week or a month, from the index;
+    None for the last 30 days or without an index."""
+    from mail_mcp import activity
+
+    key = received_period(key)
+    if key == RECEIVED_DEFAULT or not account_ids or index is None or not index.available:
+        return None
+    now = time.time() if now is None else now
+    oldest = index.oldest_arrival(account_ids) if key == "all" else None
+    period = activity.parse_period(key, "", "", now=now, oldest=oldest or now - 86400)
+    unit, buckets = activity.columns(
+        index.arrival_marks(account_ids, period.start, period.end), period, years=True
+    )
+    return {"key": key, "unit": unit, "buckets": buckets, "label": period.label}
+
+
+def naming_view(namer: Any) -> dict[str, Any]:
+    """The language model that names the themes of the home page: the batch
+    it is naming, or the last one. It runs apart from the index, at low
+    priority, so the index can be up to date while it works."""
+    if namer is None or namer.info is None:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "model": namer.info.short_name,
+        "available": namer.available,
+        "problem": namer.problem,
+        "threads": namer.threads,
+        "running": bool(namer.running_since),
+        "since": namer.running_since,
+        "groups": namer.running_groups,
+        "last_at": namer.last_finished_at,
+        "last_groups": namer.last_groups,
+        "last_seconds": namer.last_seconds,
+        "named": namer.named,
+        "busy_seconds": namer.busy_seconds,
+    }
 
 
 def _meaning_view(index: Any, semantic: Any, accounts: list[MailAccount]) -> dict[str, Any]:
@@ -707,15 +764,18 @@ def mailbox_stats(
     history: MailHistory | None,
     index: Any,
     people: bool = False,
+    received: str = "",
 ) -> dict[str, Any]:
     """Everything the mailbox page shows about one mailbox.
 
     ``people`` adds who writes to it, read from the index: only for the
     mailbox's own user, never for an administrator looking at someone else's.
+    ``received``: the period of the chart of the mail received
+    (:data:`RECEIVED_PERIODS`).
     """
     points = history.points(account) if history is not None else []
     status = detail = figures = None
-    senders = totals = None
+    senders = totals = chart = None
     if account.index and index is not None and index.available:
         status = index.status(account.account_id)
         if status is not None:
@@ -724,6 +784,7 @@ def mailbox_stats(
             if people:
                 senders = index.senders([account.account_id])
             totals = index.totals([account.account_id], people=people)
+            chart = received_chart(index, [account.account_id], received)
     return {
         **mailbox_view(account, connection, counter, index),
         "owner": owner_email,
@@ -739,6 +800,8 @@ def mailbox_stats(
         "people": people,
         "indexed_senders": senders,
         "indexed_totals": totals,
+        "received": chart,
+        "received_key": received_period(received),
     }
 
 

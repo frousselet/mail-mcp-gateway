@@ -179,8 +179,9 @@ def _html(blocks) -> str:
 def test_the_mail_view_shows_the_whole_duration():
     page = _html(ui.mail_blocks(None, junk=4, junk_unseen=1, people=True, zone="CET", curve="",
                                 totals=_totals()))
-    assert "People you write to" in page and "bob@example.test" in page
-    assert "Domains you write to" in page
+    assert "Top recipients" in page and "bob@example.test" in page
+    assert "Top recipient domains" in page
+    assert '<h2 id="recipients">' in page
     assert "Top spam senders" in page and "win@spam.test" in page
     assert "Everything in Junk" in page and "Files received" in page and "Files sent" in page
     assert "All indexed mail" in page
@@ -201,3 +202,31 @@ def test_someone_elses_mailbox_shows_no_address():
                                 totals=_totals()))
     assert "bob@example.test" not in page and "win@spam.test" not in page
     assert "Files received" in page
+
+
+def test_recipients_have_a_section_of_their_own_like_the_senders():
+    recent = mailstats.RecentMail(days=["2026-12-08"], received=[3], spam=[0], sent=[2],
+                                  has_sent=True)
+    recent.senders.update({"ann@example.test": 3})
+    recent.domains.update({"example.test": 3})
+    recent.recipients.update({"dan@recent.test": 2})
+    recent.recipient_domains.update({"recent.test": 2})
+    page = _html(ui.mail_blocks(recent, junk=None, junk_unseen=None, people=True, zone="CET",
+                                curve="", totals=_totals()))
+    senders = page[page.index('id="senders"'):page.index('id="recipients"')]
+    recipients = page[page.index('id="recipients"'):]
+    assert "ann@example.test" in senders and "dan@recent.test" not in senders
+    assert "bob@example.test" not in senders
+    # The last 30 days first, then all the indexed mail, as for the senders.
+    assert recipients.index("dan@recent.test") < recipients.index("bob@example.test")
+    assert recipients.count(">Top recipients<") == 2
+    assert recipients.count(">Top recipient domains<") == 2
+    assert "recent.test" in recipients and "All indexed mail" in recipients
+
+
+def test_without_sent_mail_there_is_no_recipient_section():
+    recent = mailstats.RecentMail(days=["2026-12-08"], received=[3], spam=[0], sent=[0])
+    recent.senders.update({"ann@example.test": 3})
+    page = _html(ui.mail_blocks(recent, junk=None, junk_unseen=None, people=True, zone="CET",
+                                curve=""))
+    assert 'id="senders"' in page and 'id="recipients"' not in page
