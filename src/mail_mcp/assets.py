@@ -874,11 +874,28 @@ table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
 .heat tbody th { width: 2.6rem; font-size: var(--t-xs); color: var(--ink-3); font-weight: 600; }
 .heat thead th:first-child { width: 2.6rem; }
 .heat td { height: 20px; border-radius: 5px; background: var(--surface-3); }
-.heat .h1, .heat-key .h1 { background: color-mix(in oklab, var(--chart-1) 22%, var(--surface)); }
-.heat .h2, .heat-key .h2 { background: color-mix(in oklab, var(--chart-1) 42%, var(--surface)); }
-.heat .h3, .heat-key .h3 { background: color-mix(in oklab, var(--chart-1) 62%, var(--surface)); }
-.heat .h4, .heat-key .h4 { background: color-mix(in oklab, var(--chart-1) 82%, var(--surface)); }
-.heat .h5, .heat-key .h5 { background: var(--chart-1); }
+.heat .h1, .heat-key .h1, .year .h1 { background: color-mix(in oklab, var(--chart-1) 22%, var(--surface)); }
+.heat .h2, .heat-key .h2, .year .h2 { background: color-mix(in oklab, var(--chart-1) 42%, var(--surface)); }
+.heat .h3, .heat-key .h3, .year .h3 { background: color-mix(in oklab, var(--chart-1) 62%, var(--surface)); }
+.heat .h4, .heat-key .h4, .year .h4 { background: color-mix(in oklab, var(--chart-1) 82%, var(--surface)); }
+.heat .h5, .heat-key .h5, .year .h5 { background: var(--chart-1); }
+/* A year, a week a column and a day a cell, as on GitHub. The cells are
+   square whatever the width; under 40rem the grid scrolls, latest weeks first. */
+.year { width: 100%; min-width: 40rem; border-collapse: separate; border-spacing: 3px; table-layout: fixed; }
+table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
+.year thead th {
+  font-size: var(--t-xs); font-weight: 400; color: var(--ink-3); text-align: start;
+  white-space: nowrap; overflow: hidden; text-overflow: clip;
+}
+.year thead th:first-child, .year tbody th { width: 2.6rem; }
+.year tbody th { font-size: var(--t-xs); color: var(--ink-3); font-weight: 600; text-align: start; white-space: nowrap; }
+/* The names of the days stay in view while the weeks scroll. */
+.year tbody th, .year thead th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--surface); }
+.year td span:first-child { display: block; aspect-ratio: 1; border-radius: 3px; }
+.year .h0 { background: var(--surface-3); }
+.year td:hover span:first-child { outline: 2px solid var(--ink-2); outline-offset: 1px; }
+/* The scroller holds the cells' hidden labels too, or they would widen the page. */
+.year-chart .table-wrap { position: relative; padding: 3px 0; }
 .heat-key { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: auto; }
 .heat-key span { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
 .heat-key span:first-child { margin-inline-start: var(--s1); }
@@ -901,7 +918,7 @@ table.heat th, table.heat td { padding: 0; border: 0; vertical-align: middle; }
 @media (forced-colors: active) {
   .seg-ok, .bar, .c-ok, .meter > span { background: CanvasText; fill: CanvasText; }
   .c-line, .ring .ring-fill { stroke: CanvasText; }
-  .heat td { forced-color-adjust: none; }
+  .heat td, .year td span { forced-color-adjust: none; }
   .seg-alert { background: Highlight; }
 }
 
@@ -2469,8 +2486,19 @@ function followIndexes() {
   setTimeout(update, 10000);
 }
 
+// A grid wider than the screen opens on its latest end: the right, or the
+// left on a right-to-left page.
+function toEnd() {
+  document.querySelectorAll('.table-wrap.to-end').forEach(function (wrap) {
+    if (wrap.scrollWidth <= wrap.clientWidth) return;
+    var rtl = getComputedStyle(wrap).direction === 'rtl';
+    wrap.scrollLeft = rtl ? -wrap.scrollWidth : wrap.scrollWidth;
+  });
+}
+
 document.addEventListener('DOMContentLoaded', function () {
   localiseTimestamps();
+  toEnd();
   groupByDay();
   liveLog();
   periodBar();

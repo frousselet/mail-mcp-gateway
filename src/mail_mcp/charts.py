@@ -22,9 +22,10 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from html import escape
 
-from mail_mcp.i18n import num, pct, tr, trn, weekdays
+from mail_mcp.i18n import full_date, num, pct, short_month, tr, trn, weekdays
 
 
 def _esc(value: object) -> str:
@@ -453,6 +454,85 @@ def week_heatmap(
     <caption class="sr-only">{_esc(tr("{title}, by weekday and hour", title=title))}</caption>
     <thead><tr><th scope="col"><span class="sr-only">{tr('Day')}</span></th>{head}</tr></thead>
     <tbody>{"".join(body)}</tbody>
+  </table></div>
+</figure>"""
+
+
+YEAR_WEEKS = 53  # columns of the year grid: this week and the 52 before
+
+
+def year_heatmap(days: dict[int, int], today: date, *, title: str) -> str:
+    """A year day by day, a week a column and a day a cell, as on GitHub.
+
+    ``days`` holds a count by ``date.toordinal()``. The grid ends on today and
+    starts on the Monday 52 weeks before this week's. Five shades split the
+    days that have mail into fifths, so one very busy day does not leave every
+    other day pale; the count of each day is in its tooltip and, for screen
+    readers, in the cell.
+    """
+    last = today.toordinal()
+    first = last - today.weekday() - (YEAR_WEEKS - 1) * 7
+    counts = [days.get(ordinal, 0) for ordinal in range(first, last + 1)]
+    total = sum(counts)
+    busy = sorted(value for value in counts if value)
+    cuts = [busy[int(len(busy) * share)] for share in (0.2, 0.4, 0.6, 0.8)] if busy else []
+
+    def level(value: int) -> int:
+        return 1 + sum(1 for cut in cuts if value > cut) if value else 0
+
+    names = weekdays()
+    # The months over the columns: one heading per run of weeks whose Monday
+    # falls in the same month, left blank when the run is too short to hold it.
+    runs: list[list[int]] = []
+    for week in range(YEAR_WEEKS):
+        month = date.fromordinal(first + week * 7).month
+        if runs and runs[-1][0] == month:
+            runs[-1][1] += 1
+        else:
+            runs.append([month, 1])
+    head = "".join(
+        f'<th scope="colgroup" colspan="{span}">{_esc(short_month(month)) if span > 1 else ""}</th>'
+        for month, span in runs
+    )
+    rows = []
+    for weekday in range(7):
+        cells = []
+        for week in range(YEAR_WEEKS):
+            ordinal = first + week * 7 + weekday
+            if ordinal > last:
+                cells.append('<td class="later"></td>')
+                continue
+            day = date.fromordinal(ordinal)
+            value = counts[ordinal - first]
+            said = tr("{day}: {count}", day=full_date(day.day, day.month, day.year, weekday),
+                      count=_count(value, "messages"))
+            cells.append(
+                f'<td title="{_esc(said)}"><span class="h{level(value)}"></span>'
+                f'<span class="sr-only">{_esc(said)}</span></td>'
+            )
+        label = _esc(names[weekday])
+        if weekday % 2 or weekday == 6:  # Mon, Wed, Fri are named, as on GitHub
+            label = f'<span class="sr-only">{label}</span>'
+        rows.append(f'<tr><th scope="row">{label}</th>{"".join(cells)}</tr>')
+    shades = "".join(f'<span class="h{n}"></span>' for n in range(1, 6))
+    legend = ""
+    if total:
+        peak = max(range(len(counts)), key=lambda i: (counts[i], i))
+        day = date.fromordinal(first + peak)
+        when = full_date(day.day, day.month, day.year, day.weekday())
+        legend = _esc(tr("Busiest: {when}", when=when))
+    sub = trn("{count} message in the last year", "{count} messages in the last year", total)
+    return f"""
+<figure class="chart year-chart">
+  {_caption(title, sub)}
+  <p class="legend"><span>{legend}</span>
+    <span class="heat-key" aria-hidden="true">{_esc(tr("Fewer"))}{shades}{_esc(tr("More"))}</span>
+  </p>
+  <div class="table-wrap to-end"><table class="year">
+    <caption class="sr-only">{_esc(tr("{title}, by day", title=title))}</caption>
+    <thead><tr><th scope="col"><span class="sr-only">{_esc(tr("Day"))}</span></th>{head}</tr>
+    </thead>
+    <tbody>{"".join(rows)}</tbody>
   </table></div>
 </figure>"""
 

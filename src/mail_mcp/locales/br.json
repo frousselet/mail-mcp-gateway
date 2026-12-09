@@ -1373,5 +1373,14 @@
  "is present": "zo anezhañ",
  "is absent": "n'eus ket anezhañ",
  "is over": "a zo brasoc'h eget",
- "is under": "a zo bihanoc'h eget"
+ "is under": "a zo bihanoc'h eget",
+ "Mail activity": "Oberiantiz ar postel",
+ "{title}, by day": "{title}, dre zeiz",
+ "{count} message in the last year": {
+  "one": "{count} gemennadenn er bloaz diwezhañ",
+  "two": "{count} gemennadenn er bloaz diwezhañ",
+  "few": "{count} gemennadenn er bloaz diwezhañ",
+  "other": "{count} kemennadenn er bloaz diwezhañ"
+ },
+ "{day}: {count}": "{day}: {count}"
 }

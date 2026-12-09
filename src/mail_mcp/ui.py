@@ -1308,12 +1308,14 @@ def home_page(
         side = _tile(tools, span="span-4")
     summary = _summary_blocks(figures) if figures else ""
     outage = _outage_tile(down, now) if down else ""
+    year = _tile(_year_chart(figures, now)) if figures and figures["mailboxes"] else ""
     body = f"""
 {_notice(notice, "ok")}
 {headline}
 {outage}
 {kpis}
 <div class="bento">
+  {year}
   <section class="tile span-8">{trend}</section>
   {side}
   {_tile(health_list, title=tr("Connectors"), name="plug", span="span-8", ident="health",
@@ -1325,6 +1327,27 @@ def home_page(
 {summary}
 """
     return page(body, title=tr("Dashboard"), wide=True, email=email, current="home")
+
+
+def _year_chart(figures: dict[str, Any], now: float) -> str:
+    """The mail of every mailbox day by day over the last year, by the date of
+    each message: the first thing under the key figures of the overview."""
+    import datetime as _dt
+
+    title = tr("Mail activity")
+    days = figures["days"]
+    if days is None:
+        return _empty_chart(
+            title,
+            tr("Reading the date of every message.") if figures["reading"]
+            else tr("The dates of the messages could not be read."),
+        )
+    chart = charts.year_heatmap(days, _dt.date.fromtimestamp(now), title=title)
+    if figures["days_missing"]:
+        chart += (
+            f'<p class="chart-note">{esc(trn("{count} mailbox not read yet.", "{count} mailboxes not read yet.", figures["days_missing"]))}</p>'
+        )
+    return chart
 
 
 def _mail_kpis(figures: dict[str, Any]) -> str:

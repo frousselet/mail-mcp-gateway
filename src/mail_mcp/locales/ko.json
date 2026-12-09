@@ -1202,5 +1202,11 @@
  "is present": "있음",
  "is absent": "없음",
  "is over": "다음보다 큼",
- "is under": "다음보다 작음"
+ "is under": "다음보다 작음",
+ "Mail activity": "메일 활동",
+ "{title}, by day": "{title}, 일별",
+ "{count} message in the last year": {
+  "other": "지난 1년간 메시지 {count}개"
+ },
+ "{day}: {count}": "{day}: {count}"
 }
