@@ -248,7 +248,7 @@ def test_the_calendar_form_offers_the_index():
         values={"index": True, "index_semantic": False},
     )
     assert 'id="index" name="index" value="1" checked' in page
-    assert "Index events and tasks." in page
+    assert "Index events and tasks" in page
     assert 'id="index_semantic_label">' in page  # active: the index is on
     calendar = web._calendar_from_form(
         {"address": "ada@example.test", "index": "1", "index_semantic": "1"}

@@ -56,6 +56,11 @@ async def client():
             yield http
 
 
+def _listed(page: str) -> str:
+    """The rows of the live list, without the filters above them."""
+    return page.split('id="live-list"', 1)[1].split("</ul>\n", 1)[0]
+
+
 async def _run_tools(client, connection, calls):
     """Drive real MCP calls so the middleware records them."""
     from tests.test_web_oauth import _call, _mcp_session, _token
@@ -93,8 +98,9 @@ async def test_tool_calls_show_up_in_the_view(
     assert "subject=Invoice" in body
     assert "Logged connector" in body
     assert "ada@example.test" in body
-    assert "Succeeded" in body and "Failed" in body
-    assert '<dt>Calls</dt><dd class="figure-value">3</dd>' in body
+    assert 'aria-label="Succeeded"' in body and 'aria-label="Failed"' in body
+    assert body.count('<details class="call">') == 3
+    assert 'id="live-list"' in body and 'data-cursor="' in body
 
 
 async def test_filters_narrow_the_view(client, connection, activity_log, monkeypatch):
@@ -104,13 +110,17 @@ async def test_filters_narrow_the_view(client, connection, activity_log, monkeyp
     monkeypatch.setattr(web, "_uid", lambda request: OWNER)
 
     only = await client.get("/logs", params={"tool": "list_folders"})
-    assert "list_folders" in only.text
-    # The filters narrow the register; the figures above it cover the period.
-    assert '<span class="label">Action</span><code>list_messages</code>' not in only.text
+    listed = _listed(only.text)
+    assert "<code>list_folders</code>" in listed
+    assert "<code>list_messages</code>" not in listed
+
+    words = await client.get("/logs", params={"q": "LIMIT 2"})
+    assert "<code>list_messages</code>" in _listed(words.text)
+    assert "<code>list_folders</code>" not in _listed(words.text)
 
     failures = await client.get("/logs", params={"status": "error"})
     assert "No call matches these filters" in failures.text
-    assert "Clear filters" in failures.text
+    assert 'id="live-reset"' in failures.text
 
     other_connector = await client.get(
         "/logs", params={"connection_id": "con_somebody_else"}
@@ -202,8 +212,8 @@ async def test_the_period_bounds_every_figure(client, connection, activity_log, 
         activity_log.append(ActivityEntry(ts=now - days * 86400, tool=tool, owner_id=OWNER))
     monkeypatch.setattr(web, "_uid", lambda request: OWNER)
 
-    week = (await client.get("/logs")).text  # the last 7 days by default
-    assert '<dt>Calls</dt><dd class="figure-value">2</dd>' in week
+    week = (await client.get("/logs", params={"view": "stats"})).text  # 7 days by default
+    assert 'Calls</div><div class="stat-value">2</div>' in week
     assert "old_tool" not in week and "recent_tool" in week
     assert "<span>Calls per day</span><span class=\"sub\">Last 7 days</span>" in week
     assert "When agents call" in week and "Time per tool" in week
@@ -227,3 +237,93 @@ async def test_the_period_bounds_every_figure(client, connection, activity_log, 
 
     wrong = (await client.get("/logs", params={"period": "custom", "since": "tomorrow"})).text
     assert "Enter dates as YYYY-MM-DD." in wrong
+
+
+# --- the live log ----------------------------------------------------------------
+
+
+async def test_the_feed_sends_the_calls_made_since_the_page_loaded(
+    client, connection, activity_log, monkeypatch
+):
+    import re
+    import time
+
+    from mail_mcp.activity import ActivityEntry
+
+    monkeypatch.setattr(web, "_uid", lambda request: OWNER)
+    activity_log.append(ActivityEntry(ts=time.time() - 60, tool="list_folders", owner_id=OWNER))
+    page = (await client.get("/logs")).text
+    cursor = re.search(r'data-cursor="([^"]+)"', page).group(1)
+
+    # Nothing new: the answer says so once it has waited.
+    monkeypatch.setattr(web, "LIVE_WAIT", 0.2)
+    monkeypatch.setattr(web, "LIVE_STEP", 0.05)
+    quiet = await client.get("/logs/feed", params={"cursor": cursor, "wait": "1"})
+    assert quiet.json() == {"html": "", "cursor": cursor, "added": 0}
+    assert quiet.headers["cache-control"] == "no-store"
+
+    activity_log.append(ActivityEntry(ts=time.time(), tool="get_message", owner_id=OWNER,
+                                      arguments={"uid": 7}))
+    activity_log.append(ActivityEntry(ts=time.time(), tool="secret_tool", owner_id="usr_other"))
+    activity_log.append(ActivityEntry(ts=time.time(), tool="list_messages", owner_id=OWNER))
+    fresh = (await client.get("/logs/feed", params={"cursor": cursor})).json()
+    assert fresh["added"] == 2
+    assert fresh["html"].index("list_messages") < fresh["html"].index("get_message")
+    assert "secret_tool" not in fresh["html"] and "list_folders" not in fresh["html"]
+    assert fresh["cursor"] != cursor
+
+    # The filters apply to what arrives too.
+    only = (await client.get(
+        "/logs/feed", params={"cursor": cursor, "tool": "get_message"}
+    )).json()
+    assert only["added"] == 1 and "list_messages" not in only["html"]
+
+    # Asked again from the new cursor: nothing twice.
+    again = (await client.get("/logs/feed", params={"cursor": fresh["cursor"]})).json()
+    assert again["added"] == 0
+
+
+async def test_the_feed_starts_over_when_the_log_is_rewritten(
+    client, connection, activity_log, monkeypatch
+):
+    import time
+
+    from mail_mcp.activity import ActivityEntry
+
+    monkeypatch.setattr(web, "_uid", lambda request: OWNER)
+    activity_log.append(ActivityEntry(ts=time.time(), tool="list_folders", owner_id=OWNER))
+    cursor = activity_log.cursor()
+    activity_log.append(ActivityEntry(ts=time.time() - 400 * 86400, tool="ancient",
+                                      owner_id=OWNER))
+    activity_log.prune(force=True)  # a new file, without the call older than a year
+    answer = (await client.get("/logs/feed", params={"cursor": cursor})).json()
+    assert answer == {"reset": True}
+
+    newest = (await client.get("/logs/feed")).json()
+    assert "list_folders" in newest["html"] and newest["more"] is False
+
+
+async def test_older_calls_come_by_page(client, connection, activity_log, monkeypatch):
+    import time
+
+    from mail_mcp.activity import ActivityEntry
+
+    monkeypatch.setattr(web, "_uid", lambda request: OWNER)
+    now = time.time()
+    for minutes in range(5, 0, -1):
+        activity_log.append(ActivityEntry(ts=now - minutes * 60, tool=f"tool_{minutes}",
+                                          owner_id=OWNER))
+    first = await client.get("/logs", params={"limit": 2})
+    listed = _listed(first.text)
+    assert "tool_1" in listed and "tool_2" in listed and "tool_3" not in listed
+    assert 'id="live-more" href="/logs?limit=102"' in first.text
+    older = (await client.get(
+        "/logs/feed", params={"before": str(now - 2 * 60), "limit": 2}
+    )).json()
+    assert "tool_3" in older["html"] and "tool_4" in older["html"]
+    assert "tool_2" not in older["html"] and older["more"] is True
+
+
+async def test_the_feed_needs_a_session(client):
+    response = await client.get("/logs/feed")
+    assert response.status_code == 401

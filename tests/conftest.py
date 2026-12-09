@@ -25,6 +25,8 @@ _TEST_DATA = Path(tempfile.mkdtemp(prefix="mail-mcp-tests-"))
 os.environ["MAIL_STORE"] = str(_TEST_DATA / "store.json")
 # No model for the search by meaning unless a test brings its own (tiny) one.
 os.environ["MAIL_SEMANTIC_MODEL"] = str(_TEST_DATA / "no-model")
+# The servers of the test mailboxes are checked only where a test asks for it.
+os.environ["MAIL_HEALTH_INTERVAL"] = "0"
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402

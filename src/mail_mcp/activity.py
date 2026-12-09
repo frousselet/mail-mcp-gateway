@@ -325,6 +325,79 @@ class ActivityLog:
                 break
         return out
 
+    # --- the live log ------------------------------------------------------
+    # A cursor is the file's inode and the length already read: new calls are
+    # the bytes after it. A rewrite (pruning, a shorter retention) gives the
+    # file a new inode, and the page then reads it whole again.
+
+    def cursor(self) -> str:
+        """Where the file ends now, to tell cheaply whether anything was written."""
+        try:
+            stat = self._path.stat()
+        except OSError:
+            return "0.0"
+        return f"{stat.st_ino}.{stat.st_size}"
+
+    def _read_from(self, offset: int) -> tuple[list[str], str]:
+        """Whole lines from ``offset`` to the end, and the cursor after them."""
+        try:
+            with self._path.open("rb") as handle:
+                inode = os.fstat(handle.fileno()).st_ino
+                handle.seek(offset)
+                data = handle.read()
+        except OSError:
+            return [], "0.0"
+        # A call being written may not have its newline yet: leave it for later.
+        end = data.rfind(b"\n") + 1
+        lines = data[:end].decode("utf-8", errors="replace").splitlines()
+        return lines, f"{inode}.{offset + end}"
+
+    def _kept(self, lines: list[str], owner_id: str | None) -> list[ActivityEntry]:
+        floor = self.cutoff()
+        out = []
+        for line in reversed(lines):
+            entry = ActivityEntry.from_json(line)
+            if entry is None or entry.ts < floor:
+                continue
+            if owner_id is not None and entry.owner_id != owner_id:
+                continue
+            out.append(entry)
+        return out
+
+    def snapshot(self, *, owner_id: str | None = None) -> tuple[list[ActivityEntry], str]:
+        """Every call kept (most recent first), and the cursor where the reading stopped."""
+        if not self.enabled or not self._path.exists():
+            return [], self.cursor()
+        lines, cursor = self._read_from(0)
+        return self._kept(lines, owner_id), cursor
+
+    def read_after(
+        self, cursor: str, *, owner_id: str | None = None
+    ) -> tuple[list[ActivityEntry] | None, str]:
+        """The calls written after ``cursor``, most recent first, and the new cursor.
+
+        None instead of the calls when the file was rewritten since: read it
+        whole again (:meth:`snapshot`).
+        """
+        try:
+            inode, offset = (int(part) for part in cursor.split(".", 1))
+        except ValueError:
+            return None, self.cursor()
+        if not self.enabled or not self._path.exists():
+            return None, self.cursor()
+        try:
+            stat = self._path.stat()
+        except OSError:
+            return None, "0.0"
+        if stat.st_ino != inode or stat.st_size < offset:
+            return None, self.cursor()
+        if stat.st_size == offset:
+            return [], cursor
+        lines, after = self._read_from(offset)
+        if after.split(".", 1)[0] != str(inode):
+            return None, after
+        return self._kept(lines, owner_id), after
+
     def stats(self, owner_id: str | None = None) -> dict[str, Any]:
         """Counts for the header of the logs page."""
         return stats_of(self.read(owner_id=owner_id, limit=None))
@@ -377,6 +450,26 @@ def stats_of(entries: list[ActivityEntry]) -> dict[str, Any]:
     }
 
 
+def mentions(entry: ActivityEntry, words: str) -> bool:
+    """Whether every word of ``words`` is in the call: its tool, account,
+    connector, arguments or answer (case and accents ignored)."""
+    wanted = _folded(words).split()
+    if not wanted:
+        return True
+    text = _folded(" ".join([
+        entry.tool, entry.account, entry.connection_label, entry.detail,
+        *(f"{key} {value}" for key, value in (entry.arguments or {}).items()),
+    ]))
+    return all(word in text for word in wanted)
+
+
+def _folded(text: str) -> str:
+    import unicodedata
+
+    decomposed = unicodedata.normalize("NFKD", str(text).casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def select(
     entries: list[ActivityEntry],
     *,
@@ -384,9 +477,14 @@ def select(
     account: str | None = None,
     tool: str | None = None,
     status: str | None = None,
-    limit: int = 200,
+    words: str | None = None,
+    before: float | None = None,
+    limit: int | None = 200,
 ) -> list[ActivityEntry]:
-    """Filter entries already read (most recent first), like ``read`` does."""
+    """Filter entries already read (most recent first), like ``read`` does.
+
+    ``words``: see :func:`mentions`; ``before``: only calls made earlier.
+    """
     out: list[ActivityEntry] = []
     for entry in entries:
         if connection_id and entry.connection_id != connection_id:
@@ -397,8 +495,12 @@ def select(
             continue
         if status and entry.status != status:
             continue
+        if before is not None and entry.ts >= before:
+            continue
+        if words and not mentions(entry, words):
+            continue
         out.append(entry)
-        if len(out) >= max(1, limit):
+        if limit is not None and len(out) >= max(1, limit):
             break
     return out
 

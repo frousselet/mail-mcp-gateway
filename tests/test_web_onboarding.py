@@ -53,20 +53,31 @@ def _mailbox_form(imap_server, password: str | None = None) -> dict[str, str]:
 
 
 async def _new_connector(client: httpx.AsyncClient, label: str = "Work") -> str:
-    """Create a connector and return its id, read back from the redirect."""
+    """Create a connector and return its id, read back from the redirect.
+
+    The wizard: its name, then a mailbox (skipped here), then its credentials.
+    """
     response = await client.post("/connections/new", data={"label": label})
     assert response.status_code == 303, response.text
     location = response.headers["location"]
-    connection_id = re.search(r"/connections/([^/]+)/credentials", location).group(1)
+    connection_id = re.search(r"/connections/([^/?]+)\?step=2$", location).group(1)
     connection = server.STORE.get_connection(connection_id)
     assert connection is not None
     assert connection.label == label
 
+    step2 = await client.get(location)
+    assert step2.status_code == 200
+    assert 'name="wizard" value="1"' in step2.text
+    assert 'aria-label="New connector, step 2 of 3"' in step2.text
+    skip = f"/connections/{connection_id}/credentials?fresh=1"
+    assert skip in step2.text
+
     # The credentials page is a plain GET, so a refresh cannot re-create anything.
-    page = await client.get(location)
+    page = await client.get(skip)
     assert page.status_code == 200
     assert connection.client_secret in page.text
     assert connection.client_id in page.text
+    assert 'aria-label="New connector, step 3 of 3"' in page.text
     return connection_id
 
 
@@ -469,11 +480,12 @@ async def test_home_is_the_dashboard_and_connectors_have_their_own_page(
     monkeypatch.setattr(web, "_uid", lambda request: "usr_dashboard_only")
     first = await client.get("/")
     assert first.status_code == 200
-    assert "Get started" in first.text  # nothing created yet for this user
+    # Nothing created yet for this user: the way to the first connector.
+    assert 'href="/connectors/new"' in first.text and "Create a connector" in first.text
 
     await _new_connector(client, label="Dashboard test")
     home = await client.get("/")
-    assert "Calls in 24 hours" in home.text
+    assert "Calls, 24 hours" in home.text
     assert "Dashboard test" in home.text and "Not finished" in home.text
 
     page = await client.get("/connectors")

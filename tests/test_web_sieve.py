@@ -179,7 +179,7 @@ def test_the_form_offers_gateway_rules_off_by_default():
     view = {"connection_id": "con_1", "label": "Work", "accounts": [], "calendars": []}
     html = ui.mailbox_form_page(view)
     assert 'id="rules_on" name="rules_on" value="1">' in html
-    assert "<legend>Rules in the gateway</legend>" in html
+    assert "<span>Apply rules in the gateway</span>" in html
 
 
 async def _with_rules(client, imap_server) -> tuple[str, str]:
