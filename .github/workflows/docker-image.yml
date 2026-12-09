@@ -68,6 +68,14 @@ jobs:
   image:
     needs: tests
     runs-on: ubuntu-latest
+    env:
+      # The confinement of the Compose files: the image starts and its checks
+      # pass within it (SETUID and SETGID for the reader that gives up root,
+      # KILL to stop one that runs out of time).
+      HARDENED: >-
+        --security-opt no-new-privileges:true
+        --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL
+        --read-only --tmpfs /tmp --memory 8g --pids-limit 512
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -105,8 +113,11 @@ jobs:
       # that breaks the start-up (as cryptography 51 once did) stops here.
       - name: Start-up test
         run: |
+          # Root's folders, as Docker makes them: without DAC_OVERRIDE, root
+          # in the container writes in nobody else's.
           mkdir -p "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
-          docker run -d --name start-up -p 127.0.0.1:8000:8000 \
+          sudo chown 0:0 "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
+          docker run -d --name start-up -p 127.0.0.1:8000:8000 $HARDENED \
             -e MAIL_PUBLIC_URL=http://localhost:8000 \
             -e MAIL_SECRET_KEY_FILE=/run/mail-mcp-key/secret.key \
             -e MAIL_STORE=/data/mail_connections.json \
@@ -117,6 +128,7 @@ jobs:
             if curl -fsS http://127.0.0.1:8000/.well-known/oauth-protected-resource; then
               echo
               docker rm -f start-up
+              sudo test -s "$RUNNER_TEMP/key/secret.key"  # the key was written
               exit 0
             fi
             sleep 2
@@ -132,7 +144,7 @@ jobs:
       - name: Search by meaning, native and without AVX2
         run: |
           set -o pipefail
-          docker run --rm --entrypoint python mail-mcp-gateway:test \
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
             -m mail_mcp.semantic --check | tee native.txt
           sudo apt-get -qq update
           sudo apt-get -qq install -y qemu-user-static >/dev/null 2>&1 \
@@ -159,10 +171,42 @@ jobs:
       # the sandboxed child that the index starts runs natively under QEMU).
       - name: OCR, native and without AVX2
         run: |
-          docker run --rm --entrypoint python mail-mcp-gateway:test -m mail_mcp.ocr --check
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
+            -m mail_mcp.ocr --check
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
           docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.ocr --check
+
+      # The reader of attachments, in the image and its confinement: nobody,
+      # no socket of any kind, no new process, no other program; threads still.
+      - name: Attachment reader shut in
+        run: |
+          docker run --rm -i $HARDENED --entrypoint python mail-mcp-gateway:test -I - <<'EOF'
+          import os, socket, subprocess, threading
+          from mail_mcp.extract import _confine
+          _confine()
+          seen = {"uid": os.getuid()}
+          def attempt(name, call):
+              try:
+                  call()
+                  seen[name] = "done"
+              except OSError as e:
+                  seen[name] = e.errno
+          attempt("inet", lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+          attempt("unix", lambda: socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
+          attempt("netlink", lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW))
+          attempt("fork", lambda: os.fork() or None)
+          attempt("program", lambda: subprocess.run(["/bin/true"], check=False))
+          ran = []
+          thread = threading.Thread(target=lambda: ran.append(1))
+          thread.start()
+          thread.join()
+          seen["thread"] = ran
+          print(seen)
+          expected = {"uid": 65534, "inet": 1, "unix": 1, "netlink": 1, "fork": 1,
+                      "program": 1, "thread": [1]}
+          raise SystemExit(0 if seen == expected else 1)
+          EOF
 
       # The language model that names the themes must load and name two
       # made-up groups: here in its child process, as the gateway runs it, and
@@ -170,7 +214,7 @@ jobs:
       # (QEMU would run the child natively).
       - name: Theme names, native and without AVX2
         run: |
-          docker run --rm --entrypoint python mail-mcp-gateway:test \
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
             -m mail_mcp.namer --check --child
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
           docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \

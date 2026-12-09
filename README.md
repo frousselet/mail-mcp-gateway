@@ -1054,13 +1054,25 @@ picks the one to act on.
 - Attached PDF and office files, and pictures with OCR, are parsed in a child
   process started for each file (`python -I -m mail_mcp.extract`), which caps
   its own CPU time (20 s, 90 s with OCR), memory (1 GiB) and file writes (none),
-  drops root for `nobody` before reading the file, and is killed after 30
-  seconds (120 with OCR): a file built to hang or exhaust the
+  drops root for `nobody` before reading the file, then shuts itself in with a
+  seccomp filter: no socket of any kind (so no network, and no way to the
+  gateway's own port), no other program, no new process (threads only), no
+  look into another process, no new namespace, no io_uring, and no way back to
+  more privileges (`no_new_privs`). A reader that cannot install the filter
+  reads nothing, and the gateway says so once in its log. Each reader runs in
+  a process group of its own, killed whole after 30 seconds (120 with OCR):
+  a file built to hang or exhaust the
   parser costs that child, not the gateway. These limits apply to each file;
   `MAIL_INDEX_WORKERS` (1 by default) says how many such processes may run at
   once. Office XML is read by pattern, never
   by an XML parser, so entities are never expanded, and archive members are
   read through a 32 MB cap. Nothing attached is ever run.
+- The Compose files confine the container itself: `no-new-privileges`, every
+  capability dropped but SETUID and SETGID (for the readers above) and KILL
+  (to stop one out of time), a read-only system with `/tmp` in memory, and
+  limits of 8 GB of memory and 512 processes. The data folder and the key
+  folder must belong to root, as Docker makes them. The image's checks run in
+  that confinement before it is published.
 - Mail and invitations are written by other people, sometimes to steer the
   agent. Bodies and event descriptions come back fenced between
   `<<<untrusted-content>>>` markers the content cannot forge, one-line fields

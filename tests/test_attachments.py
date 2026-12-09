@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import os
+import platform
 import subprocess
 import sys
+import time
 import zipfile
 from dataclasses import replace
 from email.message import EmailMessage
@@ -241,6 +243,178 @@ def test_the_reader_gives_up_root_and_cannot_write_files(tmp_path):
     )
     assert done.stdout.decode().split() == ["65534", "refused"]
     assert not target.exists()
+
+
+def _machine() -> str:
+    machine = platform.machine().lower()
+    return {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+
+
+locked_in_here = pytest.mark.skipif(
+    not sys.platform.startswith("linux") or _machine() not in extract._DENIED_CALLS,
+    reason="the seccomp filter is for Linux on x86_64 and aarch64",
+)
+
+
+@locked_in_here
+def test_a_reader_shut_in_has_no_network_no_program_and_no_process():
+    probe = (
+        "import os, socket, subprocess, threading\n"
+        "from mail_mcp.extract import _lock_in\n"
+        "go = threading.Event()\n"
+        "early = []\n"
+        "def before():\n"
+        "    go.wait()\n"
+        "    try:\n"
+        "        socket.socket(); early.append('open')\n"
+        "    except OSError as e:\n"
+        "        early.append(e.errno)\n"
+        "started = threading.Thread(target=before)\n"
+        "started.start()\n"
+        "_lock_in()\n"
+        "go.set(); started.join()\n"
+        "def attempt(name, call):\n"
+        "    try:\n"
+        "        call(); print(name, 'done')\n"
+        "    except OSError as e:\n"
+        "        print(name, e.errno)\n"
+        "attempt('inet', lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM))\n"
+        "attempt('inet6', lambda: socket.socket(socket.AF_INET6, socket.SOCK_DGRAM))\n"
+        "attempt('unix', lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))\n"
+        "attempt('pair', socket.socketpair)\n"
+        "def fork():\n"
+        "    if os.fork() == 0:\n"
+        "        os._exit(0)\n"
+        "attempt('fork', fork)\n"
+        "attempt('program', lambda: subprocess.run(['/bin/true'], check=False))\n"
+        "ran = []\n"
+        "thread = threading.Thread(target=lambda: ran.append(1))\n"
+        "thread.start(); thread.join()\n"
+        "print('thread', ran)\n"
+        "print('early', early)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", probe], capture_output=True, timeout=30, check=False
+    )
+    assert done.returncode == 0, done.stderr.decode()
+    lines = done.stdout.decode().splitlines()
+    refused = "1"  # EPERM
+    assert lines == [
+        f"inet {refused}",
+        f"inet6 {refused}",
+        f"unix {refused}",
+        f"pair {refused}",
+        f"fork {refused}",
+        f"program {refused}",
+        "thread [1]",  # threads still start (pdfium, Tesseract)
+        f"early [{refused}]",  # a thread already running is shut in too
+    ]
+
+
+@locked_in_here
+def test_the_reader_reads_files_once_shut_in():
+    assert "Zanzibar" in text_of("pdf", make_pdf("Zanzibar"))
+
+
+@pytest.mark.parametrize("machine", sorted(extract._DENIED_CALLS))
+def test_the_filter_checks_the_architecture_then_refuses_each_call(machine):
+    arch, denied, clone, clone3, _ = extract._DENIED_CALLS[machine]
+    program = extract._seccomp_program(machine)
+    load, jeq, ret = 0x20, 0x15, 0x06
+    assert program[:3] == [(load, 0, 0, 4), (jeq, 1, 0, arch), (ret, 0, 0, 0x80000000)]
+    assert program[-1] == (ret, 0, 0, 0x7FFF0000)
+    for index, (code, jt, jf, _k) in enumerate(program):
+        if code & 0x07 == 0x05:  # a jump lands inside the program
+            assert index + 1 + max(jt, jf) < len(program)
+    compared = {k for code, _, _, k in program if code == jeq}
+    assert denied | {clone, clone3, arch} <= compared
+    assert len(program) < 4096  # BPF_MAXINSNS
+
+
+def _run_filter(program, *, arch, nr, arg0=0):
+    """A small interpreter of the instructions the filter uses."""
+    data = {0: nr, 4: arch, 16: arg0 & 0xFFFFFFFF}
+    accumulator, pc = 0, 0
+    while True:
+        code, jt, jf, k = program[pc]
+        if code == 0x20:
+            accumulator, pc = data[k], pc + 1
+        elif code == 0x06:
+            return k
+        else:
+            test = {
+                0x15: accumulator == k,
+                0x35: accumulator >= k,
+                0x45: bool(accumulator & k),
+            }[code]
+            pc += 1 + (jt if test else jf)
+
+
+@pytest.mark.parametrize("machine", sorted(extract._DENIED_CALLS))
+def test_the_filter_answers_each_kind_of_call(machine):
+    arch, denied, clone, clone3, _ = extract._DENIED_CALLS[machine]
+    program = extract._seccomp_program(machine)
+    allow, eperm, enosys = 0x7FFF0000, 0x00050001, 0x00050026
+    for number in denied:
+        assert _run_filter(program, arch=arch, nr=number) == eperm
+    assert _run_filter(program, arch=arch, nr=0) == allow  # read, io_setup
+    assert _run_filter(program, arch=arch, nr=63) == allow  # uname, read
+    assert _run_filter(program, arch=arch, nr=clone3) == enosys
+    assert _run_filter(program, arch=arch, nr=clone, arg0=0x003D0F00) == allow  # a thread
+    assert _run_filter(program, arch=arch, nr=clone, arg0=0x01200011) == eperm  # fork()
+    assert _run_filter(program, arch=arch, nr=0x40000000 | 41) == eperm  # x32
+    assert _run_filter(program, arch=0x40000003, nr=102) == 0x80000000  # i386: killed
+
+
+def test_a_reader_that_cannot_shut_itself_in_reads_nothing(monkeypatch, caplog):
+    class Reader:
+        pid = 2**22 + 1  # nobody
+        returncode = extract.NOT_LOCKED_IN
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def communicate(self, data=None, timeout=None):
+            return b"text", b"mail-mcp-extract: cannot shut the reader in: no filter"
+
+    monkeypatch.setattr(extract.subprocess, "Popen", Reader)
+    monkeypatch.setattr(extract, "_warned_not_locked_in", False)
+    with caplog.at_level("WARNING", logger=extract.logger.name):
+        first = extract._sandboxed("pdf", b"%PDF", 1000)
+        second = extract._sandboxed("pdf", b"%PDF", 1000)
+    assert first.failed and second.failed
+    assert first.text == "" == second.text
+    warnings = [r for r in caplog.records if "seccomp" in r.getMessage()]
+    assert len(warnings) == 1  # said once, not for every file
+
+
+def test_what_a_reader_started_dies_with_it():
+    started = subprocess.Popen(
+        [sys.executable, "-I", "-c",
+         "import subprocess, sys\n"
+         "child = subprocess.Popen(['sleep', '60'])\n"
+         "print(child.pid, flush=True)\n"
+         "child.wait()\n"],
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        grandchild = int(started.stdout.readline())
+        extract._kill_group(started)
+        started.wait(timeout=10)
+        for _ in range(50):
+            try:
+                with open(f"/proc/{grandchild}/stat") as stat:
+                    state = stat.read().rsplit(")", 1)[1].split()[0]
+            except FileNotFoundError:
+                state = "gone"
+            if state in ("gone", "Z", "X"):
+                break
+            time.sleep(0.1)
+        assert state in ("gone", "Z", "X")
+    finally:
+        started.kill()
+        started.stdout.close()
 
 
 # --- BODYSTRUCTURE ------------------------------------------------------------------
@@ -531,3 +705,24 @@ def test_mail_index_workers(monkeypatch, value, expected):
 def test_the_indexer_keeps_its_workers_in_range(index):
     assert Indexer(index, list, workers=0).workers == 1
     assert Indexer(index, list, workers=64).workers == fulltext.MAX_WORKERS
+
+
+def test_a_reader_that_cannot_be_stopped_is_reported_once(monkeypatch, caplog):
+    class Running:
+        pid = 2**22 + 1
+
+        def poll(self):
+            return None
+
+    def refused(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(extract.os, "killpg", refused)
+    monkeypatch.setattr(extract, "_warned_not_killed", False)
+    with caplog.at_level("WARNING", logger=extract.logger.name):
+        extract._kill_group(Running())
+        extract._kill_group(Running())
+    assert [r.getMessage() for r in caplog.records if "KILL" in r.getMessage()] == [
+        "Could not stop an attachment reader out of time: the container needs the "
+        "KILL capability (cap_add: KILL). Its CPU limit ends it."
+    ]

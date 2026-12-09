@@ -44,6 +44,26 @@ services:
       - mail-data:/data
       # A key of its own, apart from the one in ./secrets.
       - ./secrets-dev:/run/mail-mcp-key
+    # Confinement. No new privileges; no capability but three: SETUID and
+    # SETGID, for the reader of each attachment, which gives up root for
+    # nobody, and KILL, to stop a reader that runs out of time. The system is
+    # read-only (the gateway writes in /data and in its key folder only).
+    # Without DAC_OVERRIDE, root in the container writes only in folders that
+    # belong to root: Docker makes them so; a folder made by hand needs
+    #   sudo chown -R root:root <folder>
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - KILL
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 8g
+    pids_limit: 512
     restart: unless-stopped
     healthcheck:
       # No curl in the slim image; the venv's python is on PATH.

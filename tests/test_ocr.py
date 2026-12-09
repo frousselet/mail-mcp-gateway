@@ -270,12 +270,25 @@ def test_the_reader_process_says_what_its_ocr_gave():
 def test_a_reader_out_of_time_during_ocr_is_an_ocr_failure(monkeypatch):
     import subprocess
 
-    def slow(command, **kw):
-        raise subprocess.TimeoutExpired(command, 1, output=b"", stderr=b"mail-mcp-ocr: start\n")
+    killed = []
 
-    monkeypatch.setattr(extract.subprocess, "run", slow)
+    class Slow:
+        pid = 2**22 + 1  # nobody
+        returncode = -9
+
+        def __init__(self, command, **kw):
+            self.command = command
+
+        def communicate(self, data=None, timeout=None):
+            if data is not None:  # still reading when the time is up
+                raise subprocess.TimeoutExpired(self.command, timeout)
+            return b"", b"mail-mcp-ocr: start\n"
+
+    monkeypatch.setattr(extract.subprocess, "Popen", Slow)
+    monkeypatch.setattr(extract, "_kill_group", killed.append)
     reading = extract._sandboxed("pdf", b"%PDF-", 100, ocr=True)
     assert reading == extract.Reading(failed=True, ocr=True, ocr_failed=True)
+    assert killed  # the reader's whole group
     [(text, counts)] = extract.read_counted([[("pdf", "s.pdf", SCAN, "", "")]], 100, ocr=True)
     assert text == "" and counts == extract.FileCounts(failed=1, ocr_failed=1)
 
