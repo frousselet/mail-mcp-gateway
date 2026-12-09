@@ -765,14 +765,25 @@ def _connector_card(connection: dict[str, Any]) -> str:
     more_menu = _pop(
         f'{icon("ellipsis")}<span class="sr-only">{tr("More")}</span>', "icon-btn",
         f'<a href="/connections/{connection_id}/rename">{icon("pencil")}{tr("Rename")}</a>'
-        f'<form method="post" action="/connections/{connection_id}/sending">'
-        f'{_hidden({"allow": "0" if can_send else "1"})}'
-        f'<button class="menu-item plain" data-busy="{tr("Saving")}">{icon("ban" if can_send else "send")}'
-        f'{tr("Stop sending") if can_send else tr("Allow sending")}</button></form>'
-        f'<form method="get" action="/connections/remove">'
+        + (
+            f'<form method="post" action="/connections/{connection_id}/sending">'
+            f'{_hidden({"allow": "0"})}'
+            f'<button class="menu-item plain" data-busy="{tr("Saving")}">{icon("ban")}'
+            f'{tr("Stop sending")}</button></form>'
+            if can_send else ""
+        )
+        +         f'<form method="get" action="/connections/remove">'
         f'{_hidden({"connection_id": connection["connection_id"]})}'
         f'<button class="menu-item">{icon("trash-2")}{tr("Delete connector")}</button></form>',
         label=tr("More"), end=True,
+    )
+    # Off, sending is one click away on the card itself: the mailbox's own
+    # access choice does not turn it on.
+    allow_sending = "" if can_send else (
+        f'<form method="post" action="/connections/{connection_id}/sending" class="inline">'
+        f'{_hidden({"allow": "1"})}'
+        f'<button class="small" data-busy="{tr("Saving")}">{icon("send")}{tr("Allow sending")}'
+        f"</button></form>"
     )
     name = connection["label"] or tr("Connector")
     return f"""
@@ -786,6 +797,7 @@ def _connector_card(connection: dict[str, Any]) -> str:
   <div class="connector-foot">
     {add_menu if rows else ""}
     <div class="actions manage">
+      {allow_sending}
       <a class="btn small secondary quiet" href="/connections/{connection_id}/credentials">{icon("key-round")}{tr("Connection details")}</a>
       {more_menu}
     </div>
@@ -1733,8 +1745,21 @@ def mailbox_access(values: dict[str, Any] | None) -> str:
     return "full"
 
 
-def _access_choices(values: dict[str, Any] | None) -> str:
+def _access_choices(values: dict[str, Any] | None, *, connector_sends: bool = True) -> str:
+    """The three accesses; with the connector's sending off, says so under
+    them and offers to allow it (shown while "Send and delete" is chosen)."""
     chosen = mailbox_access(values)
+    gate = ""
+    if not connector_sends:
+        allow = " checked" if (values or {}).get("allow_sending") else ""
+        gate = (
+            f'<div id="connector_sending" class="connector-gate"'
+            f'{"" if chosen == "full" else " hidden"}>'
+            f'<p class="inactive-note">{icon("ban")}'
+            f'{tr("Sending is off for this connector.")}</p>'
+            + _switch("allow_sending", tr("Allow sending"), checked=allow)
+            + "</div>"
+        )
     cards = "".join(
         f'<label class="check card" for="access_{value}">'
         f'<input type="radio" id="access_{value}" name="access" value="{value}"'
@@ -1743,7 +1768,7 @@ def _access_choices(values: dict[str, Any] | None) -> str:
         f"<strong>{esc(tr(name))}</strong><small>{esc(tr(text))}</small></span></label>"
         for value, name, text in ACCESS_CHOICES
     )
-    return f'<div class="choices">{cards}</div>'
+    return f'<div class="choices">{cards}</div>{gate}'
 
 
 def _switch(ident: str, label: str, tip: str = "", *, checked: str = "", name: str = "",
@@ -1983,7 +2008,7 @@ def mailbox_form_page(
   <div class="bento">
     {_tile(account, title=tr("Account"), name="at-sign", span="span-6")}
     {_tile(servers, title=tr("Servers"), name="server", span="span-6")}
-    {_tile(_access_choices(values), title=tr("What the agent may do"), name="shield", span="span-12")}
+    {_tile(_access_choices(values, connector_sends=connection.get("can_send", True)), title=tr("What the agent may do"), name="shield", span="span-12")}
     {_tile(limits, title=tr("Sending limits"), name="gauge", span="span-6")}
     {_tile(index, title=tr("Full-text index"), name="database", span="span-6")}
     {_tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12")}

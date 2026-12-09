@@ -153,8 +153,9 @@ async def test_a_new_connector_may_not_send_until_allowed(monkeypatch):
         "get_access_token",
         lambda: SimpleNamespace(client_id=connection.client_id),
     )
-    with pytest.raises(server.ToolError, match="not allowed to send mail"):
+    with pytest.raises(server.ToolError, match="Sending is off for the connector") as refused:
         server._ensure_may_send(box, ["bob@example.test"])
+    assert "Allow sending" in str(refused.value)
 
     assert await store.set_can_send(connection.connection_id, True, owner_id=user_id)
     server._ensure_may_send(box, ["bob@example.test"])  # no error
@@ -184,9 +185,28 @@ def test_the_connector_card_says_whether_it_sends():
     assert "Sending off" in html
     assert 'action="/connections/con_1/sending"' in html
     assert 'name="allow" value="1"' in html
-    assert "Allow sending" in html
+    # One click on the card itself, not in the menu.
+    assert html.count("Allow sending") == 1
+    manage = html.split('class="actions manage"', 1)[1]
+    assert manage.index("Allow sending") < manage.index('class="pop')
     html = ui._connector_card({**view, "can_send": True})
     assert "Can send mail" in html and "Stop sending" in html
+    assert "Allow sending" not in html
+
+
+def test_the_mailbox_form_says_when_the_connector_does_not_send():
+    view = {"connection_id": "con_1", "label": "Work", "accounts": [], "calendars": [],
+            "can_send": False}
+    html = ui.mailbox_form_page(view)
+    assert 'id="connector_sending" class="connector-gate">' in html
+    assert "Sending is off for this connector." in html
+    assert 'name="allow_sending" value="1">' in html
+    drafts = ui.mailbox_form_page(view, values={"access": "drafts"})
+    assert 'id="connector_sending" class="connector-gate" hidden>' in drafts
+    kept = ui.mailbox_form_page(view, values={"access": "full", "allow_sending": "1"})
+    assert 'name="allow_sending" value="1" checked>' in kept
+    sends = ui.mailbox_form_page({**view, "can_send": True})
+    assert "connector_sending" not in sends
 
 
 def test_the_mailbox_form_proposes_limits():

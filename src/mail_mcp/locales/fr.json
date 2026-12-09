@@ -1147,5 +1147,6 @@
  "File content not kept.": "Contenu du fichier non conservé.",
  "Not kept: {what}.": "Non conservé : {what}.",
  "Back to the calls": "Retour aux appels",
- "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "Le journal conserve chaque appel et les {count} premiers caractères de sa réponse, chiffrés. Jamais les pièces jointes ni les mots de passe."
+ "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "Le journal conserve chaque appel et les {count} premiers caractères de sa réponse, chiffrés. Jamais les pièces jointes ni les mots de passe.",
+ "Sending is off for this connector.": "L'envoi est coupé pour ce connecteur."
 }

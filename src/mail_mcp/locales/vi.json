@@ -1092,5 +1092,6 @@
  "File content not kept.": "Không lưu nội dung tệp.",
  "Not kept: {what}.": "Không lưu: {what}.",
  "Back to the calls": "Quay lại các lệnh gọi",
- "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "Nhật ký lưu mỗi lệnh gọi và {count} ký tự đầu của phản hồi, đã mã hóa. Không bao giờ lưu tệp đính kèm hay mật khẩu."
+ "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "Nhật ký lưu mỗi lệnh gọi và {count} ký tự đầu của phản hồi, đã mã hóa. Không bao giờ lưu tệp đính kèm hay mật khẩu.",
+ "Sending is off for this connector.": "Trình kết nối này đã tắt gửi."
 }
