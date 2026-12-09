@@ -100,6 +100,11 @@ def _html_lang() -> str:
     return language if language in i18n.LANGUAGES else i18n.DEFAULT
 
 
+def _html_dir() -> str:
+    """Right to left for Arabic: the browser mirrors the page."""
+    return ' dir="rtl"' if _html_lang() in i18n.RIGHT_TO_LEFT else ""
+
+
 def _script_texts() -> str:
     """The texts of the page script in the language of the page, as data."""
     if i18n.current() == i18n.DEFAULT:
@@ -128,7 +133,7 @@ def page(
     """
     outside = not email
     return f"""<!doctype html>
-<html lang="{_html_lang()}"{_script_texts()}><head>
+<html lang="{_html_lang()}"{_html_dir()}{_script_texts()}><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{esc(title)} - {PRODUCT}</title>

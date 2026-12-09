@@ -36,13 +36,16 @@ def speak():
 # --- the catalogs -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("language", ["fr", "es", "ja", "vi"])
+OTHERS = [code for code in i18n.LANGUAGES if code != i18n.DEFAULT]
+
+
+@pytest.mark.parametrize("language", OTHERS)
 def test_every_text_of_the_pages_is_translated(language):
     assert i18n.problems(language) == []
 
 
 def test_the_catalogs_hold_nothing_but_texts():
-    for language in ("fr", "es", "ja", "vi"):
+    for language in OTHERS:
         path = i18n.LOCALES / f"{language}.json"
         for key, entry in json.loads(path.read_text(encoding="utf-8")).items():
             forms = entry.values() if isinstance(entry, dict) else [entry]
@@ -85,6 +88,20 @@ def test_a_problem_shows_when_a_catalog_lacks_a_text(tmp_path):
         ("", "en"),
         (None, "en"),
         ("*", "en"),
+        ("zh-CN,zh;q=0.9", "zh-Hans"),
+        ("zh", "zh-Hans"),
+        ("zh-TW", "zh-Hant"),
+        ("zh-HK", "zh-Hant"),
+        ("zh-Hant-TW", "zh-Hant"),
+        ("pt", "pt-BR"),
+        ("pt-BR", "pt-BR"),
+        ("pt-PT,pt;q=0.9", "pt-PT"),
+        ("pt-AO", "pt-PT"),
+        ("it-IT", "it"),
+        ("ko-KR", "ko"),
+        ("ar-MA", "ar"),
+        ("hi-IN", "hi"),
+        ("br-FR,fr;q=0.8", "br"),
     ],
 )
 def test_the_browser_language_is_followed(header, language):
@@ -121,6 +138,23 @@ def test_plurals_follow_each_language(speak):
     assert calls(1) == "1 回の呼び出し" and calls(5) == "5 回の呼び出し"
 
 
+def test_plural_categories_follow_the_cldr():
+    def form(language, counts):
+        return [i18n._plural_form(language, count) for count in counts]
+
+    # Arabic: zero, one, two, few (3 to 10 in each hundred), many (11 to 99).
+    assert form("ar", [0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111]) == [
+        "zero", "one", "two", "few", "few", "many", "many", "other", "other", "few", "many"]
+    # Breton: 1, 21, 81 but not 11, 71, 91; 2, 22 but not 12; 3, 4, 9 but not 13, 79.
+    assert form("br", [1, 21, 11, 71, 2, 22, 12, 3, 4, 9, 13, 79, 5]) == [
+        "one", "one", "other", "other", "two", "two", "other", "few", "few", "few", "other",
+        "other", "other"]
+    # Portuguese of Brazil and Hindi count 0 with 1; Portugal and Italy do not.
+    assert form("pt-BR", [0, 1, 2]) == form("hi", [0, 1, 2]) == ["one", "one", "other"]
+    assert form("pt-PT", [0, 1, 2]) == form("it", [0, 1, 2]) == ["other", "one", "other"]
+    assert form("zh-Hant", [1, 2]) == form("ko", [1, 2]) == ["other", "other"]
+
+
 def test_numbers_follow_the_language(speak):
     assert i18n.num(1234567) == "1,234,567" and i18n.pct(0.125, 1) == "12.5%"
     speak("fr")
@@ -130,6 +164,18 @@ def test_numbers_follow_the_language(speak):
     assert (i18n.num(1234), i18n.num(12345)) == ("1234", "12.345")
     speak("vi")
     assert i18n.num(-1234.5, 1) == "-1.234,5"
+    speak("pt-PT")  # a no-break space, from five digits
+    assert (i18n.num(1234), i18n.num(12345)) == ("1234", "12\u00a0345")
+    speak("pt-BR")
+    assert i18n.num(1234) == "1.234"
+    speak("it")
+    assert (i18n.num(1234), i18n.num(12345)) == ("1234", "12.345")
+    speak("hi")  # lakh and crore
+    assert i18n.num(1234567) == "12,34,567"
+    speak("ar")  # Latin digits, the percent sign kept left to right
+    assert i18n.num(1234567) == "1,234,567" and i18n.pct(0.125, 1) == "12.5\u200e%\u200e"
+    speak("br")
+    assert i18n.num(1234) == "1\u00a0234" and i18n.pct(0.125, 1) == "12,5\u00a0%"
 
 
 def test_months_and_days_follow_the_language(speak):
@@ -142,6 +188,16 @@ def test_months_and_days_follow_the_language(speak):
     assert (i18n.month_year(3, 2026), i18n.weekdays()[0]) == ("2026年3月", "月")
     speak("vi")
     assert i18n.month_year(3, 2026) == "tháng 3 năm 2026"
+    speak("zh-Hans")
+    assert (i18n.month_year(3, 2026), i18n.day_month(3, 2)) == ("2026年3月", "2月3日")
+    speak("ko")
+    assert i18n.month_year(3, 2026) == "2026년 3월"
+    speak("pt-PT")
+    assert i18n.month_year(3, 2026) == "março de 2026"
+    speak("it")
+    assert i18n.month_year(3, 2026) == "marzo 2026"
+    speak("br")
+    assert i18n.month_year(2, 2026) == "C\u02bchwevrer 2026"
 
 
 def test_the_pseudo_language_marks_every_text(speak):
@@ -244,3 +300,18 @@ async def test_what_an_agent_reads_stays_in_english():
         }
         await guard(scope, None, None)
     assert seen == {"/mcp": "en", "/mcp/": "en", "/token": "en", "/connectors": "ja"}
+
+
+async def test_an_arabic_page_runs_right_to_left(client):
+    page = await client.get("/account", headers={"Accept-Language": "ar-MA,ar;q=0.9"})
+    assert '<html lang="ar" dir="rtl"' in page.text
+    assert ">اللغة<" in page.text
+    for header, lang in (("zh-TW", "zh-Hant"), ("pt-PT", "pt-PT"), ("br", "br")):
+        other = await client.get("/account", headers={"Accept-Language": header})
+        assert f'<html lang="{lang}"' in other.text and 'dir="rtl"' not in other.text
+
+
+async def test_every_language_is_offered_in_its_own_name(client):
+    page = await client.get("/account")
+    for code, name in i18n.LANGUAGES.items():
+        assert f'<option value="{code}" lang="{code}"' in page.text and f">{name}<" in page.text
