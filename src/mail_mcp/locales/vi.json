@@ -241,7 +241,6 @@
  "Failed": "Lỗi",
  "Refused": "Bị từ chối",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "Chưa ghi nhận gì. Mọi lệnh gọi của tác nhân đều hiện ở đây, theo thời gian thực.",
- "The log records subjects, recipients, folders and message numbers. It never records message bodies, attachments or passwords.": "Nhật ký ghi tiêu đề, người nhận, thư mục và số thư. Không bao giờ ghi nội dung thư, tệp đính kèm hay mật khẩu.",
  "All": "Tất cả",
  "Dates": "Ngày",
  "Page not found": "Không tìm thấy trang",
@@ -1085,5 +1084,13 @@
  "No file in the indexed mail.": "Không có tệp nào trong thư đã lập chỉ mục.",
  "No sent mail indexed.": "Không có thư đã gửi nào trong chỉ mục.",
  "Files counted in {done} of {total} messages so far.": "Hiện đã đếm tệp trong {done} trên {total} thư.",
- "No spam in Junk.": "Không có thư rác nào trong Thư rác."
+ "No spam in Junk.": "Không có thư rác nào trong Thư rác.",
+ "Response": "Phản hồi",
+ "Response not kept.": "Phản hồi không được lưu.",
+ "Empty response.": "Phản hồi trống.",
+ "Cut at {kept} of {total} characters.": "Cắt ở {kept} trên {total} ký tự.",
+ "File content not kept.": "Không lưu nội dung tệp.",
+ "Not kept: {what}.": "Không lưu: {what}.",
+ "Back to the calls": "Quay lại các lệnh gọi",
+ "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "Nhật ký lưu mỗi lệnh gọi và {count} ký tự đầu của phản hồi, đã mã hóa. Không bao giờ lưu tệp đính kèm hay mật khẩu."
 }

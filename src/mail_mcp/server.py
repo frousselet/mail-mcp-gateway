@@ -32,7 +32,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from mail_mcp import activity, formatting, mailstats, mutf7, smtp_client
+from mail_mcp import activity, formatting, mailstats, mutf7, responses, smtp_client
 from mail_mcp import rules as rulebook
 from mail_mcp import tasks as todo
 from mail_mcp import unsubscribe as lists
@@ -326,16 +326,32 @@ async def _activity_middleware(ctx, call_next):
     _identify(entry)
     activity.start(entry)
     started = time.perf_counter()
+    result = None
     try:
-        return await call_next(ctx)
+        result = await call_next(ctx)
+        return result
     except Exception as e:
         entry.status = "error"
         entry.detail = f"{type(e).__name__}: {e}"
         raise
     finally:
         entry.duration_ms = int((time.perf_counter() - started) * 1000)
-        # A file write, sometimes a trim of the whole file: not on the loop.
-        await asyncio.to_thread(ACTIVITY.append, entry)
+        # File writes, sometimes a trim of the whole file: not on the loop.
+        await asyncio.to_thread(_record, entry, result)
+
+
+def _record(entry: ActivityEntry, result) -> None:
+    """Write a call to the log, with the part of its answer the log keeps."""
+    log = ACTIVITY
+    if log.keeps_responses and entry.owner_id:
+        try:
+            answer = responses.capture(entry.tool, result)
+        except Exception:  # an answer of an unexpected shape: log the call anyway
+            logger.warning("Could not read the answer of %s", entry.tool, exc_info=True)
+            answer = None
+        if answer is not None:
+            log.keep_response(entry, answer)
+    log.append(entry)
 
 
 def _record_refresh_reuse(client_id: str) -> None:
@@ -491,6 +507,9 @@ def _build_mcp() -> MCPServer:
         from mail_mcp.watch import Watcher
 
         STORE = ConnectionStore()
+        # The log records subjects and recipients, and keeps answers: sealed
+        # with a key of the store's, like the index.
+        ACTIVITY.seal_with(STORE.derived_keys(activity.KEY_PURPOSE))
         REGISTRY = MailboxRegistry(STORE)
         OAUTH_PROVIDER = MailOAuthProvider(STORE, on_reuse=_record_refresh_reuse)
         HABITS = Habits()

@@ -241,7 +241,6 @@
  "Failed": "失敗",
  "Refused": "拒否",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "まだ記録はありません。エージェントの呼び出しはすべてここにリアルタイムで表示されます。",
- "The log records subjects, recipients, folders and message numbers. It never records message bodies, attachments or passwords.": "ログには件名、宛先、フォルダ、メッセージ番号を記録します。本文、添付ファイル、パスワードは記録しません。",
  "All": "すべて",
  "Dates": "日付",
  "Page not found": "ページが見つかりません",
@@ -1085,5 +1084,13 @@
  "No file in the indexed mail.": "インデックス済みのメールにファイルはありません。",
  "No sent mail indexed.": "インデックスに送信済みメールはありません。",
  "Files counted in {done} of {total} messages so far.": "現在、{total} 通中 {done} 通のファイルを集計済みです。",
- "No spam in Junk.": "迷惑メールにスパムはありません。"
+ "No spam in Junk.": "迷惑メールにスパムはありません。",
+ "Response": "応答",
+ "Response not kept.": "応答は保存されていません。",
+ "Empty response.": "応答は空です。",
+ "Cut at {kept} of {total} characters.": "{total} 文字中 {kept} 文字で打ち切り。",
+ "File content not kept.": "ファイルの内容は保存されていません。",
+ "Not kept: {what}.": "保存されていません：{what}。",
+ "Back to the calls": "呼び出し一覧に戻る",
+ "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "ログには各呼び出しと、その応答の先頭 {count} 文字を暗号化して保存します。添付ファイルとパスワードは保存しません。"
 }

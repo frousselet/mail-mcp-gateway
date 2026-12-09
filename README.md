@@ -735,7 +735,9 @@ The **Live** tab lists the calls as they arrive, without reloading the page:
 the newest at the top, grouped by day in the reader's own time zone, with a
 search box (tool, mailbox, connector, arguments and error text, accents
 ignored) and filters by connector, mailbox, tool and outcome. Clicking a call
-opens its detail: arguments, duration, and the whole error when there is one.
+opens its detail: arguments, duration, the whole error when there is one, and
+the response the agent received (fetched from `/logs/response` when the call
+opens, for its owner only).
 The *Live* button pauses the list and starts it again; *Older calls* loads
 the next 100. The page asks `/logs/feed` for what is new, which waits up to 25
 seconds for a call before answering. Without JavaScript, the same filters work
@@ -743,9 +745,15 @@ as a plain form.
 
 | Recorded                                              | Never recorded                      |
 | ----------------------------------------------------- | ----------------------------------- |
-| Subjects, recipients, folders, UIDs, flags, durations | Message bodies and HTML             |
+| Subjects, recipients, folders, UIDs, flags, durations | Bodies and HTML given as arguments  |
 | Tool name, connector, mailbox, outcome, error text    | Attachment contents                 |
+| The first 4,000 characters of each response           | Pictures and files in a response    |
 | Timestamps                                            | Passwords, tokens, client secrets   |
+
+A response is what the agent read: a message it opened, or the preview of a
+message it was about to send, is in it, up to the first 4,000 characters. For `get_attachment`, only the first line is kept
+(name, type and size), never the file. A picture or an embedded file in a
+response is named with its type and size, never copied.
 
 The **Statistics** tab covers the period you pick (the last 24 hours, 7, 30
 or 90 days, the last year, everything recorded, or dates of your choice). It
@@ -763,11 +771,15 @@ picture. Magnitudes ride on generated utility classes because `style-src
 'self'` forbids inline styles. Every chart names its series in words, carries a
 description for screen readers, and gives each exact value in a tooltip.
 
-The log is a JSONL file next to the store. An administrator sets how long it
-keeps calls in the admin view: none, 24 hours, 7, 30 or 90 days, 1 year or
+The log is a JSONL file next to the store, each line sealed with AES-GCM under
+a key derived from the store's key (HKDF, like the index); lines written in
+clear by an older version are sealed at startup. Responses sit beside it in
+`mail_activity_responses.db` (SQLite), each one compressed and sealed with the
+same key, bound to its call and its owner, and deleted with its call. An
+administrator sets how long it keeps calls in the admin view: none, 24 hours, 7, 30 or 90 days, 1 year or
 forever (30 days until someone chooses). Older calls disappear from the page at
 once and from the file within the hour; a shorter duration deletes them at
-once, after a confirmation, and "None" stops recording and deletes the file.
+once, after a confirmation, and "None" stops recording and deletes both files.
 `MAIL_ACTIVITY_MAX_ENTRIES` is no longer read, except that `0` still starts the
 gateway with the log off. The recording point is a server middleware, so a tool
 added later is covered without touching it.
@@ -920,6 +932,7 @@ picks the one to act on.
 | ------------------- | ---------------------------------------------------------- |
 | `server.py`         | The MCP tools and how a request resolves to a mailbox      |
 | `activity.py`       | The activity log behind `/logs`, and what it redacts       |
+| `responses.py`      | The responses kept with each call, cut and sealed          |
 | `admin.py`          | The admin pages' figures, and the background mail counts   |
 | `health.py`         | The server checks behind the home page's outage tile       |
 | `mailstats.py`      | A mailbox's last 30 days: arrivals, spam, files, tops      |

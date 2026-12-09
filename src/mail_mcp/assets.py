@@ -1224,6 +1224,9 @@ dialog.drawer::backdrop { background: rgb(10 12 30 / .35); }
 .drawer-head h2 { margin: 0; font-size: var(--t-md); }
 .drawer-body { padding: var(--s5); overflow-y: auto; }
 .drawer-body .call-detail { margin: 0; }
+.call-response .call-text { max-height: 60vh; overflow-y: auto; }
+.call-note { display: flex; align-items: center; gap: var(--s2); margin: var(--s2) 0 0; font-size: var(--t-sm); color: var(--ink-3); }
+.call-note .i { flex: none; }
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { dialog.drawer { animation: none; } }
 @media (max-width: 48rem) {
@@ -2089,7 +2092,32 @@ function callPanel() {
     if (!detail) return;
     body.replaceChildren(detail.cloneNode(true));
     panel.showModal();
+    const slot = body.querySelector('[data-response]');
+    if (slot) showResponse(slot);
   });
+  // The answer of a call, fetched once when the call opens.
+  const answers = new Map();
+  async function showResponse(slot) {
+    const url = slot.getAttribute('data-response');
+    if (!answers.has(url)) {
+      slot.setAttribute('aria-busy', 'true');
+      slot.innerHTML = '<span class="spin" aria-hidden="true"></span>';
+      try {
+        const response = await fetch(url + '&fragment=1', {
+          credentials: 'same-origin', headers: { Accept: 'application/json' },
+        });
+        if (response.status === 401) { location.reload(); return; }
+        const data = await response.json();
+        answers.set(url, data.html || '');
+      } catch (error) {
+        slot.removeAttribute('aria-busy');
+        slot.textContent = T('Something went wrong.');
+        return;
+      }
+    }
+    slot.removeAttribute('aria-busy');
+    slot.innerHTML = answers.get(url);
+  }
   panel.addEventListener('click', function (event) {
     if (event.target === panel || event.target.closest('[data-close]')) panel.close();
   });
