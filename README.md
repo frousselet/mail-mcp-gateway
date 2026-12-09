@@ -490,10 +490,15 @@ The avatar at its end opens the account menu (Passkeys, Language, Sign out).
 
 ### Languages
 
-The pages speak English, French, Spanish, Japanese and Vietnamese. By default
-they follow the language of the browser (its `Accept-Language` header, which
-follows the system's): the first of these five it prefers, English when it
-prefers none of them. **Language** in the account menu overrides that for the
+The pages speak English, French, Spanish, Italian, Portuguese (Brazil and
+Portugal), Breton, Arabic (right to left), Hindi, Chinese (simplified and
+traditional), Japanese, Korean and Vietnamese. By default they follow the
+language of the browser (its `Accept-Language` header, which follows the
+system's): the first of these it prefers, English when it prefers none of
+them. A browser that asks for Chinese without a script or region gets
+simplified Chinese, and traditional for `zh-TW`, `zh-HK`, `zh-MO` or
+`zh-Hant`; one that asks for Portuguese without a region gets the Brazilian
+catalog, and the European one for `pt-PT` and the other regions. **Language** in the account menu overrides that for the
 person, on every browser they sign in from; *Same as the browser* goes back to
 the default. Numbers, percentages, months and days follow the language too.
 
