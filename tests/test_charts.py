@@ -274,3 +274,71 @@ def test_a_curve_from_nothing_starts_at_zero_and_ends_on_a_round_top():
               for day, value in enumerate([0, 10_000, 40_000, 79_069])]
     html = charts.line_chart(points, title="t", value_name="Messages", unit="messages")
     assert "<span>80,000</span><span>40,000</span><span>0</span>" in html
+
+
+# --- the year, day by day ----------------------------------------------------
+
+def test_the_year_grid_is_a_week_a_column_and_ends_today():
+    import datetime
+
+    today = datetime.date(2026, 12, 9)  # a Wednesday
+    days = {today.toordinal(): 4, (today - datetime.timedelta(days=364)).toordinal(): 2}
+    html = charts.year_heatmap(days, today, title="Mail activity")
+    rows = html.split("<tbody>", 1)[1].split("<tr>")[1:]
+    assert len(rows) == 7
+    assert all(row.count("<td") == charts.YEAR_WEEKS for row in rows)
+    # This week: Monday to today drawn, Thursday to Sunday left out.
+    assert sum(row.count('<td class="later">') for row in rows) == 4
+    # The first column is the Monday 52 weeks before this week's.
+    assert 'title="Mon 8 Dec 2025: 0 messages"' in rows[0].split("</td>", 1)[0]
+    assert 'title="Wed 9 Dec 2026: 4 messages"' in html
+    assert 'title="Wed 10 Dec 2025: 2 messages"' in html
+    assert "6 messages in the last year" in html
+    assert "Busiest: Wed 9 Dec 2026</span>" in html
+    # Mon, Wed and Fri are named; the other days only for screen readers.
+    assert [row.split("</th>", 1)[0] for row in rows][:3] == [
+        '<th scope="row">Mon', '<th scope="row"><span class="sr-only">Tue</span>',
+        '<th scope="row">Wed',
+    ]
+    spans = [int(n) for n in re.findall(r'colspan="(\d+)"', html)]
+    assert sum(spans) == charts.YEAR_WEEKS
+    assert '<th scope="colgroup" colspan="4">Dec</th>' in html  # December 2025
+    assert " style=" not in html and "<script" not in html
+
+
+def test_the_year_grid_shades_by_fifths_of_the_busy_days():
+    import datetime
+
+    today = datetime.date(2026, 12, 9)
+    days = {today.toordinal() - n: n + 1 for n in range(10)}
+    days[today.toordinal() - 20] = 5000  # one flood does not wash the others out
+    html = charts.year_heatmap(days, today, title="t")
+    shades = re.findall(r'<span class="h(\d)"></span><span class="sr-only">', html)
+    assert {int(s) for s in shades} == {0, 1, 2, 3, 4, 5}
+    assert shades.count("5") <= 3
+    assert 'title="Sun 6 Dec 2026: 4 messages"><span class="h2">' in html
+    empty = charts.year_heatmap({}, today, title="t")
+    assert "0 messages in the last year" in empty and "Busiest" not in empty
+    assert 'class="h1"></span><span class="sr-only">' not in empty
+
+
+def test_every_shade_of_the_year_grid_is_in_the_stylesheet():
+    from mail_mcp.assets import APP_CSS
+
+    for level in range(6):
+        assert f".year .h{level}" in APP_CSS
+
+
+def test_the_year_grid_speaks_the_language():
+    import datetime
+
+    from mail_mcp import i18n
+
+    token = i18n.LANGUAGE.set("fr")
+    try:
+        html = charts.year_heatmap({}, datetime.date(2026, 12, 9), title="Activité")
+    finally:
+        i18n.LANGUAGE.reset(token)
+    assert 'title="mer. 9 d\u00e9c. 2026\u00a0: 0 message"' in html
+    assert 'title="lun. 8 d\u00e9c. 2025\u00a0: 0 message"' in html
+    assert "0 message en un an" in html and ">d\u00e9c.</th>" in html

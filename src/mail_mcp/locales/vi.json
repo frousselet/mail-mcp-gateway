@@ -1202,5 +1202,11 @@
  "is present": "có mặt",
  "is absent": "vắng mặt",
  "is over": "lớn hơn",
- "is under": "nhỏ hơn"
+ "is under": "nhỏ hơn",
+ "Mail activity": "Hoạt động thư",
+ "{title}, by day": "{title}, theo ngày",
+ "{count} message in the last year": {
+  "other": "{count} thư trong năm qua"
+ },
+ "{day}: {count}": "{day}: {count}"
 }

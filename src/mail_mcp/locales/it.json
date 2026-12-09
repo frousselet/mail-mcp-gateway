@@ -1259,5 +1259,12 @@
  "is present": "è presente",
  "is absent": "è assente",
  "is over": "supera",
- "is under": "è inferiore a"
+ "is under": "è inferiore a",
+ "Mail activity": "Attività della posta",
+ "{title}, by day": "{title}, per giorno",
+ "{count} message in the last year": {
+  "one": "{count} messaggio nell'ultimo anno",
+  "other": "{count} messaggi nell'ultimo anno"
+ },
+ "{day}: {count}": "{day}: {count}"
 }

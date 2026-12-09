@@ -1259,5 +1259,12 @@
  "is present": "मौजूद है",
  "is absent": "मौजूद नहीं है",
  "is over": "से अधिक है",
- "is under": "से कम है"
+ "is under": "से कम है",
+ "Mail activity": "मेल गतिविधि",
+ "{title}, by day": "{title}, दिन के हिसाब से",
+ "{count} message in the last year": {
+  "one": "पिछले एक साल में {count} संदेश",
+  "other": "पिछले एक साल में {count} संदेश"
+ },
+ "{day}: {count}": "{day}: {count}"
 }

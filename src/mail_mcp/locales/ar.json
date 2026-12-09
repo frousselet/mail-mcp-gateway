@@ -1487,5 +1487,16 @@
  "is present": "موجود",
  "is absent": "غير موجود",
  "is over": "أكبر من",
- "is under": "أصغر من"
+ "is under": "أصغر من",
+ "Mail activity": "نشاط البريد",
+ "{title}, by day": "{title}، حسب اليوم",
+ "{count} message in the last year": {
+  "zero": "{count} رسالة في السنة الأخيرة",
+  "one": "رسالة واحدة في السنة الأخيرة",
+  "two": "رسالتان في السنة الأخيرة",
+  "few": "{count} رسائل في السنة الأخيرة",
+  "many": "{count} رسالة في السنة الأخيرة",
+  "other": "{count} رسالة في السنة الأخيرة"
+ },
+ "{day}: {count}": "{day}: {count}"
 }

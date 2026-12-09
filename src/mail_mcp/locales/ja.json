@@ -1202,5 +1202,11 @@
  "is present": "がある",
  "is absent": "がない",
  "is over": "次より大きい",
- "is under": "次より小さい"
+ "is under": "次より小さい",
+ "Mail activity": "メールのアクティビティ",
+ "{title}, by day": "{title}（日別）",
+ "{count} message in the last year": {
+  "other": "過去1年間に {count} 通"
+ },
+ "{day}: {count}": "{day}：{count}"
 }

@@ -502,7 +502,12 @@ agents been doing? It has three views, as tabs at the top.
   reason and since when. A failed tool call never changes the verdict: a wrong
   argument is not an outage, and failures stay in the activity log. Then four
   tiles (calls in the last 24 hours against the day before, the servers that
-  answer, the median response time, the connectors), the calls per day, the
+  answer, the median response time, the connectors). Right under them, **Mail
+  activity**: the last year day by day, a week a column and a day a cell, as on
+  GitHub, from the date of every message your mailboxes hold. Five shades split
+  the days that have mail into fifths, so one flood does not leave the other
+  days pale; each day's count is in its tooltip, and on a phone the grid scrolls,
+  opening on the latest weeks. Then the calls per day, the
   most used tools (or an unfinished connector, or open sign-up), each
   connector with its fortnight as a sparkline (Working, Waiting for the agent,
   Not finished, Quiet this week), and the latest calls. Below, **Your mail**

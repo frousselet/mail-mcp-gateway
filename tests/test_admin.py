@@ -1031,6 +1031,11 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     assert _heading(page.text, "h2", "Your calendars", ident="calendars")
     # The same server twice: its 4 messages count for each mailbox.
     assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in _bare(page.text)
+    # The year day by day, first thing under the key figures.
+    kpis = page.text.index("Response time")
+    year = page.text.index("<span>Mail activity</span>")
+    assert kpis < year < page.text.index("Calls per day")
+    assert '<table class="year">' in page.text and "8 messages in the last year" in page.text
     assert '<nav class="tabs" aria-label="Dashboard">' in page.text
     assert '<a href="/?view=mail">Mail</a>' in _bare(page.text)
     assert '<a href="/?view=calendars">Calendars</a>' in _bare(page.text)

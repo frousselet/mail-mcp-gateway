@@ -1202,5 +1202,11 @@
  "is present": "存在",
  "is absent": "不存在",
  "is over": "大於",
- "is under": "小於"
+ "is under": "小於",
+ "Mail activity": "郵件活動",
+ "{title}, by day": "{title}，按日",
+ "{count} message in the last year": {
+  "other": "過去一年 {count} 封郵件"
+ },
+ "{day}: {count}": "{day}：{count}"
 }
