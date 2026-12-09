@@ -1240,5 +1240,39 @@
  "One a line. A domain covers its subdomains.": "한 줄에 하나씩. 도메인은 하위 도메인도 포함합니다.",
  "Blocklists saved. They check mail that arrives from now on.": "차단 목록이 저장되었습니다. 지금부터 도착하는 메일을 확인합니다.",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "읽기 전용 메일함에서는 목록이 동작할 수 없습니다. 목록은 메일을 옮기고 표시합니다.",
- "{before}; {after}": "{before}; {after}"
+ "{before}; {after}": "{before}; {after}",
+ "the lists are not downloaded yet": "목록을 아직 내려받지 않았습니다",
+ "the inbox was renumbered since the scan: scan it again": "검사 뒤 받은편지함 번호가 다시 매겨졌습니다. 다시 검사하세요",
+ "stopped": "중지됨",
+ "Mail already in the inbox": "받은편지함에 이미 있는 메일",
+ "Scanned {count} message {age}.": {
+  "other": "메시지 {count}개를 검사했습니다({age})."
+ },
+ "Turn a list on and save to scan the inbox.": "받은편지함을 검사하려면 목록을 켜고 저장하세요.",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "other": "받은편지함 검사 중: 메시지 {count}개 중 {done}개를 읽었습니다."
+ },
+ "Scanning the inbox.": "받은편지함 검사 중.",
+ "Scan the inbox": "받은편지함 검사",
+ "Scanning": "검사 중",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "목록은 새 메일이 도착할 때 확인합니다. 이미 받은편지함에 있는 메일은 검사로 찾을 수 있습니다. 직접 고르기 전에는 아무것도 옮기지 않습니다.",
+ "The scan stopped: {error}": "검사가 멈췄습니다: {error}",
+ "The {count} oldest message was left out.": {
+  "other": "가장 오래된 메시지 {count}개는 읽지 않았습니다."
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "other": "메시지 {count}개가 잡혔습니다. 남길 메시지는 선택을 해제하고 나머지를 스팸함으로 옮기세요."
+ },
+ "Scan again": "다시 검사",
+ "Nothing caught.": "잡힌 것이 없습니다.",
+ "Move": "옮기기",
+ "Date": "날짜",
+ "Why": "이유",
+ "Moving": "옮기는 중",
+ "Move the ticked messages to Junk": "선택한 메시지를 스팸함으로 옮기기",
+ "Move this message": "이 메시지 옮기기",
+ "{count} message moved to Junk.": {
+  "other": "메시지 {count}개를 스팸함으로 옮겼습니다."
+ },
+ "Nothing was moved: {error}": "아무것도 옮기지 않았습니다: {error}"
 }

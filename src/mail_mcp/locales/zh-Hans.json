@@ -1240,5 +1240,39 @@
  "One a line. A domain covers its subdomains.": "每行一个。域名涵盖其子域名。",
  "Blocklists saved. They check mail that arrives from now on.": "拦截列表已保存。它们会检查从现在起到达的邮件。",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "列表无法作用于只读邮箱：它们会移动和标记邮件。",
- "{before}; {after}": "{before}；{after}"
+ "{before}; {after}": "{before}；{after}",
+ "the lists are not downloaded yet": "列表尚未下载",
+ "the inbox was renumbered since the scan: scan it again": "扫描后收件箱已重新编号：请重新扫描",
+ "stopped": "已停止",
+ "Mail already in the inbox": "收件箱中已有的邮件",
+ "Scanned {count} message {age}.": {
+  "other": "已扫描 {count} 封邮件（{age}）。"
+ },
+ "Turn a list on and save to scan the inbox.": "开启一个列表并保存，即可扫描收件箱。",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "other": "正在扫描收件箱：已读取 {count} 封中的 {done} 封。"
+ },
+ "Scanning the inbox.": "正在扫描收件箱。",
+ "Scan the inbox": "扫描收件箱",
+ "Scanning": "正在扫描",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "列表会在新邮件到达时检查它们。扫描收件箱可以找出已经在里面的邮件：在你选择之前不会移动任何邮件。",
+ "The scan stopped: {error}": "扫描已停止：{error}",
+ "The {count} oldest message was left out.": {
+  "other": "最旧的 {count} 封邮件未读取。"
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "other": "发现 {count} 封邮件。取消勾选要保留的邮件，然后把其余的移到垃圾邮件。"
+ },
+ "Scan again": "重新扫描",
+ "Nothing caught.": "没有发现任何邮件。",
+ "Move": "移动",
+ "Date": "日期",
+ "Why": "原因",
+ "Moving": "正在移动",
+ "Move the ticked messages to Junk": "把勾选的邮件移到垃圾邮件",
+ "Move this message": "移动这封邮件",
+ "{count} message moved to Junk.": {
+  "other": "已把 {count} 封邮件移到垃圾邮件。"
+ },
+ "Nothing was moved: {error}": "没有移动任何邮件：{error}"
 }

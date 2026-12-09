@@ -391,3 +391,82 @@ def test_an_empty_store_of_lists_is_fine(tmp_path):
     assert keeper.state("openphish").count == 0
     assert keeper.check(b"From: a@b.c\r\n\r\n", ["openphish"]) == []
     asyncio.run(keeper.stop())
+
+
+# --- the mail already in the inbox ---------------------------------------------
+
+
+async def _scanned(watcher, account):
+    assert watcher.start_scan(account)
+    assert not watcher.start_scan(account)  # one at a time
+    await watcher._scan_tasks[account.account_id]
+    return watcher.scan(account.account_id)
+
+
+async def test_a_scan_finds_the_mail_already_there_and_moves_nothing(guarded, imap_server):
+    inbox = imap_server.state.folders["INBOX"]
+    evil = inbox.add(EVIL)
+    hello = inbox.add(HELLO)
+    old_evil = inbox.add(EVIL.replace(b"Subject: Verify", b"Subject: Old one"))
+    before = {uid: set(flags) for uid, (_, flags) in inbox.messages.items()}
+    watcher = Watcher(guarded.store, blocklists=guarded.keeper)
+    scan = await _scanned(watcher, guarded.account)
+    assert not scan.running and not scan.error
+    assert scan.total == scan.done == len(inbox.messages) and scan.left_out == 0
+    assert [found["uid"] for found in scan.found] == [old_evil, evil]  # newest first
+    assert scan.found[0]["subject"] == "Old one"
+    assert scan.found[0]["said"] == "on Phishing.Database (evil.example, login-bank.example)"
+    assert scan.found[0]["flags"] == ("$Phishing",)
+    # Nothing moved, nothing marked read.
+    assert {evil, hello, old_evil} <= set(inbox.messages)
+    assert "Junk" not in imap_server.state.folders
+    assert {uid: set(flags) for uid, (_, flags) in inbox.messages.items()} == before
+
+
+async def test_the_ticked_messages_of_a_scan_move_to_junk(guarded, imap_server):
+    inbox = imap_server.state.folders["INBOX"]
+    evil = inbox.add(EVIL)
+    kept = inbox.add(EVIL.replace(b"Subject: Verify", b"Subject: Keep me"))
+    hello = inbox.add(HELLO)
+    watcher = Watcher(guarded.store, blocklists=guarded.keeper)
+    scan = await _scanned(watcher, guarded.account)
+    assert len(scan.found) == 2
+    assert await watcher.move_scanned(guarded.account, [evil, hello]) == 1  # hello was not caught
+    assert evil not in inbox.messages and kept in inbox.messages and hello in inbox.messages
+    [(_raw, flags)] = imap_server.state.folders["Junk"].messages.values()
+    assert flags == {"$Junk", "$Phishing"}
+    # What stays is the unticked one; what moved shows among what was caught.
+    assert [found["uid"] for found in scan.found] == [kept] and scan.moved == 1
+    [action] = watcher.state(guarded.account.account_id).caught
+    assert action.subject == "Verify" and "moved to Junk" in action.did
+
+
+async def test_a_scan_of_lists_never_downloaded_says_so(guarded, imap_server, tmp_path):
+    guarded.account.blocklists = ["openphish"]
+    async def offline(url, etag):
+        raise OSError("offline")
+    empty = bl.Blocklists(tmp_path / "none", fetch=offline)
+    watcher = Watcher(guarded.store, blocklists=empty)
+    scan = await _scanned(watcher, guarded.account)
+    assert scan.error == "the lists are not downloaded yet" and not scan.found
+
+
+async def test_a_read_only_mailbox_is_not_scanned(guarded):
+    guarded.account.read_only = True
+    watcher = Watcher(guarded.store, blocklists=guarded.keeper)
+    assert not watcher.start_scan(guarded.account)
+    assert watcher.scan(guarded.account.account_id) is None
+
+
+async def test_a_scan_reads_the_newest_mail_first_up_to_its_limit(guarded, imap_server,
+                                                                  monkeypatch):
+    from mail_mcp import watch
+
+    monkeypatch.setattr(watch, "SCAN_LIMIT", 2)
+    inbox = imap_server.state.folders["INBOX"]
+    evil = inbox.add(EVIL)
+    inbox.add(HELLO)
+    watcher = Watcher(guarded.store, blocklists=guarded.keeper)
+    scan = await _scanned(watcher, guarded.account)
+    assert (scan.total, scan.left_out) == (2, len(inbox.messages) - 2)
+    assert [found["uid"] for found in scan.found] == [evil]

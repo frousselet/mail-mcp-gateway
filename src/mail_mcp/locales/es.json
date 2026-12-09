@@ -1299,5 +1299,44 @@
  "One a line. A domain covers its subdomains.": "Uno por línea. Un dominio cubre sus subdominios.",
  "Blocklists saved. They check mail that arrives from now on.": "Listas de bloqueo guardadas. Comprueban el correo que llegue a partir de ahora.",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "Las listas no pueden actuar sobre un buzón de solo lectura: mueven y marcan correo.",
- "{before}; {after}": "{before}; {after}"
+ "{before}; {after}": "{before}; {after}",
+ "the lists are not downloaded yet": "las listas aún no se han descargado",
+ "the inbox was renumbered since the scan: scan it again": "la bandeja de entrada se renumeró desde el análisis: vuelve a analizarla",
+ "stopped": "detenido",
+ "Mail already in the inbox": "Correo que ya está en la bandeja de entrada",
+ "Scanned {count} message {age}.": {
+  "one": "{count} mensaje analizado {age}.",
+  "other": "{count} mensajes analizados {age}."
+ },
+ "Turn a list on and save to scan the inbox.": "Activa una lista y guarda para analizar la bandeja de entrada.",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "one": "Analizando la bandeja de entrada: {done} de {count} mensaje leído.",
+  "other": "Analizando la bandeja de entrada: {done} de {count} mensajes leídos."
+ },
+ "Scanning the inbox.": "Analizando la bandeja de entrada.",
+ "Scan the inbox": "Analizar la bandeja de entrada",
+ "Scanning": "Analizando",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "Las listas comprueban el correo nuevo al llegar. Analiza la bandeja de entrada para encontrar lo que ya está ahí: nada se mueve hasta que elijas.",
+ "The scan stopped: {error}": "El análisis se detuvo: {error}",
+ "The {count} oldest message was left out.": {
+  "one": "El mensaje más antiguo no se leyó.",
+  "other": "Los {count} mensajes más antiguos no se leyeron."
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "one": "{count} mensaje detectado. Desmarca los que quieras conservar y mueve los demás a Correo no deseado.",
+  "other": "{count} mensajes detectados. Desmarca los que quieras conservar y mueve los demás a Correo no deseado."
+ },
+ "Scan again": "Analizar de nuevo",
+ "Nothing caught.": "Nada detectado.",
+ "Move": "Mover",
+ "Date": "Fecha",
+ "Why": "Motivo",
+ "Moving": "Moviendo",
+ "Move the ticked messages to Junk": "Mover los mensajes marcados a Correo no deseado",
+ "Move this message": "Mover este mensaje",
+ "{count} message moved to Junk.": {
+  "one": "{count} mensaje movido a Correo no deseado.",
+  "other": "{count} mensajes movidos a Correo no deseado."
+ },
+ "Nothing was moved: {error}": "No se movió nada: {error}"
 }

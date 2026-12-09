@@ -388,6 +388,12 @@ does for web pages. Each list is turned on per mailbox:
   A header of that name already in the message is dropped first, so a sender
   cannot forge it. The mail server never sees that header: it exists only
   while the gateway's rules run. The Filters page lists what was caught lately.
+- **Mail already there**: the lists check new mail as it arrives. **Scan the
+  inbox** reads the mail already in it (the newest 20,000 messages, without
+  marking them read), in the background, with a progress bar, and lists what
+  the lists caught, each ticked. Nothing moves until **Move the ticked
+  messages to Junk**: untick a message to keep it. Moved messages get the
+  same keywords as new mail caught by the lists.
 - **Downloads**: a list is downloaded the first time a mailbox turns it on,
   then once a day (with `If-None-Match`, so an unchanged list costs one
   request). A failed download keeps the last copy in use and says so on the

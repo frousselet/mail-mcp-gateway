@@ -1299,5 +1299,44 @@
  "One a line. A domain covers its subdomains.": "Un par ligne. Un domaine couvre ses sous-domaines.",
  "Blocklists saved. They check mail that arrives from now on.": "Listes de blocage enregistrées. Elles vérifient le courrier qui arrive à partir de maintenant.",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "Les listes ne peuvent pas agir sur une boîte en lecture seule : elles déplacent et marquent le courrier.",
- "{before}; {after}": "{before} ; {after}"
+ "{before}; {after}": "{before} ; {after}",
+ "the lists are not downloaded yet": "les listes ne sont pas encore téléchargées",
+ "the inbox was renumbered since the scan: scan it again": "la boîte de réception a été renumérotée depuis l'analyse : relancez-la",
+ "stopped": "arrêtée",
+ "Mail already in the inbox": "Courrier déjà dans la boîte de réception",
+ "Scanned {count} message {age}.": {
+  "one": "{count} message analysé {age}.",
+  "other": "{count} messages analysés {age}."
+ },
+ "Turn a list on and save to scan the inbox.": "Activez une liste et enregistrez pour analyser la boîte de réception.",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "one": "Analyse de la boîte de réception : {done} sur {count} message lu.",
+  "other": "Analyse de la boîte de réception : {done} sur {count} messages lus."
+ },
+ "Scanning the inbox.": "Analyse de la boîte de réception.",
+ "Scan the inbox": "Analyser la boîte de réception",
+ "Scanning": "Analyse en cours",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "Les listes vérifient le nouveau courrier à son arrivée. Analysez la boîte de réception pour trouver ce qui s'y trouve déjà : rien ne bouge tant que vous n'avez pas choisi.",
+ "The scan stopped: {error}": "L'analyse s'est arrêtée : {error}",
+ "The {count} oldest message was left out.": {
+  "one": "Le message le plus ancien n'a pas été lu.",
+  "other": "Les {count} messages les plus anciens n'ont pas été lus."
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "one": "{count} message repéré. Décochez ceux à garder, puis déplacez les autres dans Indésirables.",
+  "other": "{count} messages repérés. Décochez ceux à garder, puis déplacez les autres dans Indésirables."
+ },
+ "Scan again": "Analyser de nouveau",
+ "Nothing caught.": "Rien de repéré.",
+ "Move": "Déplacer",
+ "Date": "Date",
+ "Why": "Motif",
+ "Moving": "Déplacement en cours",
+ "Move the ticked messages to Junk": "Déplacer les messages cochés dans Indésirables",
+ "Move this message": "Déplacer ce message",
+ "{count} message moved to Junk.": {
+  "one": "{count} message déplacé dans Indésirables.",
+  "other": "{count} messages déplacés dans Indésirables."
+ },
+ "Nothing was moved: {error}": "Rien n'a été déplacé : {error}"
 }

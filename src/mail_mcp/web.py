@@ -115,6 +115,7 @@ from mail_mcp.sieve import (
 )
 from mail_mcp.smtp_client import SmtpError
 from mail_mcp.store import Connection
+from mail_mcp.xoauth2 import TokenError
 
 logger = logging.getLogger("mail-mcp.web")
 
@@ -1710,6 +1711,11 @@ async def mailbox_filters(request: Request) -> Response:
     lists_notice = tr("Blocklists saved. They check mail that arrives from now on.") if (
         saved == "blocklists"
     ) else ""
+    if saved == "moved":
+        count = request.query_params.get("count", "")
+        moved = int(count) if count.isdigit() else 0
+        lists_notice = trn("{count} message moved to Junk.", "{count} messages moved to Junk.",
+                           moved)
     view = await _filters_view(connection, box, rules_notice=notice, script_notice=script_notice,
                                lists_notice=lists_notice)
     _open_sheet(view, "rules", view["rules"])
@@ -1762,6 +1768,7 @@ async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict
         "rules": box.rules,
         "read_only": box.read_only,
         "watch": _watch_view(box),
+        "scan": _scan_view(box),
         "blocklists": list(box.blocklists),
         "blocklist_action": box.blocklist_action,
         "blocklist_allow": list(box.blocklist_allow),
@@ -1803,6 +1810,26 @@ def _lists_view() -> list[dict[str, Any]]:
             "error": state.error,
         })
     return out
+
+
+def _scan_view(box: MailAccount) -> dict[str, Any] | None:
+    """The last scan of a mailbox's inbox with the lists, for its Filters page."""
+    watcher = server.WATCHER
+    scan = watcher.scan(box.account_id) if watcher is not None else None
+    if scan is None:
+        return None
+    return {
+        "running": scan.running,
+        "started_at": scan.started_at,
+        "finished_at": scan.finished_at,
+        "total": scan.total,
+        "done": scan.done,
+        "left_out": scan.left_out,
+        "error": scan.error,
+        "problem": scan.problem,
+        "moved": scan.moved,
+        "found": [dict(found) for found in scan.found],
+    }
 
 
 def _watch_view(box: MailAccount) -> dict[str, Any]:
@@ -1892,6 +1919,60 @@ async def mailbox_blocklists(request: Request) -> Response:
         f"&account_id={box.account_id}&saved=blocklists#blocklists",
         status_code=303,
     )
+
+
+@mcp.custom_route("/mailboxes/blocklists/scan", methods=["GET", "POST"])
+async def mailbox_blocklists_scan(request: Request) -> Response:
+    """Scan the mail already in an inbox with its lists (POST do=scan), move
+    what the person kept ticked to Junk (POST do=move), or, by GET, the scan's
+    part of the page alone, which the page puts in place while it runs."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    if request.method == "GET":
+        connection, box = _owned_mailbox(
+            uid, request.query_params.get("connection_id", ""),
+            request.query_params.get("account_id", ""),
+        )
+        if connection is None or box is None:
+            return HTMLResponse("", status_code=404)
+        view = {"connection_id": connection.connection_id, "account_id": box.account_id,
+                "now": time.time(), "blocklists": list(box.blocklists), "scan": _scan_view(box)}
+        return HTMLResponse(ui.scan_panel(view))
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection, box = _owned_mailbox(
+        uid, str(form.get("connection_id", "")), str(form.get("account_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    if box is None:
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
+    back = (f"/mailboxes/filters?connection_id={connection.connection_id}"
+            f"&account_id={box.account_id}")
+    watcher = server.WATCHER
+    if watcher is None:
+        return RedirectResponse(back + "#scan", status_code=303)
+    if str(form.get("do", "scan")) == "move":
+        uids = [int(value) for value in form.getlist("uid") if str(value).isdigit()]
+        try:
+            moved = await watcher.move_scanned(box, uids) if uids else 0
+        except (ImapError, TokenError) as e:
+            logger.info("Moving the scanned mail of %s failed: %s", box.address, e)
+            view = await _filters_view(
+                connection, box,
+                lists_error=tr("Nothing was moved: {error}", error=getattr(e, "message", str(e))),
+            )
+            _open_sheet(view, "rules", view["rules"])
+            return HTMLResponse(ui.mailbox_filters_page(_email_of(uid), view), status_code=502)
+        logger.info("User %s moved %d scanned message(s) of %s to Junk", uid, moved, box.address)
+        if moved:
+            return RedirectResponse(back + f"&saved=moved&count={moved}#scan", status_code=303)
+        return RedirectResponse(back + "#scan", status_code=303)
+    if watcher.start_scan(box):
+        logger.info("User %s scans the inbox of %s with the lists", uid, box.address)
+    return RedirectResponse(back + "#scan", status_code=303)
 
 
 @mcp.custom_route("/mailboxes/rules", methods=["POST"])

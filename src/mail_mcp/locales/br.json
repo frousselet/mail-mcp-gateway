@@ -1417,5 +1417,54 @@
  "One a line. A domain covers its subdomains.": "Unan dre linenn. Un domani a gemer e isdomanioù.",
  "Blocklists saved. They check mail that arrives from now on.": "Enrollet eo ar rolloù stankañ. Gwiriañ a reont ar postel a zegouezh adalek bremañ.",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "Ar rolloù ne c'hallont ket ober war ur voest e lenn hepken: dilec'hiañ ha merkañ ar postel a reont.",
- "{before}; {after}": "{before}; {after}"
+ "{before}; {after}": "{before}; {after}",
+ "the lists are not downloaded yet": "n'eo ket bet pellgarget ar rolloù c'hoazh",
+ "the inbox was renumbered since the scan: scan it again": "adniverennet eo bet ar voest degemer abaoe an dielfennadur: grit anezhañ en-dro",
+ "stopped": "paouezet",
+ "Mail already in the inbox": "Postel er voest degemer dija",
+ "Scanned {count} message {age}.": {
+  "one": "{count} kemennadenn dielfennet {age}.",
+  "two": "{count} kemennadenn dielfennet {age}.",
+  "few": "{count} kemennadenn dielfennet {age}.",
+  "other": "{count} kemennadenn dielfennet {age}."
+ },
+ "Turn a list on and save to scan the inbox.": "Gweredekait ur roll hag enrollit evit dielfennañ ar voest degemer.",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "one": "O tielfennañ ar voest degemer: {done} kemennadenn lennet war {count}.",
+  "two": "O tielfennañ ar voest degemer: {done} kemennadenn lennet war {count}.",
+  "few": "O tielfennañ ar voest degemer: {done} kemennadenn lennet war {count}.",
+  "other": "O tielfennañ ar voest degemer: {done} kemennadenn lennet war {count}."
+ },
+ "Scanning the inbox.": "O tielfennañ ar voest degemer.",
+ "Scan the inbox": "Dielfennañ ar voest degemer",
+ "Scanning": "O tielfennañ",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "Ar rolloù a wir ar postel nevez pa zegouezh. Dielfennit ar voest degemer evit kavout ar pezh a zo enni dija: netra ne fiñv keit ha ma n'ho peus ket dibabet.",
+ "The scan stopped: {error}": "Paouezet eo an dielfennadur: {error}",
+ "The {count} oldest message was left out.": {
+  "one": "N'eo ket bet lennet an {count} kemennadenn koshañ.",
+  "two": "N'eo ket bet lennet an {count} kemennadenn koshañ.",
+  "few": "N'eo ket bet lennet an {count} kemennadenn koshañ.",
+  "other": "N'eo ket bet lennet an {count} kemennadenn koshañ."
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "one": "{count} kemennadenn paket. Diziuzit ar re da virout, ha dilec'hit ar re all da Lastez.",
+  "two": "{count} kemennadenn paket. Diziuzit ar re da virout, ha dilec'hit ar re all da Lastez.",
+  "few": "{count} kemennadenn paket. Diziuzit ar re da virout, ha dilec'hit ar re all da Lastez.",
+  "other": "{count} kemennadenn paket. Diziuzit ar re da virout, ha dilec'hit ar re all da Lastez."
+ },
+ "Scan again": "Dielfennañ en-dro",
+ "Nothing caught.": "Netra paket.",
+ "Move": "Dilec'hiañ",
+ "Date": "Deiziad",
+ "Why": "Abeg",
+ "Moving": "O tilec'hiañ",
+ "Move the ticked messages to Junk": "Dilec'hiañ ar c'hemennadennoù diuzet da Lastez",
+ "Move this message": "Dilec'hiañ ar gemennadenn-mañ",
+ "{count} message moved to Junk.": {
+  "one": "{count} kemennadenn dilec'hiet da Lastez.",
+  "two": "{count} kemennadenn dilec'hiet da Lastez.",
+  "few": "{count} kemennadenn dilec'hiet da Lastez.",
+  "other": "{count} kemennadenn dilec'hiet da Lastez."
+ },
+ "Nothing was moved: {error}": "Netra n'eo bet dilec'hiet: {error}"
 }

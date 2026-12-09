@@ -1240,5 +1240,39 @@
  "One a line. A domain covers its subdomains.": "1 行に 1 つ。ドメインはそのサブドメインも含みます。",
  "Blocklists saved. They check mail that arrives from now on.": "ブロックリストを保存しました。今後届くメールを照合します。",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "読み取り専用のメールボックスではリストは動作できません。リストはメールを移動し、マークするためです。",
- "{before}; {after}": "{before}、{after}"
+ "{before}; {after}": "{before}、{after}",
+ "the lists are not downloaded yet": "リストはまだダウンロードされていません",
+ "the inbox was renumbered since the scan: scan it again": "スキャン後に受信トレイの番号が振り直されました。もう一度スキャンしてください",
+ "stopped": "停止しました",
+ "Mail already in the inbox": "受信トレイにあるメール",
+ "Scanned {count} message {age}.": {
+  "other": "{count} 通をスキャンしました（{age}）。"
+ },
+ "Turn a list on and save to scan the inbox.": "受信トレイをスキャンするには、リストをオンにして保存してください。",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "other": "受信トレイをスキャン中：{count} 通中 {done} 通を読みました。"
+ },
+ "Scanning the inbox.": "受信トレイをスキャン中。",
+ "Scan the inbox": "受信トレイをスキャン",
+ "Scanning": "スキャン中",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "リストは新着メールを届いた時点で照合します。すでに受信トレイにあるメールはスキャンで見つけられます。選ぶまで何も移動しません。",
+ "The scan stopped: {error}": "スキャンが止まりました：{error}",
+ "The {count} oldest message was left out.": {
+  "other": "古い {count} 通は読んでいません。"
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "other": "{count} 通が見つかりました。残すものはチェックを外し、残りを迷惑メールに移動してください。"
+ },
+ "Scan again": "もう一度スキャン",
+ "Nothing caught.": "見つかったものはありません。",
+ "Move": "移動",
+ "Date": "日付",
+ "Why": "理由",
+ "Moving": "移動中",
+ "Move the ticked messages to Junk": "チェックしたメッセージを迷惑メールに移動",
+ "Move this message": "このメッセージを移動",
+ "{count} message moved to Junk.": {
+  "other": "{count} 通を迷惑メールに移動しました。"
+ },
+ "Nothing was moved: {error}": "何も移動していません：{error}"
 }
