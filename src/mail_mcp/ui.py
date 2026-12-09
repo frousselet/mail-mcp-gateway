@@ -666,8 +666,7 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             chips.append(_server_chip("database", tr("Indexed"), box["index"]))
         tools = (
             _icon_link(f"/mailboxes/stats?{query}", "chart-column", tr("Statistics"))
-            + (_icon_link(f"/mailboxes/filters?{query}", "filter", tr("Filters"))
-               if box.get("sieve") or box.get("rules") else "")
+            + _icon_link(f"/mailboxes/filters?{query}", "filter", tr("Filters"))
             + _icon_link(f"/mailboxes/edit?{query}", "pencil", tr("Edit"))
             + _icon_form("/mailboxes/remove", ids, "trash-2", tr("Remove"), cls="danger")
         )
@@ -4165,12 +4164,12 @@ def mailbox_stats_page(
             f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
             f'{icon("settings")}{tr("Edit settings")}</a>'
         )
-        if box.get("sieve") or box.get("rules"):
-            settings = (
-                f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
-                f'connection_id={esc(box["connection_id"])}&amp;account_id='
-                f'{esc(box["account_id"])}">{icon("filter")}{tr("Filters")}</a>{settings}</div>'
-            )
+        # Always: the blocklists live on the Filters page, for any mailbox.
+        settings = (
+            f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
+            f'connection_id={esc(box["connection_id"])}&amp;account_id='
+            f'{esc(box["account_id"])}">{icon("filter")}{tr("Filters")}</a>{settings}</div>'
+        )
     else:
         settings = ""
     count = box["count"]
