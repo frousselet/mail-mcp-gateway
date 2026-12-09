@@ -191,3 +191,30 @@ async def test_the_store_keeps_both_secrets_when_they_are_not_retyped(store_path
     assert (box.secret, box.oauth_client_secret, box.read_only) == (
         "REFRESH", "CLIENT-SECRET", True
     )
+
+
+async def test_the_mailbox_form_can_allow_sending_for_its_connector(client, imap_server):
+    connection_id, account_id = await _attached(client, imap_server)
+    assert server.STORE.get_connection(connection_id).can_send is False
+    page = await client.get(
+        f"/mailboxes/edit?connection_id={connection_id}&account_id={account_id}"
+    )
+    assert "Sending is off for this connector." in page.text
+
+    # Saving without the switch leaves sending off.
+    response = await client.post(
+        "/mailboxes/update", data=_edit_form(imap_server, connection_id, account_id)
+    )
+    assert response.status_code == 303, response.text
+    assert server.STORE.get_connection(connection_id).can_send is False
+
+    response = await client.post(
+        "/mailboxes/update",
+        data=_edit_form(imap_server, connection_id, account_id, allow_sending="1"),
+    )
+    assert response.status_code == 303, response.text
+    assert server.STORE.get_connection(connection_id).can_send is True
+    page = await client.get(
+        f"/mailboxes/edit?connection_id={connection_id}&account_id={account_id}"
+    )
+    assert "connector_sending" not in page.text

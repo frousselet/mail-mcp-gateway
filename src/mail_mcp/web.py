@@ -1558,11 +1558,20 @@ async def mailbox_add(request: Request) -> Response:
     if saved is None:
         return await _dashboard(request, error=tr("Could not attach that mailbox."))
     logger.info("User %s attached %s to %s", uid, account.address, connection_id)
+    await _allow_sending_from_form(form, connection, uid)
     _reindex()
     if wizard:
         return RedirectResponse(f"/connections/{connection_id}/credentials?fresh=1",
                                 status_code=303)
     return _redirect("/connectors", "mailbox_added")
+
+
+async def _allow_sending_from_form(form: Any, connection, uid: str) -> None:
+    """The mailbox form's "Allow sending": sending for the whole connector."""
+    if str(form.get("allow_sending", "")) != "1" or connection.can_send:
+        return
+    if await _store().set_can_send(connection.connection_id, True, owner_id=uid):
+        logger.info("User %s allowed sending for connector %s", uid, connection.connection_id)
 
 
 def _owned_mailbox(uid: str, connection_id: str, account_id: str):
@@ -1859,6 +1868,7 @@ async def mailbox_update(request: Request) -> Response:
     if saved is None:
         return await _dashboard(request, error=tr("That mailbox is no longer there."))
     logger.info("User %s updated %s on %s", uid, account.address, connection.connection_id)
+    await _allow_sending_from_form(form, connection, uid)
     _reindex()
     HEALTH.forget(account.account_id)
     return _redirect("/connectors", "mailbox_updated")

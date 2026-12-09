@@ -1130,6 +1130,8 @@ label .tip, legend .tip { margin-left: .35rem; }
 .check-line + .check-line { margin-top: var(--s3); }
 .tile .field + .check-line, .tile .check-line + .field { margin-top: var(--s4); }
 .inactive-note { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s3); }
+.connector-gate { margin-top: var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r-ctl); background: var(--surface-2); }
+.connector-gate .inactive-note { color: var(--ink-2); margin: 0 0 var(--s2); }
 .inactive-note .i { width: 1rem; height: 1rem; }
 .tile:has(#sieve:not(:checked)) .sieve-server { display: none; }
 .sieve-server { margin-top: var(--s4); }
@@ -2170,6 +2172,8 @@ function onScopeChange() {
     limits.toggleAttribute('data-inactive', !sends);
     const note = $('sending_limits_note');
     if (note) note.hidden = sends;
+    const gate = $('connector_sending');
+    if (gate) gate.hidden = !sends;
   }
   const index = $('index');
   for (const id of ['index_attachments_label', 'index_semantic_label']) {

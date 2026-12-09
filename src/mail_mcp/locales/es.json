@@ -1147,5 +1147,6 @@
  "File content not kept.": "Contenido del archivo no conservado.",
  "Not kept: {what}.": "No conservado: {what}.",
  "Back to the calls": "Volver a las llamadas",
- "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "El registro guarda cada llamada y los primeros {count} caracteres de su respuesta, cifrados. Nunca guarda los adjuntos ni las contraseñas."
+ "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "El registro guarda cada llamada y los primeros {count} caracteres de su respuesta, cifrados. Nunca guarda los adjuntos ni las contraseñas.",
+ "Sending is off for this connector.": "El envío está desactivado para este conector."
 }

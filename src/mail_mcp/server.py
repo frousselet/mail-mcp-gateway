@@ -758,9 +758,10 @@ def _ensure_may_send(account: MailAccount, recipients: list[str]) -> None:
         connection = STORE.get_connection_by_client_id(token.client_id) if token else None
         if connection is not None and not connection.can_send:
             raise _denied(
-                f"The connector {connection.label!r} is not allowed to send mail, so "
-                "nothing was sent. save_draft still works; the owner can allow "
-                "sending on the connector's page in the web UI."
+                f"Sending is off for the connector {connection.label!r}, so nothing "
+                "was sent. save_draft still works. The owner turns sending on in "
+                "the web UI: Allow sending, on this connector's card (Connectors "
+                "page) or in the settings of one of its mailboxes."
             )
     if account.drafts_only:
         raise _denied(

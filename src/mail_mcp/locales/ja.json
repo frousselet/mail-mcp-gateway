@@ -1092,5 +1092,6 @@
  "File content not kept.": "ファイルの内容は保存されていません。",
  "Not kept: {what}.": "保存されていません：{what}。",
  "Back to the calls": "呼び出し一覧に戻る",
- "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "ログには各呼び出しと、その応答の先頭 {count} 文字を暗号化して保存します。添付ファイルとパスワードは保存しません。"
+ "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "ログには各呼び出しと、その応答の先頭 {count} 文字を暗号化して保存します。添付ファイルとパスワードは保存しません。",
+ "Sending is off for this connector.": "このコネクタは送信オフです。"
 }
