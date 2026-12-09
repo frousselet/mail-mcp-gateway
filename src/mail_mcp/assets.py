@@ -1546,6 +1546,57 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
 }
 .copy-row { align-items: center; }
 
+/* Rules as a form: one card per rule, conditions and actions as rows of
+   boxes, the number of the rule in the margin of its card. */
+.rule-sheet { margin-top: var(--s2); }
+.rule-list { list-style: none; margin: 0; padding: 0; counter-reset: rule; display: grid; gap: var(--s3); }
+.rule-card {
+  counter-increment: rule; position: relative; margin: 0;
+  padding: var(--s4) var(--s4) var(--s4) calc(var(--s4) + 2rem);
+  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface);
+}
+.rule-card::before {
+  content: counter(rule); position: absolute; top: var(--s4); inset-inline-start: var(--s4);
+  width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); font-size: var(--t-xs); font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+[dir="rtl"] .rule-card { padding: var(--s4) calc(var(--s4) + 2rem) var(--s4) var(--s4); }
+.rule-top { display: flex; gap: var(--s2); align-items: center; }
+.rule-top .rule-name { margin: 0; flex: 1 1 auto; font-weight: 650; }
+.rule-title { margin: 0; flex: 1 1 auto; font-weight: 700; color: var(--ink); }
+.rule-tools { display: flex; gap: 2px; flex: none; }
+.rule-part { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; margin-top: var(--s4); }
+.rule-word { font-size: var(--t-sm); font-weight: 750; color: var(--ink-2); min-width: 4rem; }
+.rule-part .rule-match { width: auto; margin: 0; }
+.rule-rows { list-style: none; margin: var(--s2) 0 0; padding: 0; display: grid; gap: var(--s2); }
+.rule-rows > li { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: 0; }
+.rule-rows select, .rule-rows input { width: auto; margin: 0; flex: 0 1 auto; min-width: 0; }
+.rule-rows .cond-value, .rule-rows .act-value { flex: 1 1 12rem; }
+.rule-rows .cond-header { flex: 0 1 11rem; }
+.rule-rows [hidden] { display: none; }
+.rule-rows > li > .icon-btn { margin-inline-start: auto; }
+.rules-form + .muted, .rules-form ~ .muted { margin-top: var(--s4); }
+.rule-add { display: inline-flex; gap: var(--s1); align-items: center; margin-top: var(--s2); font-size: var(--t-sm); }
+.rule-add .i { width: 1rem; height: 1rem; }
+.rule-card .check { margin-top: var(--s4); font-size: var(--t-sm); }
+.rule-raw textarea { margin-top: var(--s2); min-height: 0; }
+.rule-raw .hint { margin: var(--s2) 0 0; font-size: var(--t-xs); }
+.rule-empty { margin: 0 0 var(--s3); }
+.rule-list:has(> li) + .rule-empty { display: none; }
+.rule-sheet > [data-add="rule"] { margin-top: var(--s3); display: inline-flex; gap: var(--s1); align-items: center; }
+.rule-note { font-size: var(--t-xs); margin: var(--s3) 0 0; }
+/* Without scripting the buttons that add and move parts do nothing. */
+.rule-sheet:not(.live) button[type="button"] { display: none; }
+.sheet-tools { display: flex; gap: var(--s2); align-items: center; }
+@media (max-width: 40rem) {
+  .rule-card { padding: var(--s3); }
+  [dir="rtl"] .rule-card { padding: var(--s3); }
+  .rule-card::before { position: static; margin-bottom: var(--s2); }
+  /* A box to a line; the button that removes the row follows the last one. */
+  .rule-rows > li > select, .rule-rows > li > input { flex: 1 1 calc(100% - 2.75rem); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stepper-fill { transition: none; }
   .spin, .status-busy::before, .orb::after, .chip.live .i { animation: none; }
@@ -2113,6 +2164,95 @@ function periodBar() {
   }
 }
 
+// Rules as a form (the Filters page): add, remove and move rules, their
+// conditions and actions; offer only the comparisons a field takes, and the
+// boxes it needs. New parts take ids no other part has.
+function ruleSheets() {
+  let made = 0;
+  const fresh = (letter) => letter + Date.now().toString(36) + (made++).toString(36);
+  function build(sheet, name, ids) {
+    const template = sheet.querySelector('template[data-template="' + name + '"]');
+    let html = template.innerHTML;
+    for (const key of Object.keys(ids)) html = html.split(key).join(ids[key]);
+    const box = document.createElement('div');
+    box.innerHTML = html.trim();
+    return box.firstElementChild;
+  }
+  function syncCond(row) {
+    const field = row.querySelector('[data-field]').value;
+    const op = row.querySelector('[data-op]');
+    let first = null;
+    for (const option of op.options) {
+      const fits = (option.dataset.fields || '').split(' ').includes(field);
+      option.hidden = !fits;
+      option.disabled = !fits;
+      if (fits && !first) first = option;
+    }
+    if (op.selectedOptions.length === 0 || op.selectedOptions[0].disabled) op.value = first.value;
+    for (const node of row.querySelectorAll('[data-show]')) node.hidden = node.dataset.show !== field;
+    const value = row.querySelector('.cond-value');
+    value.hidden = op.value.endsWith('exists');
+    value.inputMode = field === 'size' ? 'numeric' : 'text';
+  }
+  function syncAct(row) {
+    const kind = row.querySelector('[data-kind]').value;
+    const value = row.querySelector('.act-value');
+    value.hidden = !['move', 'copy', 'tag'].includes(kind);
+    if (kind === 'tag') {
+      value.removeAttribute('list');
+      value.placeholder = value.dataset.tag;
+    } else {
+      value.setAttribute('list', value.dataset.list);
+      value.placeholder = value.dataset.folder;
+    }
+  }
+  function sync(root) {
+    for (const row of root.querySelectorAll('[data-cond]')) syncCond(row);
+    for (const row of root.querySelectorAll('[data-act]')) syncAct(row);
+  }
+  for (const sheet of document.querySelectorAll('[data-rule-sheet]')) {
+    const list = sheet.querySelector('[data-items]');
+    sheet.classList.add('live');
+    sync(sheet);
+    sheet.addEventListener('change', function (event) {
+      const row = event.target.closest('[data-cond], [data-act]');
+      if (row && row.matches('[data-cond]')) syncCond(row);
+      if (row && row.matches('[data-act]')) syncAct(row);
+    });
+    sheet.addEventListener('click', function (event) {
+      const button = event.target.closest('button[type="button"]');
+      if (!button || !sheet.contains(button)) return;
+      const card = button.closest('[data-item]');
+      if (button.dataset.add === 'rule') {
+        const rule = build(sheet, 'rule', {__I__: fresh('r')});
+        list.append(rule);
+        sync(rule);
+        rule.querySelector('.rule-name').focus();
+      } else if (button.dataset.add === 'cond' || button.dataset.add === 'act') {
+        const kind = button.dataset.add;
+        const item = card.querySelector('input[name="item"]').value;
+        const ids = {__I__: item};
+        ids[kind === 'cond' ? '__C__' : '__A__'] = fresh(kind === 'cond' ? 'c' : 'a');
+        const row = build(sheet, kind, ids);
+        card.querySelector('[data-rows="' + kind + '"]').append(row);
+        sync(row);
+        row.querySelector('select').focus();
+      } else if (button.dataset.move && card) {
+        const other = button.dataset.move === 'up' ? card.previousElementSibling : card.nextElementSibling;
+        if (!other) return;
+        if (button.dataset.move === 'up') other.before(card); else other.after(card);
+        button.focus();
+      } else if (button.hasAttribute('data-remove')) {
+        const part = button.closest('[data-cond], [data-act], [data-item]');
+        const next = part.nextElementSibling || part.previousElementSibling;
+        part.remove();
+        const focus = next && next.querySelector('select, input:not([type="hidden"]), textarea');
+        if (focus) focus.focus();
+      }
+    });
+  }
+}
+
 // The activity page: a call opens whole in a side panel. Without scripting,
 // or without <dialog>, it opens in place under its row.
 function callPanel() {
@@ -2334,6 +2474,7 @@ document.addEventListener('DOMContentLoaded', function () {
   groupByDay();
   liveLog();
   periodBar();
+  ruleSheets();
   callPanel();
   pollCounts();
   followIndexes();

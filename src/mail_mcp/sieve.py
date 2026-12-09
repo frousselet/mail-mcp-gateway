@@ -91,6 +91,8 @@ class _Token:
     kind: str  # word, tag, string, number or punct
     text: str
     line: int = 0  # where it starts, counted from 1
+    start: int = 0  # where it starts and ends in the script, in characters
+    end: int = 0
 
 
 def _tokens(script: str) -> list[_Token]:
@@ -103,8 +105,9 @@ def _tokens(script: str) -> list[_Token]:
     starts = [0] + [match.end() for match in re.finditer("\n", script)]
     i, n = 0, len(script)
 
-    def add(kind: str, text: str, start: int) -> None:
-        tokens.append(_Token(kind, text, bisect.bisect_right(starts, start)))
+    def add(kind: str, text: str, start: int, end: int | None = None) -> None:
+        stop = start + len(text) if end is None else end
+        tokens.append(_Token(kind, text, bisect.bisect_right(starts, start), start, stop))
 
     while i < n:
         c = script[i]
@@ -128,7 +131,7 @@ def _tokens(script: str) -> list[_Token]:
             i += 1
             while i < n and (script[i].isalnum() or script[i] == "_"):
                 i += 1
-            add("tag", script[start:i].lower(), start)
+            add("tag", script[start:i].lower(), start, i)
         elif c.isalpha() or c == "_":
             start = i
             while i < n and (script[i].isalnum() or script[i] == "_"):
@@ -141,14 +144,14 @@ def _tokens(script: str) -> list[_Token]:
                 add("string", script[start:stop], start)
                 i = stop
                 continue
-            add("word", word, start)
+            add("word", word, start, i)
         elif c.isdigit():
             start = i
             while i < n and script[i].isdigit():
                 i += 1
             if i < n and script[i] in "KMGkmg":
                 i += 1
-            add("number", script[start:i].upper(), start)
+            add("number", script[start:i].upper(), start, i)
         else:
             add("punct", c, i)
             i += 1
