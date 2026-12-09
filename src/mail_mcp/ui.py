@@ -2529,12 +2529,11 @@ def admin_page(
         messages_tile = _stat("mails", "Messages", "Counting")
     else:
         messages_tile = _stat("mails", "Messages", "None", "<span>no mailbox counted</span>")
+    active = sum(1 for user in users if user["calls_7d"])
     calls_tile = _stat(
         "activity", "Calls, 7 days", _number(calls),
-        f'<span class="chip tone-bad">{icon("circle-x")}{_number(failed)} failed</span>'
-        if failed
-        else f'<span class="chip tone-good">{icon("circle-check")}No failure</span>',
-        tone="bad" if failed else "",
+        f'<span title="{esc(_plural(failed, "failed call"))}">'
+        f'{esc(_plural(active, "user", "users"))} active</span>',
     )
 
     # --- users
@@ -2624,15 +2623,11 @@ def _user_row(user: dict[str, Any], me: str, now: float) -> str:
         if last
         else f'<span class="mini" title="Never signed in">{icon("clock")}Never</span>'
     )
+    failed_note = f", {_number(user['failed_7d'])} failed" if user["failed_7d"] else ""
     calls = (
-        f'<span class="mini" title="Calls in 7 days">{icon("activity")}'
+        f'<span class="mini" title="Calls in 7 days{esc(failed_note)}">{icon("activity")}'
         f'{esc(_number(user["calls_7d"]))}</span>'
     )
-    if user["failed_7d"]:
-        calls += (
-            f'<span class="mini tone-bad" title="Failed calls in 7 days">{icon("circle-x")}'
-            f'{esc(_number(user["failed_7d"]))} failed</span>'
-        )
     minis = (
         f'<span class="mini" title="{esc(_plural(len(user["connectors"]), "connector"))}">'
         f'{icon("plug")}{len(user["connectors"])}</span>'
