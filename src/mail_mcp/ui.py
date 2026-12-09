@@ -28,6 +28,7 @@ from mail_mcp import charts, i18n
 from mail_mcp.assets import CSS_VERSION, FAVICON_VERSIONS, JS_VERSION
 from mail_mcp.i18n import N_, num, pct, tr, trn
 from mail_mcp.icons import ICONS
+from mail_mcp.responses import RESPONSE_CHARS
 
 PRODUCT = "Mail MCP Gateway"
 
@@ -2280,6 +2281,7 @@ def _call_row(entry: dict[str, Any]) -> str:
     <h3>{tr('Arguments')}</h3>
     {f'<dl class="args">{listed}</dl>' if listed else f'<p class="muted">{tr("None.")}</p>'}
     {f'<h3>{tr("Error") if tone == "bad" else tr("Refused") if tone == "warn" else tr("Detail")}</h3><pre class="call-text">{esc(entry["detail"])}</pre>' if entry["detail"] else ""}
+    {_response_slot(entry.get("id", ""))}
   </div>"""
     return f"""<li><details class="call"><summary>{_ico(_tool_icon(entry["tool"]), "", "sm")}
   <div class="row-main"><span class="row-title"><code>{esc(entry["tool"])}</code></span>{sub}</div>
@@ -2288,6 +2290,57 @@ def _call_row(entry: dict[str, Any]) -> str:
   <span class="mini" title="{tr('Took')}">{icon("timer")}{num(entry["duration_ms"])} ms</span>
   <span class="call-when" data-ts="{esc(entry["ts"])}">{esc(entry["when"])}</span>{_outcome_dot(status)}</div>
   </summary>{detail}</details></li>"""
+
+
+def _response_slot(call_id: str) -> str:
+    """Where the answer of a call goes: fetched when the call opens, a link
+    to it without scripting. Nothing for calls logged before answers were kept."""
+    if not call_id:
+        return ""
+    href = f"/logs/response?id={esc(call_id)}"
+    return (
+        f'<h3>{tr("Response")}</h3>'
+        f'<div class="call-response" data-response="{href}">'
+        f'<a class="btn small secondary" href="{href}">{icon("eye")}{tr("Show")}</a></div>'
+    )
+
+
+def response_block(response: Any) -> str:
+    """The kept answer of a call: its text, then what was left out."""
+    if response is None:
+        return f'<p class="call-note">{icon("circle-dashed")}{tr("Response not kept.")}</p>'
+    text = (
+        f'<pre class="call-text">{esc(response.text)}</pre>'
+        if response.text
+        else f'<p class="muted">{tr("Empty response.")}</p>'
+    )
+    notes = []
+    if response.cut:
+        notes.append((
+            "info",
+            tr("Cut at {kept} of {total} characters.",
+               kept=num(len(response.text)), total=num(response.total)),
+        ))
+    if response.file_left_out:
+        notes.append(("paperclip", tr("File content not kept.")))
+    for what in response.withheld:
+        notes.append(("image", tr("Not kept: {what}.", what=what)))
+    return text + "".join(
+        f'<p class="call-note">{icon(name)}{esc(note)}</p>' for name, note in notes
+    )
+
+
+def response_page(email: str, response: Any) -> str:
+    """The answer of one call on its own page (the log without scripting)."""
+    body = f"""
+{_activity_head("live", "")}
+<section class="tile" aria-labelledby="response-title">
+  <div class="tile-head">{_ico("reply", "", "sm")}<h2 id="response-title">{tr("Response")}</h2></div>
+  {response_block(response)}
+  <p><a class="btn small secondary" href="/logs">{icon("arrow-left")}{tr("Back to the calls")}</a></p>
+</section>
+"""
+    return page(body, title=tr("Response"), wide=True, email=email, current="logs")
 
 
 LIVE_OUTCOMES = [
@@ -2381,8 +2434,9 @@ def live_log_page(
         f'aria-pressed="false" hidden title="{tr("Pause or resume")}"><span class="live-dot"></span>'
         f'<span class="live-text">{tr("Live")}</span></button>'
     )
-    privacy = _tip(tr("The log records subjects, recipients, folders and message numbers. "
-                   "It never records message bodies, attachments or passwords."))
+    privacy = _tip(tr("The log keeps each call and the first {count} characters of its "
+                      "response, encrypted. It never keeps attachments or passwords.",
+                      count=num(RESPONSE_CHARS)))
     drawer = (
         '<dialog id="call-panel" class="drawer" aria-labelledby="call-panel-title">'
         f'<div class="drawer-head"><h2 id="call-panel-title">{tr("Call")}</h2>'

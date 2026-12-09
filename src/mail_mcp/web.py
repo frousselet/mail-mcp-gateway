@@ -9,6 +9,7 @@
 - ``/connections/new``            create a connector (one MCP connection)
 - ``/logs``                       every tool call the connectors served, live
 - ``/logs/feed``                  the calls since the page last asked (JSON)
+- ``/logs/response``              what the gateway answered one call
 - ``/connections/{id}``           attach a mailbox to a connector
 - ``/connections/{id}/calendar``  attach a CalDAV calendar account
 - ``/account``                    the signed-in user's passkeys
@@ -2637,6 +2638,7 @@ def _entry_view(entry) -> dict[str, Any]:
         "arguments": entry.arguments,
         "detail": entry.detail,
         "duration_ms": entry.duration_ms,
+        "id": entry.id,
     }
 
 
@@ -2764,6 +2766,35 @@ async def logs_feed(request: Request) -> Response:
             "more": len(shown) > limit,
             "count": min(len(shown), limit),
         },
+        headers=headers,
+    )
+
+
+@mcp.custom_route("/logs/response", methods=["GET"])
+async def logs_response(request: Request) -> Response:
+    """What the gateway answered one call, for its owner only: the piece the
+    page puts in the open call (``fragment=1``), or a page of its own."""
+    uid = _uid(request)
+    fragment = request.query_params.get("fragment") == "1"
+    if not uid:
+        if fragment:
+            return JSONResponse({"error": tr("sign in first")}, status_code=401)
+        return RedirectResponse("/login", status_code=303)
+    call_id = request.query_params.get("id", "").strip()[:64]
+    found = (
+        await asyncio.to_thread(server.ACTIVITY.response, call_id, uid)
+        if call_id and server.ACTIVITY is not None
+        else None
+    )
+    headers = {"Cache-Control": "no-store"}
+    status = 200 if found is not None else 404
+    if fragment:
+        return JSONResponse(
+            {"html": ui.response_block(found)}, status_code=status, headers=headers
+        )
+    return HTMLResponse(
+        ui.response_page(request.session.get("email", ""), found),
+        status_code=status,
         headers=headers,
     )
 

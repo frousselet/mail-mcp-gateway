@@ -4,12 +4,15 @@ Every MCP tool call is recorded as one JSON line: when, which connector, which
 mailbox, which tool, the arguments that are safe to keep, and how it ended.
 The web UI reads it back at ``/logs``.
 
-What is **not** recorded: message bodies, HTML, attachment payloads and any
-credential. Subjects, recipients, folders and UIDs are kept, because an
-activity log that cannot answer "what did it send, and to whom?" is not worth
-having. Values are truncated so one call cannot bloat the file.
+What is **not** recorded in the arguments: message bodies, HTML, attachment
+payloads and any credential. Subjects, recipients, folders and UIDs are kept,
+because an activity log that cannot answer "what did it send, and to whom?" is
+not worth having. Values are truncated so one call cannot bloat the file. The
+answer each call got is kept apart, cut and without files
+(:mod:`mail_mcp.responses`).
 
-The file is append-only JSONL next to the store. An administrator chooses how
+The file is append-only JSONL next to the store. Once the store gives it a key
+(:meth:`ActivityLog.seal_with`), each line is sealed with AES-GCM. An administrator chooses how
 long it keeps calls (:data:`RETENTION`, 30 days by default): older calls are
 hidden at once and deleted from the file within the hour. "None" records
 nothing and empties the file.
@@ -17,9 +20,12 @@ nothing and empties the file.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import os
+import secrets
 import time
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -27,11 +33,21 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from mail_mcp.i18n import N_, short_month, tr, trn
+from mail_mcp.responses import Response, ResponseStore
 
 logger = logging.getLogger("mail-mcp.activity")
 
 VALUE_LIMIT = 160
+
+# The key of the log and of the answers, derived from the store's key.
+KEY_PURPOSE = b"mail-mcp activity log v1"
+SEALED = "s1:"  # a sealed line: this, then base64 of nonce + AES-GCM ciphertext
+_LINE_AAD = b"mail-mcp activity line v1"
+_NONCE = 12
 
 # How long the log keeps a call: key -> (what the admin page says, seconds).
 # None keeps every call; 0 records nothing.
@@ -95,6 +111,7 @@ class ActivityEntry:
     arguments: dict[str, Any] = field(default_factory=dict)
     detail: str = ""
     duration_ms: int = 0
+    id: str = ""  # set when the answer of the call is kept
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, default=str)
@@ -174,6 +191,109 @@ class ActivityLog:
         self._retention = retention if retention in RETENTION else default_retention()
         self._lock = Lock()
         self._pruned_at = 0.0
+        self._sealers: list[AESGCM] = []
+        self.responses: ResponseStore | None = None
+
+    # --- sealing -----------------------------------------------------------
+
+    def seal_with(self, keys: list[bytes], responses_path: str | Path | None = None) -> int:
+        """Seal the log with ``keys`` (the current one first) and keep answers.
+
+        Lines written in clear, or sealed with an older key, are sealed again
+        with the current one. Returns how many lines that rewrote.
+        """
+        if not keys:
+            return 0
+        self._sealers = [AESGCM(key) for key in keys]
+        self.responses = ResponseStore(
+            responses_path or self._path.with_name(self._path.stem + "_responses.db"), keys
+        )
+        if not self._path.exists():
+            return 0
+        with self._lock:
+            try:
+                lines = self._lines()
+            except OSError as e:
+                logger.warning("Could not read the activity log: %s", e)
+                return 0
+            current = [line for line in lines if self._opens_with_current(line)]
+            if len(current) == len(lines):
+                return 0
+            kept = []
+            for line in lines:
+                if self._opens_with_current(line):
+                    kept.append(line)
+                elif (entry := self._decode(line)) is not None:
+                    kept.append(self._encode(entry))
+            try:
+                self._rewrite_locked(kept)
+            except OSError as e:
+                logger.warning("Could not seal the activity log: %s", e)
+                return 0
+        resealed = len(lines) - len(current)
+        logger.info("Activity log: sealed %d line(s)", resealed)
+        return resealed
+
+    @property
+    def sealed(self) -> bool:
+        return bool(self._sealers)
+
+    def _encode(self, entry: ActivityEntry) -> str:
+        plain = entry.to_json()
+        if not self._sealers:
+            return plain
+        nonce = os.urandom(_NONCE)
+        body = self._sealers[0].encrypt(nonce, plain.encode(), _LINE_AAD)
+        return SEALED + base64.b64encode(nonce + body).decode("ascii")
+
+    def _unseal(self, line: str, sealers: list[AESGCM]) -> str | None:
+        try:
+            blob = base64.b64decode(line[len(SEALED):], validate=True)
+        except (binascii.Error, ValueError):
+            return None
+        for sealer in sealers:
+            try:
+                return sealer.decrypt(blob[:_NONCE], blob[_NONCE:], _LINE_AAD).decode()
+            except (InvalidTag, UnicodeDecodeError):
+                continue
+        return None
+
+    def _decode(self, line: str) -> ActivityEntry | None:
+        """One line back into a call: sealed, or in clear from before sealing."""
+        if not line.startswith(SEALED):
+            return ActivityEntry.from_json(line)
+        plain = self._unseal(line, self._sealers)
+        return ActivityEntry.from_json(plain) if plain is not None else None
+
+    def _opens_with_current(self, line: str) -> bool:
+        if not self._sealers:
+            return not line.startswith(SEALED)
+        return line.startswith(SEALED) and self._unseal(line, self._sealers[:1]) is not None
+
+    # --- answers -----------------------------------------------------------
+
+    @property
+    def keeps_responses(self) -> bool:
+        return self.enabled and self.responses is not None
+
+    def keep_response(self, entry: ActivityEntry, response: Response) -> bool:
+        """Keep what the call answered; gives the entry the id that finds it."""
+        if not self.keeps_responses or not entry.owner_id:
+            return False
+        call_id = entry.id or secrets.token_hex(8)
+        assert self.responses is not None
+        if not self.responses.put(call_id, entry.ts, entry.owner_id, response):
+            return False
+        entry.id = call_id
+        return True
+
+    def response(self, call_id: str, owner_id: str) -> Response | None:
+        """The kept answer of one call of ``owner_id`` (None once it expired)."""
+        if not self.keeps_responses or not call_id:
+            return None
+        assert self.responses is not None
+        # The answer leaves with its call: hidden as soon as the call is.
+        return self.responses.get(call_id, owner_id, since=self.cutoff())
 
     @property
     def enabled(self) -> bool:
@@ -202,10 +322,12 @@ class ActivityLog:
         return self.prune(force=True)
 
     def disk_bytes(self) -> int:
+        """The log and the answers it keeps, on disk."""
         try:
-            return self._path.stat().st_size
+            size = self._path.stat().st_size
         except OSError:
-            return 0
+            size = 0
+        return size + (self.responses.disk_bytes() if self.responses is not None else 0)
 
     def append(self, entry: ActivityEntry) -> None:
         """Write one entry. Never raises: logging must not break a tool call."""
@@ -216,7 +338,7 @@ class ActivityLog:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
                 new_file = not self._path.exists()
                 with self._path.open("a", encoding="utf-8") as handle:
-                    handle.write(entry.to_json() + "\n")
+                    handle.write(self._encode(entry) + "\n")
                 if new_file:
                     # It records subjects and recipients, so it is no more
                     # readable than the store it sits beside.
@@ -242,6 +364,8 @@ class ActivityLog:
         with self._lock:
             try:
                 if not self.enabled:
+                    if self.responses is not None:
+                        self.responses.clear()
                     if not self._path.exists():
                         return 0
                     removed = sum(1 for _ in self._lines())
@@ -249,13 +373,15 @@ class ActivityLog:
                     logger.info("Activity log off: deleted %d recorded call(s)", removed)
                     return removed
                 cutoff = self.cutoff(moment)
+                if cutoff and self.responses is not None:
+                    self.responses.prune(cutoff)
                 if not cutoff or not self._path.exists():
                     return 0
                 lines = self._lines()
                 kept = [
                     line
                     for line in lines
-                    if (entry := ActivityEntry.from_json(line)) is not None
+                    if (entry := self._decode(line)) is not None
                     and entry.ts >= cutoff
                 ]
                 removed = len(lines) - len(kept)
@@ -307,7 +433,7 @@ class ActivityLog:
 
         out: list[ActivityEntry] = []
         for line in reversed(lines):
-            entry = ActivityEntry.from_json(line)
+            entry = self._decode(line)
             if entry is None:
                 continue
             if owner_id is not None and entry.owner_id != owner_id:
@@ -358,7 +484,7 @@ class ActivityLog:
         floor = self.cutoff()
         out = []
         for line in reversed(lines):
-            entry = ActivityEntry.from_json(line)
+            entry = self._decode(line)
             if entry is None or entry.ts < floor:
                 continue
             if owner_id is not None and entry.owner_id != owner_id:
@@ -406,6 +532,8 @@ class ActivityLog:
 
     def forget_owner(self, owner_id: str) -> int:
         """Delete every entry of one user (their account was deleted)."""
+        if owner_id and self.responses is not None:
+            self.responses.forget_owner(owner_id)
         if not owner_id or not self._path.exists():
             return 0
         with self._lock:
@@ -416,7 +544,7 @@ class ActivityLog:
                 return 0
             kept = []
             for line in lines:
-                entry = ActivityEntry.from_json(line)
+                entry = self._decode(line)
                 if entry is None or entry.owner_id != owner_id:
                     kept.append(line)
             removed = len(lines) - len(kept)

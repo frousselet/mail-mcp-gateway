@@ -255,7 +255,6 @@
  "Failed": "Fallida",
  "Refused": "Rechazada",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "Todavía no hay nada registrado. Cada llamada de un agente aparece aquí, en directo.",
- "The log records subjects, recipients, folders and message numbers. It never records message bodies, attachments or passwords.": "El registro guarda asuntos, destinatarios, carpetas y números de mensaje. Nunca guarda el cuerpo de los mensajes, los adjuntos ni las contraseñas.",
  "All": "Todo",
  "Dates": "Fechas",
  "Page not found": "Página no encontrada",
@@ -1140,5 +1139,13 @@
  "No file in the indexed mail.": "Ningún archivo en el correo indexado.",
  "No sent mail indexed.": "Ningún correo enviado en el índice.",
  "Files counted in {done} of {total} messages so far.": "Archivos contados por ahora en {done} de {total} mensajes.",
- "No spam in Junk.": "No hay spam en No deseado."
+ "No spam in Junk.": "No hay spam en No deseado.",
+ "Response": "Respuesta",
+ "Response not kept.": "Respuesta no conservada.",
+ "Empty response.": "Respuesta vacía.",
+ "Cut at {kept} of {total} characters.": "Cortada en {kept} de {total} caracteres.",
+ "File content not kept.": "Contenido del archivo no conservado.",
+ "Not kept: {what}.": "No conservado: {what}.",
+ "Back to the calls": "Volver a las llamadas",
+ "The log keeps each call and the first {count} characters of its response, encrypted. It never keeps attachments or passwords.": "El registro guarda cada llamada y los primeros {count} caracteres de su respuesta, cifrados. Nunca guarda los adjuntos ni las contraseñas."
 }
