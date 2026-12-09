@@ -519,8 +519,11 @@ the mail received (Sent, Drafts, Junk and Trash left out).
   list closest to the group, so a group about one of them takes its name.
   Groups with the same name are one theme. A group keeps its name as long as
   its middle hardly moves (cosine 0.92), so the model is only asked about new
-  groups (the names are kept until the gateway restarts). A group left without
-  a name goes to "Other", out of the cloud.
+  groups, after a restart too: the names and the middles of their groups are
+  kept in the full-text index, sealed with the mail they come from (the
+  snapshot is saved as soon as the model has named new groups), and dropped
+  with it when a mailbox leaves the index or the search by meaning. A group
+  left without a name goes to "Other", out of the cloud.
 - **The language model**: [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B)
   (Apache 2.0 licence) in 4 bits, in the GGUF conversion
   [by Unsloth](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) (Q4_K_M,

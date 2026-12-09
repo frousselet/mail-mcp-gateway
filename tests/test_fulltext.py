@@ -336,6 +336,38 @@ async def test_the_snapshot_is_sealed_private_and_reloads(indexer, index, index_
     assert reopened.dirty is False
 
 
+async def test_theme_names_are_sealed_with_the_mail_and_go_with_it(
+    indexer, index, index_path, box, key
+):
+    await indexer.run_once()
+    other = "box_other"
+    names = [(b"\x01" * 16, "Randonnée club"), (b"\x02" * 16, "Jardinage")]
+    assert index.set_theme_names([other, box.account_id], names)
+    assert not index.set_theme_names([box.account_id, other], names)  # nothing new
+    assert index.set_theme_names([box.account_id], names[:1])
+    assert await index.save(force=True)
+    assert "Randonnée".encode() not in index_path.read_bytes()
+
+    reopened = MailIndex(index_path, [key])
+    assert await reopened.load() == "loaded"
+    assert reopened.theme_names([other, box.account_id]) == names
+    assert reopened.theme_names([box.account_id]) == names[:1]
+    assert reopened.theme_names(["box_third"]) == []
+
+    # A mailbox no longer searched by meaning takes the names of its sets along.
+    reopened.keep_vectors({box.account_id})
+    assert reopened.theme_names([other, box.account_id]) == []
+    assert reopened.theme_names([box.account_id]) == names[:1]
+    # So does a mailbox that leaves the index, and a change of model.
+    reopened.set_theme_names([other, box.account_id], names)
+    reopened.drop_account(box.account_id)
+    assert reopened.theme_names([other, box.account_id]) == []
+    assert reopened.theme_names([box.account_id]) == []
+    reopened.set_theme_names(["box_third"], names)
+    reopened.set_vector_model("another-model")
+    assert reopened.theme_names(["box_third"]) == []
+
+
 async def test_nothing_is_written_until_an_hour_has_passed_or_it_stops(indexer, index, index_path):
     await indexer.run_once()
     assert await index.save() is False
