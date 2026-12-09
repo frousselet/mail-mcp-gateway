@@ -1470,6 +1470,7 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
     blocks = mail_blocks(
         recent, junk=figures["junk"], junk_unseen=figures["junk_unseen"], people=True,
         zone=zone, curve=curve, index=figures["index"], senders=figures["senders"],
+        totals=figures.get("totals"),
         state=tr("Reading the last 30 days of your mailboxes.") if figures["reading"]
         else tr("The last 30 days of your mailboxes could not be read."),
         counted_above=True,
@@ -3567,7 +3568,7 @@ def _strip(*facts: str, tip: str = "") -> str:
 
 def _pct_ring(part: int, whole: int, tone: str = "") -> str:
     share = part / whole if whole else None
-    return _ring(share, f"{share * 100:.0f}%" if share is not None else "-", tone=tone, size="sm")
+    return _ring(share, pct(share) if share is not None else "-", tone=tone, size="sm")
 
 
 def _sentence(*parts: str) -> str:
@@ -3586,6 +3587,7 @@ def mail_blocks(
     curve: str,
     index: dict[str, Any] | None = None,
     senders: Any = None,
+    totals: Any = None,
     state: str = "",
     counted_above: bool = False,
 ) -> list[tuple[str, str, str]]:
@@ -3597,6 +3599,10 @@ def mail_blocks(
     ``people`` shows who writes and who is written to: only to the mailbox's
     own user. ``index`` and ``senders`` come from the full-text index, for
     the mailboxes it reads. ``state`` says why the last 30 days are missing.
+
+    ``totals`` (mailstats.AllMail, from the index) puts the people written
+    to, the spam and the files over all the indexed mail instead of the last
+    30 days.
     """
     from mail_mcp import mailstats
 
@@ -3693,7 +3699,17 @@ def mail_blocks(
                 _ranked(mailstats.top(by_domain, few), title=tr("Top sender domains"),
                         unit="messages", sub=tr("All indexed mail"), empty="", faces=True),
             ]
-        if recent is not None and recent.has_sent:
+        if totals is not None and totals.has_sent:
+            pairs += [
+                _ranked(mailstats.top(totals.recipients, few), title=tr("People you write to"),
+                        unit="messages", sub=tr("All indexed mail"),
+                        empty=tr("No sent mail indexed."), faces=True),
+                _ranked(mailstats.top(totals.recipient_domains, few),
+                        title=tr("Domains you write to"), unit="messages",
+                        sub=tr("All indexed mail"), empty=tr("No sent mail indexed."),
+                        faces=True),
+            ]
+        elif recent is not None and recent.has_sent:
             pairs += [
                 _ranked(mailstats.top(recent.recipients, few), title=tr("People you write to"),
                         unit="messages", sub=month, empty=tr("No mail sent in 30 days."),
@@ -3707,6 +3723,16 @@ def mail_blocks(
                 "senders", tr("Senders"), _panels(*(_panel(item) for item in pairs)), name="users"
             )))
 
+    if totals is not None:
+        blocks.append(_spam_block(totals, junk=junk, junk_unseen=junk_unseen, people=people))
+        blocks.append(_files_block(
+            totals.files_in, totals.files_out, sent=totals.has_sent, sub=tr("All indexed mail"),
+            received=tr("files received"), empty=tr("No file in the indexed mail."),
+            tip=tr("Files counted in {done} of {total} messages so far.",
+                   done=num(totals.counted), total=num(totals.messages))
+            if totals.counted < totals.messages else "",
+        ))
+        return blocks
     if recent is None:
         return blocks
 
@@ -3736,16 +3762,56 @@ def mail_blocks(
     blocks.append(("spam", tr("Spam"), _block("spam", tr("Spam"), spam, name="shield-alert")))
 
     # --- attachments
-    files_in, files_out = recent.files_in, recent.files_out
+    blocks.append(_files_block(
+        recent.files_in, recent.files_out, sent=recent.has_sent, sub=month,
+        received=tr("files received, 30 days"), empty=tr("None in 30 days."),
+    ))
+    return blocks
+
+
+def _spam_block(
+    totals: Any, *, junk: int | None, junk_unseen: int | None, people: bool
+) -> tuple[str, str, str]:
+    """The spam kept in Junk, whatever its age: the servers keep no other."""
+    from mail_mcp import mailstats
+
+    if not totals.has_junk:
+        spam = _empty("shield-alert", tr("No Junk folder found."))
+    else:
+        kept = tr("Everything in Junk")
+        lead = _strip(
+            _fact(_ico("shield-alert", "bad"), _number(junk if junk is not None else totals.spam),
+                  tr("in Junk now")),
+            _fact(_ico("mail", "warn"), _number(junk_unseen), tr("unread in Junk"))
+            if junk_unseen is not None else "",
+        )
+        tops = _panels(
+            _panel(_ranked(mailstats.top(totals.spam_senders, 6), title=tr("Top spam senders"),
+                           unit="messages", sub=kept, empty=tr("No spam in Junk."),
+                           faces=True)),
+            _panel(_ranked(mailstats.top(totals.spam_domains, 6), title=tr("Top spam domains"),
+                           unit="messages", sub=kept, empty=tr("No spam in Junk."),
+                           faces=True)),
+        ) if people else ""
+        spam = lead + tops
+    return ("spam", tr("Spam"), _block("spam", tr("Spam"), spam, name="shield-alert"))
+
+
+def _files_block(
+    files_in: Any, files_out: Any, *, sent: bool, sub: str, received: str, empty: str,
+    tip: str = "",
+) -> tuple[str, str, str]:
+    """The files received and sent: how many, how heavy, of which kind."""
     lead = _strip(
-        _fact(_ico("paperclip"), _number(files_in.files), tr("files received, 30 days")),
+        _fact(_ico("paperclip"), _number(files_in.files), received),
         _fact(_ico("hard-drive"), _size(files_in.bytes),
               trn("in {count} message", "in {count} messages", files_in.messages))
         if files_in.files else "",
         _fact(_ico("file"), _size(files_in.largest), tr("largest")) if files_in.files else "",
         _fact(_ico("send"), _number(files_out.files),
               tr("sent, {size}", size=_size(files_out.bytes)))
-        if recent.has_sent and files_out.files else "",
+        if sent and files_out.files else "",
+        tip=tip,
     )
     kinds_in = files_in.by_kind()
     kinds_out = files_out.by_kind()
@@ -3753,18 +3819,17 @@ def mail_blocks(
     files = _panels(
         _panel(_ranked([(tr(kind), count) for kind, count, _ in kinds_in],
                        title=tr("Files received"),
-                       unit="files", sub=month, empty=tr("None in 30 days."),
+                       unit="files", sub=sub, empty=empty,
                        notes=[_size(size) for _, _, size in kinds_in], icons=kind_icons))
         if kinds_in else "",
         _panel(_ranked([(tr(kind), count) for kind, count, _ in kinds_out],
                        title=tr("Files sent"),
-                       unit="files", sub=month, empty=tr("None in 30 days."),
+                       unit="files", sub=sub, empty=empty,
                        notes=[_size(size) for _, _, size in kinds_out], icons=kind_icons))
-        if recent.has_sent and kinds_out else "",
+        if sent and kinds_out else "",
     )
-    blocks.append(("files", tr("Attachments"), _block("files", tr("Attachments"), lead + files,
-                                                  name="paperclip")))
-    return blocks
+    return ("files", tr("Attachments"), _block("files", tr("Attachments"), lead + files,
+                                               name="paperclip"))
 
 
 def _hours(value: float) -> str:
@@ -3957,7 +4022,8 @@ def mailbox_stats_page(
         junk=count.junk if count is not None else None,
         junk_unseen=count.junk_unseen if count is not None else None,
         people=bool(box.get("people")), zone=zone, curve=curve, index=index,
-        senders=box.get("indexed_senders") if index else None, state=reading,
+        senders=box.get("indexed_senders") if index else None,
+        totals=box.get("indexed_totals") if index else None, state=reading,
     )
     if index is None and box["indexed"]:
         index_note = _notice(tr("The index has not read this mailbox yet."), "info")

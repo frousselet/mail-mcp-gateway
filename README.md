@@ -603,14 +603,22 @@ describes (**Edit settings**).
   for an indexed mailbox the mail received per month and where it sits.
   **Senders**: top senders and sender domains over 30 days and, for an indexed
   mailbox, over all its mail; the people and domains written to. **Spam**:
-  what Junk caught, its share of arriving mail, the top spam senders and
+  what Junk holds and how much of it is unread, the top spam senders and
   domains. **Attachments**: files received and sent by type (PDF, images,
   documents, spreadsheets, archives, calendar invitations...), with their size.
-  The last 30 days are read from the mail server itself, whether the index is
-  on or not: one `SEARCH SINCE` per folder, then the envelope, flags and
-  structure of each message found, never a body. Received mail counts the
-  inbox, archives and folders of one's own (40 at most, the newest 3,000
-  messages of each), a message under several Gmail labels once.
+  For an indexed mailbox, the people and domains written to, the spam and the
+  attachments cover all its mail, whatever its age: the recipients of Sent and
+  the senders of Junk come from the index, and the files from the structure of
+  each message (`BODYSTRUCTURE`, never the file), fetched with the message
+  when it is indexed. Mail indexed before this release has only its structure
+  fetched again, 5,000 messages per mailbox and round, and the page says how
+  many are counted so far. Junk, Trash and Drafts are left out of the files.
+  Servers keep no spam outside Junk, so the spam is what Junk holds now.
+  Otherwise these cover the last 30 days, read from the mail server itself:
+  one `SEARCH SINCE` per folder, then the envelope, flags and structure of each
+  message found, never a body. Received mail counts the inbox, archives and
+  folders of one's own (40 at most, the newest 3,000 messages of each), a
+  message under several Gmail labels once.
 - **Calendar accounts**: the past year and the next 90 days of every calendar,
   recurring events expanded: events in the next 7 and 30 days and the past 30
   with the hours booked, invitations waiting for an answer, events per month,

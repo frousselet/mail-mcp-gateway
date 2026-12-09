@@ -1066,6 +1066,7 @@ def _personal_figures(uid: str) -> dict[str, Any]:
         "days_missing": sum(1 for count in good if count.days is None),
         "index": figures,
         "senders": index.senders(indexed) if indexed else None,
+        "totals": index.totals(indexed) if indexed else None,
         "calendar": calstats.combine(cal_results),
         "themes": found,
         "themes_naming": themes_naming,

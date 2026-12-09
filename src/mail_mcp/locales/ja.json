@@ -858,7 +858,7 @@
  "No mail sent in 30 days.": "30 日間に送信したメールはありません。",
  "Domains you write to": "よく送るドメイン",
  "Files received": "受信したファイル",
- "None in 30 days.": "30 日間ではありません。",
+ "None in 30 days.": "30 日間にファイルはありません。",
  "Files sent": "送信したファイル",
  "Used": "使用済み",
  "Free": "空き",
@@ -1079,5 +1079,11 @@
  "Every browser signed in to this account has to sign in again with a passkey.": "このアカウントでサインインしているすべてのブラウザで、パスキーによる再サインインが必要になります。",
  "{count} recorded call will be deleted for every user.": {
   "other": "記録された {count} 回の呼び出しが、すべてのユーザーについて削除されます。"
- }
+ },
+ "Everything in Junk": "迷惑メールにあるすべて",
+ "files received": "受信ファイル",
+ "No file in the indexed mail.": "インデックス済みのメールにファイルはありません。",
+ "No sent mail indexed.": "インデックスに送信済みメールはありません。",
+ "Files counted in {done} of {total} messages so far.": "現在、{total} 通中 {done} 通のファイルを集計済みです。",
+ "No spam in Junk.": "迷惑メールにスパムはありません。"
 }

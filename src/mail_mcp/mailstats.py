@@ -169,6 +169,25 @@ class Files:
 
 
 @dataclass
+class AllMail:
+    """Everything the full-text index holds of some mailboxes, whatever its
+    age (mail_mcp.fulltext.MailIndex.totals)."""
+
+    messages: int = 0  # indexed whose files may be counted: Junk, Trash and Drafts left out
+    received: int = 0  # Sent, Drafts, Junk and Trash left out
+    spam: int = 0  # in Junk
+    counted: int = 0  # messages whose files are counted
+    has_sent: bool = False
+    has_junk: bool = False
+    recipients: Counter = field(default_factory=Counter)
+    recipient_domains: Counter = field(default_factory=Counter)
+    spam_senders: Counter = field(default_factory=Counter)
+    spam_domains: Counter = field(default_factory=Counter)
+    files_in: Files = field(default_factory=Files)
+    files_out: Files = field(default_factory=Files)
+
+
+@dataclass
 class RecentMail:
     """A mailbox's last 30 days, one entry per day from the oldest."""
 
