@@ -42,7 +42,7 @@ import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 # The web app is inherently multi-user; the server module reads this at import.
 os.environ.setdefault("MAIL_MULTITENANT", "1")
@@ -87,6 +87,7 @@ from mail_mcp import (
     health,
     i18n,
     mailstats,
+    rulebuilder,
     server,
     smtp_client,
     themes,
@@ -102,7 +103,14 @@ from mail_mcp.contacts import ContactsAccount, ContactsConfigError
 from mail_mcp.i18n import N_, num, tr, trn
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
-from mail_mcp.sieve import SieveClient, SieveError
+from mail_mcp.sieve import (
+    ACTION_MEANINGS,
+    MAX_SCRIPT_BYTES,
+    SieveClient,
+    SieveError,
+    check_name,
+    refused_actions,
+)
 from mail_mcp.smtp_client import SmtpError
 from mail_mcp.store import Connection
 
@@ -369,9 +377,9 @@ def _header(scope, name: bytes) -> str:
     return ""
 
 
-async def _form(request: Request):
+async def _form(request: Request, *, max_fields: int = 1000):
     """The posted form, or None when its anti-forgery token is wrong."""
-    form = await request.form()
+    form = await request.form(max_fields=max_fields)
     expected = request.session.get("csrf", "")
     supplied = str(form.get("csrf", ""))
     if not expected or not hmac.compare_digest(supplied, expected):
@@ -554,6 +562,19 @@ def _redirect(path: str, notice: str = "") -> RedirectResponse:
 # ---------------------------------------------------------------------------
 
 # Wrong invite codes allowed per source before it has to wait.
+# A rules form sends a dozen fields or more for each rule.
+FORM_FIELDS = 20_000
+# What sieve.ACTION_MEANINGS says, for the pages.
+_ACTION_MEANING_TEXTS = (
+    N_("forwards mail"),
+    N_("sends automatic replies"),
+    N_("sends notifications"),
+    N_("sends reports"),
+    N_("bounces mail to the sender"),
+    N_("deletes mail for good"),
+    N_("hands mail to a program"),
+    N_("runs a program"),
+)
 INVITE_FAILURES_ALLOWED = 5
 INVITE_WINDOW_SECONDS = 15 * 60
 _invite_failures: dict[str, list[float]] = {}
@@ -1678,11 +1699,50 @@ async def mailbox_filters(request: Request) -> Response:
         return await _dashboard(request, error=tr("That connector no longer exists."))
     if box is None:
         return await _dashboard(request, error=tr("That mailbox is no longer there."))
+    saved = request.query_params.get("saved")
     notice = tr("Rules saved. They apply to mail that arrives from now on.") if (
-        request.query_params.get("saved") == "rules"
+        saved == "rules"
     ) else ""
-    view = await _filters_view(connection, box, rules_notice=notice)
+    script_notice = tr("Saved {name} on the server.",
+                       name=request.query_params.get("name", "")) if saved == "script" else ""
+    view = await _filters_view(connection, box, rules_notice=notice, script_notice=script_notice)
+    _open_sheet(view, "rules", view["rules"])
     return HTMLResponse(ui.mailbox_filters_page(_email_of(uid), view))
+
+
+def _open_sheet(view: dict[str, Any], key: str, script: str) -> None:
+    """Show a script in the form when the form can read it, else as text."""
+    view[key] = script
+    try:
+        view["sheet"] = rulebuilder.parse(script)
+    except rulebook.RuleError as e:
+        view["sheet"] = None
+        view["sheet_error"] = str(e)
+
+
+def _sheet_script(form: Any, key: str) -> tuple[str, rulebuilder.Sheet | None]:
+    """The script a rules form holds: the text box in text mode, else the
+    rules of the form written as Sieve. :class:`rulebuilder.FormError` when a
+    rule of the form is not complete."""
+    if str(form.get("mode", "")) != "form":
+        return str(form.get(key, "") or "").replace("\r\n", "\n"), None
+    sheet = rulebuilder.from_form(form)
+    rulebuilder.check(sheet)
+    return rulebuilder.write(sheet), sheet
+
+
+async def _folder_names(box: MailAccount) -> list[str]:
+    """The folders of a mailbox, to offer in the rules form; none when the
+    server cannot be reached."""
+    client = ImapClient(box)
+    try:
+        folders = await asyncio.wait_for(client.list_folders(), timeout=15)
+        return sorted((f.name for f in folders if f.selectable), key=str.lower)
+    except (ImapError, OSError, TimeoutError) as e:
+        logger.info("Listing the folders of %s for the rules form failed: %s", box.address, e)
+        return []
+    finally:
+        await client.close()
 
 
 async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict[str, Any]:
@@ -1694,6 +1754,7 @@ async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict
         "now": time.time(),
         "rules_on": box.rules_on,
         "rules": box.rules,
+        "read_only": box.read_only,
         "watch": _watch_view(box),
         "enabled": box.sieve,
         "server": f"{box.sieve_host or box.imap_host}:{box.sieve_port}",
@@ -1709,6 +1770,8 @@ async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict
         except SieveError as e:
             logger.info("Reading the filters of %s failed: %s %s", box.address, e.message, e.detail)
             view["error"] = e.message
+    if box.rules_on:
+        view["folders"] = await _folder_names(box)
     return view
 
 
@@ -1742,7 +1805,7 @@ async def mailbox_rules(request: Request) -> Response:
     uid = _uid(request)
     if not uid:
         return RedirectResponse("/login", status_code=303)
-    form = await _form(request)
+    form = await _form(request, max_fields=FORM_FIELDS)
     if form is None:
         return _expired()
     connection, box = _owned_mailbox(
@@ -1752,15 +1815,39 @@ async def mailbox_rules(request: Request) -> Response:
         return await _dashboard(request, error=tr("That connector no longer exists."))
     if box is None:
         return await _dashboard(request, error=tr("That mailbox is no longer there."))
-    script = str(form.get("rules", "") or "").replace("\r\n", "\n")
     email = _email_of(uid)
+    do = str(form.get("do", "save"))
+    text_mode = str(form.get("mode", "")) != "form"  # the box of text, without scripting too
+    sheet: rulebuilder.Sheet | None = None
+    script = str(form.get("rules", "") or "").replace("\r\n", "\n")
 
     async def again(status: int = 200, **extra: Any) -> HTMLResponse:
         view = await _filters_view(connection, box, rules=script, **extra)
+        if "sheet" not in view:
+            view["sheet"] = sheet
+        view["rules_mode"] = "text" if view["sheet"] is None else extra.get(
+            "rules_mode", "text" if text_mode else "form")
         return HTMLResponse(ui.mailbox_filters_page(email, view), status_code=status)
 
+    if not text_mode:
+        sheet = rulebuilder.from_form(form)
     if not box.rules_on:
         return await again(400, rules_error=tr("Rules in the gateway are off for this mailbox."))
+    if not text_mode:
+        try:
+            rulebuilder.check(sheet)
+        except rulebuilder.FormError as e:
+            return await again(400, rules_error=tr("Not saved. {error}",
+                                                   error=tr(e.message, **e.values)))
+        script = rulebuilder.write(sheet)
+    if do == "text":
+        return await again(rules_mode="text")
+    if do == "form":
+        try:
+            sheet = rulebuilder.parse(script)
+        except rulebook.RuleError as e:
+            return await again(400, sheet=None, sheet_error=str(e))
+        return await again(rules_mode="form")
     try:
         compiled = rulebook.compile_rules(script)
     except rulebook.RuleError as e:
@@ -1786,6 +1873,148 @@ async def mailbox_rules(request: Request) -> Response:
         f"&account_id={box.account_id}&saved=rules",
         status_code=303,
     )
+
+
+@mcp.custom_route("/mailboxes/filters/script", methods=["GET", "POST"])
+async def mailbox_script(request: Request) -> Response:
+    """One filter script on the mail server: open it in the form, save it."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form: Any = None
+    if request.method == "POST":
+        form = await _form(request, max_fields=FORM_FIELDS)
+        if form is None:
+            return _expired()
+    source = form if form is not None else request.query_params
+    connection, box = _owned_mailbox(
+        uid, str(source.get("connection_id", "")), str(source.get("account_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    if box is None:
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
+    filters = (f"/mailboxes/filters?connection_id={connection.connection_id}"
+               f"&account_id={box.account_id}")
+    if not box.sieve or box.read_only:
+        return RedirectResponse(filters, status_code=303)
+    email = _email_of(uid)
+    new = str(source.get("new", "")) == "1"
+    name = str(source.get("name", "") or "").strip()
+    view: dict[str, Any] = {
+        "connection_id": connection.connection_id,
+        "account_id": box.account_id,
+        "connector": connection.label,
+        "address": box.address,
+        "name": name,
+        "new": new,
+        "active": False,
+        "activate": False,
+        "folders": await _folder_names(box),
+    }
+
+    def show(status: int = 200) -> HTMLResponse:
+        return HTMLResponse(ui.mailbox_script_page(email, view), status_code=status)
+
+    def read() -> tuple[str, bool, bool, str]:
+        with SieveClient(box) as client:
+            scripts = client.list_scripts()
+            found = next((s for s in scripts if s.name == name), None)
+            text = client.get_script(name) if found is not None else ""
+            return (text, found is not None and found.active, any(s.active for s in scripts),
+                    client.capabilities.get("SIEVE", ""))
+
+    try:
+        previous, active, any_active, extensions = (
+            await asyncio.to_thread(read) if name else ("", False, False, "")
+        )
+    except SieveError as e:
+        logger.info("Reading the filter %r of %s failed: %s %s", name, box.address, e.message,
+                    e.detail)
+        return await _filters_redirect_error(request, connection, box, e.message)
+    view.update(active=active, extensions=extensions)
+    if form is None:
+        if not new and not name:
+            return RedirectResponse(filters, status_code=303)
+        if not new and not previous and not active:
+            view["error"] = tr("No filter script named {name} on the server.", name=name)
+        view["activate"] = new and not any_active
+        _open_sheet(view, "script", previous)
+        return show()
+
+    view["activate"] = bool(form.get("activate"))
+    do = str(form.get("do", "save"))
+    try:
+        script, sheet = _sheet_script(form, "script")
+    except rulebuilder.FormError as e:
+        view.update(sheet=rulebuilder.from_form(form), script="", mode="form",
+                    error=tr("Not saved. {error}", error=tr(e.message, **e.values)))
+        return show(400)
+    view.update(script=script, sheet=sheet, mode="form" if sheet is not None else "text")
+    if do == "text":
+        view["mode"] = "text"
+        return show()
+    if do == "form" or (sheet is None and do != "save"):
+        _open_sheet(view, "script", script)
+        view["mode"] = "form"
+        return show(200 if view["sheet"] is not None else 400)
+    problem = await _save_script(box, name, script, previous=previous, new=new,
+                                 activate=bool(form.get("activate")) and not active)
+    if problem:
+        view["error"] = problem
+        return show(400)
+    logger.info("User %s changed the filter script %r of %s", uid, name, box.address)
+    return RedirectResponse(f"{filters}&saved=script&name={quote(name)}", status_code=303)
+
+
+async def _save_script(box: MailAccount, name: str, script: str, *, previous: str, new: bool,
+                       activate: bool) -> str:
+    """Write a filter script on the server; what went wrong, else ""."""
+    try:
+        name = check_name(name)
+    except SieveError:
+        return tr("A filter script needs a name of 1 to 128 characters, without quotes, "
+                  "slashes or control characters.")
+    if not script.strip():
+        return tr("The script is empty: add a rule.")
+    if len(script.encode("utf-8")) > MAX_SCRIPT_BYTES:
+        return tr("The script is longer than {size} KB.", size=num(MAX_SCRIPT_BYTES // 1024))
+    refused = refused_actions(script, previous)
+    if refused:
+        return tr(
+            "Nothing was saved: the gateway does not set up rules that use {actions}. "
+            "Such a rule could send mail away or lose it unseen; write it in your webmail. "
+            "Those already in the script may stay, unchanged.",
+            actions=", ".join(f"{action} ({tr(ACTION_MEANINGS[action])})" for action in refused),
+        )
+
+    def work() -> str:
+        with SieveClient(box) as client:
+            if new and any(s.name == name for s in client.list_scripts()):
+                return tr("A script named {name} is already on the server.", name=name)
+            problem = client.check_script(script)
+            if problem:
+                return tr("The server refused the script, and nothing was saved: {problem}",
+                          problem=problem)
+            client.put_script(name, script)
+            if activate:
+                client.set_active(name)
+            return ""
+
+    try:
+        return await asyncio.to_thread(work)
+    except SieveError as e:
+        logger.info("Saving the filter %r of %s failed: %s %s", name, box.address, e.message,
+                    e.detail)
+        return e.message
+
+
+async def _filters_redirect_error(request: Request, connection: Any, box: MailAccount,
+                                  message: str) -> HTMLResponse:
+    view = await _filters_view(connection, box)
+    view["error"] = message
+    _open_sheet(view, "rules", view["rules"])
+    return HTMLResponse(ui.mailbox_filters_page(_email_of(_uid(request)), view), status_code=502)
 
 
 def _read_filters(box: MailAccount) -> dict[str, Any]:

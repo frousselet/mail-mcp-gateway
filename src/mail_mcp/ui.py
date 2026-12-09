@@ -23,8 +23,9 @@ import json
 import re
 import zlib
 from typing import Any
+from urllib.parse import urlencode
 
-from mail_mcp import charts, i18n
+from mail_mcp import charts, i18n, rulebuilder
 from mail_mcp.assets import CSS_VERSION, FAVICON_VERSIONS, JS_VERSION
 from mail_mcp.i18n import N_, num, pct, tr, trn
 from mail_mcp.icons import ICONS
@@ -415,6 +416,11 @@ def _option_list(options: list[tuple[str, str]], selected: str) -> str:
         f"{esc(text)}</option>"
         for value, text in options
     )
+
+
+def _query(fields: dict[str, str]) -> str:
+    """A query string, escaped for an href."""
+    return esc(urlencode(fields))
 
 
 def _hidden(fields: dict[str, str]) -> str:
@@ -4313,6 +4319,83 @@ def mailbox_filters_page(email: str, view: dict[str, Any]) -> str:
                 current="connectors")
 
 
+def _rules_editor(view: dict[str, Any], name: str, form_mode: bool, *, scope: str) -> str:
+    """The rules as a form, or as Sieve text in a box."""
+    if form_mode:
+        return rule_sheet(view["sheet"], folders=view.get("folders") or [], scope=scope)
+    return (
+        f'<label class="field" for="{name}">{tr("Rules (Sieve)")}'
+        f'<textarea id="{name}" name="{name}" class="mono" dir="ltr" rows="12" spellcheck="false" '
+        f'autocomplete="off" placeholder="{esc(RULES_EXAMPLE)}">{esc(view.get(name, ""))}'
+        "</textarea></label>"
+    )
+
+
+def _mode_switch(form_mode: bool) -> str:
+    if form_mode:
+        return (f'<button name="do" value="text" class="secondary quiet push">'
+                f'{tr("Edit as Sieve text")}</button>')
+    return (f'<button name="do" value="form" class="secondary quiet push">'
+            f'{tr("Open in the form")}</button>')
+
+
+def mailbox_script_page(email: str, view: dict[str, Any]) -> str:
+    """One filter script of the mail server, to change in the form or as text."""
+    ids = {"connection_id": view["connection_id"], "account_id": view["account_id"]}
+    back = f"/mailboxes/filters?{_query(ids)}"
+    trail = [
+        *_to_connector(view["connection_id"], view["connector"]),
+        (view["address"], f"/mailboxes/stats?{urlencode(ids)}"),
+        (tr("Filters"), f"/mailboxes/filters?{urlencode(ids)}"),
+    ]
+    new = bool(view.get("new"))
+    title = tr("New filter script") if new else tr("Filter script {name}", name=view["name"])
+    parts = []
+    if view.get("active"):
+        parts.append('<p class="lead">' + tr("It is the active script: it runs on every message "
+                                             "that arrives.") + "</p>")
+    elif not new:
+        parts.append('<p class="lead">' + tr("This script is not active, so it does not run.")
+                     + "</p>")
+    if view.get("sheet_error"):
+        parts.append(_notice(tr("The form cannot open this script: {error}",
+                                error=view["sheet_error"]), "warn"))
+    if view.get("error"):
+        parts.append(_notice(view["error"], "error"))
+    form_mode = view.get("sheet") is not None and view.get("mode") != "text"
+    name = (
+        f'<label class="field" for="script-name">{tr("Name of the script")}'
+        f'<input id="script-name" name="name" dir="auto" value="{esc(view.get("name", ""))}" required '
+        f'maxlength="128" autocomplete="off" spellcheck="false"></label>'
+        if new else f'<input type="hidden" name="name" value="{esc(view["name"])}">'
+    )
+    activate = (
+        f'<label class="check"><input type="checkbox" name="activate"'
+        f'{" checked" if view.get("activate") else ""}> {tr("Make it the active script")}</label>'
+        if not view.get("active") else ""
+    )
+    parts.append(f"""<form method="post" action="/mailboxes/filters/script" class="rules-form">
+  {_hidden(ids)}<input type="hidden" name="mode" value="{"form" if form_mode else "text"}">
+  {'<input type="hidden" name="new" value="1">' if new else ""}
+  {name}
+  {_rules_editor(view, "script", form_mode, scope="server")}
+  {activate}
+  <div class="actions">
+    <button name="do" value="save" data-busy="{tr('Saving')}">{tr('Save')}</button>
+    <a class="btn secondary" href="{back}">{tr('Cancel')}</a>
+    {_mode_switch(form_mode)}
+  </div>
+</form>""")
+    if view.get("extensions"):
+        parts.append(f'<p class="muted">{tr("Extensions this server knows:")} '
+                     f'<span class="mono">{esc(view["extensions"])}</span></p>')
+    body = f"""
+{_header(title, trail=trail)}
+<div class="panel">{"".join(parts)}</div>
+"""
+    return page(body, title=title, email=email, current="connectors")
+
+
 def _gateway_rules(view: dict[str, Any]) -> str:
     if not view.get("rules_on"):
         return (
@@ -4342,20 +4425,26 @@ def _gateway_rules(view: dict[str, Any]) -> str:
     if view.get("rules_error"):
         parts.append(_notice(view["rules_error"], "error"))
     hidden = _hidden({"connection_id": view["connection_id"], "account_id": view["account_id"]})
+    sheet = view.get("sheet")
+    if view.get("sheet_error"):
+        parts.append(_notice(tr("The form cannot open these rules: {error}",
+                                error=view["sheet_error"]), "warn"))
+    form_mode = sheet is not None and view.get("rules_mode") != "text"
     parts.append(f"""<form method="post" action="/mailboxes/rules" class="rules-form">
-  {hidden}
-  <label class="field" for="rules">{tr('Rules (Sieve)')}<span class="hint">{tr('They apply to mail that arrives after you save, never to mail already in the inbox.')}</span>
-    <textarea id="rules" name="rules" class="mono" rows="10" spellcheck="false"
-      autocomplete="off" placeholder="{esc(RULES_EXAMPLE)}">{esc(view.get("rules", ""))}</textarea></label>
+  {hidden}<input type="hidden" name="mode" value="{"form" if form_mode else "text"}">
+  {_rules_editor(view, "rules", form_mode, scope="gateway")}
+  <p class="hint">{tr('They apply to mail that arrives after you save, never to mail already in the inbox.')}</p>
   <div class="actions">
     <button name="do" value="save" data-busy="{tr('Saving')}">{tr('Save')}</button>
     <button name="do" value="preview" class="secondary" data-busy="{tr('Trying')}">{tr('Try on the 20 newest messages')}</button>
+    {_mode_switch(form_mode)}
   </div>
-</form>
-<details class="rules-help">
+</form>""")
+    if not form_mode:
+        parts.append(f"""<details class="rules-help">
   <summary>{tr('What rules can do')}</summary>
   <p>{tr("Rules use Sieve (RFC 5228), with what IMAP allows. Actions: <code>fileinto</code> (with <code>:copy</code> to keep the message in the inbox too, <code>:create</code> to make the folder, <code>:flags</code>), <code>keep</code>, <code>stop</code>, <code>addflag</code>, <code>setflag</code>, <code>removeflag</code>. Tests: <code>header</code>, <code>address</code>, <code>exists</code>, <code>size</code>, <code>allof</code>, <code>anyof</code>, <code>not</code>. Rules cannot forward, answer, bounce or delete mail: file it into Trash instead.")}</p>
-  <pre class="script"><code>{esc(RULES_EXAMPLE)}</code></pre>
+  <pre class="script" dir="ltr"><code>{esc(RULES_EXAMPLE)}</code></pre>
 </details>""")
     preview = view.get("preview")
     if preview is not None:
@@ -4446,6 +4535,177 @@ def _rules_table(ident: str, title: str, rows: list[dict[str, Any]], *, empty: s
     )
 
 
+# ---------------------------------------------------------------------------
+# Rules as a form
+# ---------------------------------------------------------------------------
+
+_FIELD_LABELS = {
+    "from": N_("Sender (From)"),
+    "to": N_("Recipient (To)"),
+    "cc": N_("Copy (Cc)"),
+    "tocc": N_("Recipient or copy (To, Cc)"),
+    "subject": N_("Subject"),
+    "list": N_("Mailing list (List-Id)"),
+    "header": N_("Another header"),
+    "size": N_("Size"),
+}
+_OP_LABELS = {
+    "contains": N_("contains"),
+    "not_contains": N_("does not contain"),
+    "is": N_("is"),
+    "not_is": N_("is not"),
+    "domain": N_("has the domain"),
+    "not_domain": N_("does not have the domain"),
+    "starts": N_("starts with"),
+    "ends": N_("ends with"),
+    "matches": N_("matches (* and ?)"),
+    "not_matches": N_("does not match (* and ?)"),
+    "exists": N_("is present"),
+    "not_exists": N_("is absent"),
+    "over": N_("is over"),
+    "under": N_("is under"),
+}
+_ACTION_LABELS = {
+    "move": N_("Move to the folder"),
+    "copy": N_("Copy to the folder"),
+    "read": N_("Mark as read"),
+    "flag": N_("Flag"),
+    "tag": N_("Add the tag"),
+    "keep": N_("Keep in the inbox"),
+}
+_UNIT_LABELS = (("", N_("bytes")), ("K", N_("KB")), ("M", N_("MB")), ("G", N_("GB")))
+_RULE_NAME_RE = re.compile(r"#[ \t]*rule:\[(.*)\]")
+
+
+def _choices(pairs: list[tuple[str, str]], current: str) -> str:
+    return "".join(
+        f'<option value="{esc(value)}"{" selected" if value == current else ""}>{esc(label)}</option>'
+        for value, label in pairs
+    )
+
+
+def _remove_button(label: str) -> str:
+    return (f'<button type="button" class="icon-btn danger" data-remove title="{esc(label)}">'
+            f'{icon("x")}<span class="sr-only">{esc(label)}</span></button>')
+
+
+def _cond_row(item: str, cond: str, condition: rulebuilder.Condition | None) -> str:
+    """One condition of a rule: what it reads, how it compares, with what."""
+    condition = condition or rulebuilder.Condition("from", "contains")
+    key = f"{item}.{cond}"
+    fields = _choices([(name, tr(label)) for name, label in _FIELD_LABELS.items()],
+                      condition.field)
+    ops = "".join(
+        f'<option value="{op}" data-fields="'
+        f'{" ".join(name for name in rulebuilder.FIELDS if op in rulebuilder.OPS[name])}"'
+        f'{" selected" if op == condition.op else ""}>{esc(tr(label))}</option>'
+        for op, label in _OP_LABELS.items()
+    )
+    value, unit = condition.value, "K"
+    if condition.field == "size":
+        found = re.fullmatch(r"(\d+)([KMG]?)", condition.value.upper())
+        if found:
+            value, unit = found.group(1), found.group(2)
+    units = _choices([(code, tr(label)) for code, label in _UNIT_LABELS], unit)
+    return f"""<li class="cond" data-cond>
+  <input type="hidden" name="{item}.cond" value="{cond}">
+  <select name="{key}.field" data-field aria-label="{tr('What the condition reads')}">{fields}</select>
+  <input name="{key}.header" class="cond-header" dir="ltr" value="{esc(condition.header)}" placeholder="{tr('Header name')}" aria-label="{tr('Header name')}" autocomplete="off" spellcheck="false" data-show="header">
+  <select name="{key}.op" data-op aria-label="{tr('Comparison')}">{ops}</select>
+  <input name="{key}.value" class="cond-value" dir="auto" value="{esc(value)}" aria-label="{tr('Value')}" autocomplete="off" spellcheck="false">
+  <select name="{key}.unit" class="cond-unit" aria-label="{tr('Unit')}" data-show="size">{units}</select>
+  {_remove_button(tr("Remove this condition"))}
+</li>"""
+
+
+def _act_row(item: str, act: str, action: rulebuilder.Action | None, folders: str) -> str:
+    """One action of a rule, with its folder or tag."""
+    action = action or rulebuilder.Action("move")
+    key = f"{item}.{act}"
+    kinds = _choices([(kind, tr(label)) for kind, label in _ACTION_LABELS.items()], action.kind)
+    return f"""<li class="act" data-act>
+  <input type="hidden" name="{item}.act" value="{act}">
+  <select name="{key}.kind" data-kind aria-label="{tr('Action')}">{kinds}</select>
+  <input name="{key}.value" class="act-value" dir="auto" value="{esc(action.value)}" list="{folders}" data-list="{folders}" placeholder="{tr('Folder')}" data-folder="{tr('Folder')}" data-tag="{tr('Tag')}" aria-label="{tr('Folder or tag')}" autocomplete="off" spellcheck="false">
+  {_remove_button(tr("Remove this action"))}
+</li>"""
+
+
+def _item_tools() -> str:
+    up, down = tr("Move up"), tr("Move down")
+    return (
+        '<div class="rule-tools">'
+        f'<button type="button" class="icon-btn" data-move="up" title="{esc(up)}">'
+        f'{icon("arrow-up")}<span class="sr-only">{esc(up)}</span></button>'
+        f'<button type="button" class="icon-btn" data-move="down" title="{esc(down)}">'
+        f'{icon("arrow-down")}<span class="sr-only">{esc(down)}</span></button>'
+        f'{_remove_button(tr("Remove this rule"))}</div>'
+    )
+
+
+def _rule_card(item: str, rule: rulebuilder.Rule, folders: str) -> str:
+    conds = "".join(_cond_row(item, f"c{n}", c) for n, c in enumerate(rule.conditions))
+    acts = "".join(_act_row(item, f"a{n}", a, folders) for n, a in enumerate(rule.actions))
+    match = _choices([("all", tr("All the conditions are met")),
+                      ("any", tr("Any of the conditions is met"))], rule.match)
+    lead = f'<textarea hidden name="{item}.lead">{esc(rule.lead)}</textarea>' if rule.lead else ""
+    return f"""<li class="rule-card" data-item>
+  <input type="hidden" name="item" value="{item}"><input type="hidden" name="{item}.kind" value="rule">{lead}
+  <div class="rule-top">
+    <input name="{item}.name" class="rule-name" dir="auto" value="{esc(rule.name)}" placeholder="{tr('Name of the rule (optional)')}" aria-label="{tr('Name of the rule')}" autocomplete="off">
+    {_item_tools()}
+  </div>
+  <div class="rule-part"><span class="rule-word">{tr('If')}</span>
+    <select name="{item}.match" class="rule-match" aria-label="{tr('If')}">{match}</select></div>
+  <ul class="rule-rows" data-rows="cond">{conds}</ul>
+  <button type="button" class="linklike rule-add" data-add="cond">{icon('plus')}{tr('Add a condition')}</button>
+  <div class="rule-part"><span class="rule-word">{tr('Then')}</span></div>
+  <ul class="rule-rows" data-rows="act">{acts}</ul>
+  <button type="button" class="linklike rule-add" data-add="act">{icon('plus')}{tr('Add an action')}</button>
+  <label class="check"><input type="checkbox" name="{item}.stop"{" checked" if rule.stop else ""}> {tr('Stop here: the rules below do not run on this message')}</label>
+</li>"""
+
+
+def _raw_card(item: str, raw: rulebuilder.Raw) -> str:
+    named = _RULE_NAME_RE.search(raw.lead)
+    title = named.group(1).strip() if named and named.group(1).strip() else tr("Sieve kept as written")
+    rows = min(14, raw.text.count("\n") + 2)
+    return f"""<li class="rule-card rule-raw" data-item>
+  <input type="hidden" name="item" value="{item}"><input type="hidden" name="{item}.kind" value="raw">
+  <textarea hidden name="{item}.lead">{esc(raw.lead)}</textarea>
+  <div class="rule-top"><p class="rule-title">{esc(title)}</p>{_item_tools()}</div>
+  <p class="hint">{tr('The form cannot show this part: it stays as written. You can change its text.')}</p>
+  <textarea name="{item}.raw" class="mono" dir="ltr" rows="{rows}" spellcheck="false" autocomplete="off" aria-label="{esc(title)}">{esc(raw.text)}</textarea>
+</li>"""
+
+
+def rule_sheet(sheet: rulebuilder.Sheet, *, folders: list[str], scope: str) -> str:
+    """The rules of a script as a form: each rule a card of conditions and
+    actions, what the form cannot show as Sieve text in its place."""
+    listed = f"folders-{scope}"
+    items = "".join(
+        _rule_card(f"i{n}", item, listed) if isinstance(item, rulebuilder.Rule)
+        else _raw_card(f"i{n}", item)
+        for n, item in enumerate(sheet.items)
+    )
+    blank = rulebuilder.Rule(conditions=[rulebuilder.Condition("from", "contains")],
+                             actions=[rulebuilder.Action("move")])
+    options = "".join(f'<option value="{esc(name)}"></option>' for name in folders)
+    return f"""<div class="rule-sheet" data-rule-sheet>
+  <textarea hidden name="head">{esc(sheet.head)}</textarea>
+  <textarea hidden name="tail">{esc(sheet.tail)}</textarea>
+  <input type="hidden" name="requires" value="{esc(" ".join(sheet.requires))}">
+  <ol class="rule-list" data-items>{items}</ol>
+  <p class="panel-empty rule-empty">{tr('No rule yet.')}</p>
+  <button type="button" class="secondary small" data-add="rule">{icon('plus')}{tr('Add a rule')}</button>
+  <p class="hint rule-note">{tr('On the sender and the recipients, contains and matches read the name and the address; the other comparisons read the address alone.')}</p>
+  <template data-template="rule">{_rule_card("__I__", blank, listed)}</template>
+  <template data-template="cond">{_cond_row("__I__", "__C__", None)}</template>
+  <template data-template="act">{_act_row("__I__", "__A__", None, listed)}</template>
+  <datalist id="{listed}">{options}</datalist>
+</div>"""
+
+
 def _server_filters(view: dict[str, Any]) -> str:
     if not view["enabled"]:
         return (
@@ -4466,8 +4726,18 @@ def _server_filters(view: dict[str, Any]) -> str:
             '<div class="panel"><p class="status status-error" role="alert">'
             f'{esc(view["error"])}</p></div>'
         )
+    ids = {"connection_id": view["connection_id"], "account_id": view["account_id"]}
+    writable = not view.get("read_only")
+    if view.get("script_notice"):
+        lead += _notice(view["script_notice"], "ok")
     if not view["scripts"]:
-        return lead + f'<div class="panel"><p class="panel-empty">{tr("No script on the server.")}</p></div>'
+        create = (
+            f'<div class="actions"><a class="btn small" href="/mailboxes/filters/script?'
+            f'{_query({**ids, "new": "1"})}">{icon("plus")}{tr("Create a script")}</a></div>'
+            if writable else ""
+        )
+        return lead + (f'<div class="panel"><p class="panel-empty">{tr("No script on the server.")}</p>'
+                       f"{create}</div>")
     blocks = []
     if not any(script["active"] for script in view["scripts"]):
         blocks.append(
@@ -4478,11 +4748,16 @@ def _server_filters(view: dict[str, Any]) -> str:
             _badge(tr("Active: it runs"), "good") if script["active"] else _badge(tr("Not active"), "idle")
         )
         text = script["text"].rstrip("\n") or tr("(empty)")
+        edit = (
+            f'<a class="btn secondary small" href="/mailboxes/filters/script?'
+            f'{_query({**ids, "name": script["name"]})}">{icon("pencil")}{tr("Edit")}</a>'
+            if writable else ""
+        )
         blocks.append(
             f'<section class="sheet" aria-labelledby="script-{index}">'
             f'<div class="sheet-head"><h3 id="script-{index}" class="mono">'
-            f'{esc(script["name"])}</h3>{badge}</div>'
-            f'<pre class="script"><code>{esc(text)}</code></pre></section>'
+            f'{esc(script["name"])}</h3><div class="sheet-tools">{badge}{edit}</div></div>'
+            f'<pre class="script" dir="ltr"><code>{esc(text)}</code></pre></section>'
         )
     extensions = (
         f'<p class="muted">{tr("Extensions this server knows:")} '

@@ -272,7 +272,12 @@ and the services built on it speak ManageSieve; iCloud and Gmail do not, and
 a mailbox that signs in with OAuth cannot use it. *Test connection* checks it.
 The mailbox's **Filters** page, from its row on Connectors or its statistics,
 shows every script as it is on the server, which one runs and the extensions
-the server knows; it only reads.
+the server knows. **Edit** opens a script in the rules form (see
+[Rules as a form](#rules-as-a-form)); **Create a script** starts one when the
+server has none, and can make it the active script. The server checks the
+script before it is saved, the same rules as for the agent apply (no new
+rule that sends mail away or destroys it), and a mailbox connected *Read
+only* shows the scripts without these buttons.
 
 A filter runs on every message that arrives, without anyone looking, so the
 agent may sort, file, copy and flag, but not write rules that send mail away
@@ -327,6 +332,33 @@ messages first), or the agent writes them with `set_rules`.
   arrives rather than before any other client sees it, and a mailbox
   connected *Read only* cannot have them. A rule naming a folder that does
   not exist leaves the message in the inbox, and the Filters page says so.
+
+### Rules as a form
+
+The Filters page shows the rules in the gateway, and a server script opened
+with **Edit**, as a form rather than as Sieve: one card per rule, with its
+name, its conditions (all of them, or any of them), its actions, and whether
+the rules below still run on the message. A condition reads the sender, the
+recipients (To, Cc or either), the subject, the mailing list (`List-Id`),
+another header by its name, or the size; it compares with *contains*, *is*,
+*starts with*, *ends with*, *matches* (with `*` and `?`), their opposites,
+*has the domain* on an address, *is present* or *is absent* on a header,
+*is over* or *is under* on the size. On the sender and the recipients,
+*contains* and *matches* read the name and the address; the other
+comparisons read the address alone. An action moves or copies the message
+to a folder (the mailbox's folders are offered), marks it read, flags it,
+adds a tag or keeps it in the inbox. Buttons add, remove and move rules,
+conditions and actions; they need scripting in the browser, and without it
+**Edit as Sieve text** still works.
+
+The form writes ordinary Sieve, readable by any other client, and reads back
+any script: a rule becomes a card only if writing it again gives the same
+tests and actions, so opening a script and saving it never changes what it
+does. What the form cannot show (`elsif`, lists of values, `vacation`,
+`redirect`, nested blocks...) stays as Sieve text, in its place among the
+cards, and can still be changed there. Comments are kept; a rule's name is
+written as Roundcube writes it, `# rule:[Name]`, so both read the same names.
+**Edit as Sieve text** and **Open in the form** switch between the two.
 
 ### Full-text index
 
