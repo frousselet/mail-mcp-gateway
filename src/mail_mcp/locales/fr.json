@@ -1134,5 +1134,11 @@
  "{count} recorded call will be deleted for every user.": {
   "one": "{count} appel enregistré sera supprimé pour tous les utilisateurs.",
   "other": "{count} appels enregistrés seront supprimés pour tous les utilisateurs."
- }
+ },
+ "Everything in Junk": "Tout ce qui est dans Indésirables",
+ "files received": "fichiers reçus",
+ "No file in the indexed mail.": "Aucun fichier dans le courrier indexé.",
+ "No sent mail indexed.": "Aucun courrier envoyé dans l'index.",
+ "Files counted in {done} of {total} messages so far.": "Fichiers comptés pour l'instant dans {done} messages sur {total}.",
+ "No spam in Junk.": "Aucun spam dans Indésirables."
 }

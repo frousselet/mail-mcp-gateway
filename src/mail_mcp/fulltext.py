@@ -60,7 +60,7 @@ from typing import Any
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from mail_mcp import bodystructure, extract
+from mail_mcp import bodystructure, extract, mailstats
 from mail_mcp.accounts import MailAccount
 from mail_mcp.habits import HISTORY_DAYS, Habits
 from mail_mcp.imap_client import FolderInfo, ImapClient, ImapError
@@ -82,6 +82,8 @@ TEXT_PART_BYTES = 128 * 1024  # bytes read from the start of an attached text fi
 DOCUMENT_BYTES = 10 * 1024 * 1024  # larger PDF and office files are not fetched
 MAX_FILES = 10  # attached files read per message
 BATCH = 50  # messages per FETCH
+STRUCTURE_BATCH = 500  # messages per BODYSTRUCTURE fetch, for the files already indexed
+STRUCTURE_ROUND = 5000  # of those per mailbox before the next mailbox gets its turn
 ROUND = 500  # messages per mailbox before the next mailbox gets its turn
 SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming
 DEFAULT_INTERVAL = 900
@@ -92,6 +94,9 @@ NOT_ARRIVALS = frozenset({"sent", "drafts", "trash", "junk"})  # say nothing of 
 RESEED_SECONDS = 86400  # how often a mailbox's arrival history is read again from the index
 APART_ROLES = ("trash", "junk")  # indexed, but searched only when asked for
 NO_FILES_ROLES = frozenset({"junk"})  # attached files never read: spam carries malware
+# Folders whose files are not counted (MailIndex.totals): spam, what was thrown
+# away and what was never sent. Their structure is not even fetched.
+UNCOUNTED_ROLES = frozenset({"junk", "trash", "drafts"})
 SCOPES = ("mail", *APART_ROLES)
 # The role of a message's folder, in a query over ``docs d``.
 _ROLE_OF = (
@@ -171,6 +176,21 @@ CREATE TABLE IF NOT EXISTS theme_names (
     PRIMARY KEY (accounts, position)
 );
 """
+# The files each message carries (mail_mcp.mailstats.files_of): one row per
+# file, its kind as a position in mailstats.KINDS and its decoded size, read
+# from the BODYSTRUCTURE, never from the file. A message without a file gets
+# one row of kind -1, so that it is known to be read. Added to snapshots of
+# the same schema version too; the messages indexed before it are read again,
+# their structure only.
+_ATTACHED = """
+CREATE TABLE IF NOT EXISTS attached (
+    doc_id INTEGER NOT NULL,
+    kind INTEGER NOT NULL,
+    size INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attached_doc ON attached (doc_id);
+"""
+NO_FILE = -1
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
 FUSED = 100  # candidates taken from each ranking
 
@@ -275,6 +295,8 @@ class Document:
     size: int
     files: str = ""  # text read from the attached files
     counts: extract.FileCounts | None = None  # what reading them gave, when they were read
+    # (kind, size) of each attached file, from the BODYSTRUCTURE; None when unread
+    attached: list[tuple[str, int]] | None = None
 
 
 @dataclass
@@ -310,6 +332,21 @@ def _attachment_files(item: dict[str, Any], ocr: bool = False) -> list[extract.F
 def _decoded_size(part: bodystructure.Part) -> int:
     """About how many bytes a part holds once its transfer encoding is undone."""
     return part.size * 3 // 4 if part.encoding.lower() == "base64" else part.size
+
+
+async def _structures(client: ImapClient, raw: str, uids: list[int]) -> dict[int, Any] | None:
+    """The BODYSTRUCTURE of some messages by UID, or None when the server refuses."""
+    try:
+        return await client.fetch_structures(raw, uids)
+    except ImapError as e:
+        logger.debug("No structure for %d messages of %s: %s", len(uids), raw, e)
+        return None
+
+
+def _address(found: tuple[str, str]) -> str:
+    """The address of a parsed ``(name, address)``, in lower case; "" when it is none."""
+    address = found[1].strip().lower()
+    return address if "@" in address and " " not in address else ""
 
 
 def _attachment_text(item: dict[str, Any]) -> str:
@@ -412,7 +449,7 @@ class MailIndex:
     def _fresh(self) -> sqlite3.Connection:
         db = self._connect()
         try:
-            db.executescript(_SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES)
+            db.executescript(_SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED)
             db.execute(
                 "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
                 (SCHEMA_VERSION,),
@@ -463,10 +500,11 @@ class MailIndex:
             row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
             if not row or row[0] != SCHEMA_VERSION:
                 raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
-            db.executescript(_VECTORS + _FILE_COUNTS + _THEME_NAMES)
+            db.executescript(_VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED)
             # Left by a release that dropped mail without its vectors.
             db.execute("DELETE FROM vectors WHERE doc_id NOT IN (SELECT id FROM docs)")
             db.execute("DELETE FROM file_counts WHERE doc_id NOT IN (SELECT id FROM docs)")
+            db.execute("DELETE FROM attached WHERE doc_id NOT IN (SELECT id FROM docs)")
             db.commit()
         except sqlite3.DatabaseError as e:
             db.close()
@@ -714,6 +752,8 @@ class MailIndex:
                     "ocr_blank, ocr_failed) VALUES (?, ?, ?, ?, ?, ?)",
                     (cursor.lastrowid, *document.counts.values()),
                 )
+            if document.attached is not None:
+                self._attach(cursor.lastrowid, document.attached)
             added += 1
         self.db.commit()
         if restored:
@@ -721,6 +761,139 @@ class MailIndex:
         if added:
             self.dirty = True
         return added
+
+    # --- the files each message carries ---------------------------------------
+
+    def _attach(self, doc_id: int, files: list[tuple[str, int]]) -> None:
+        rows = [
+            (doc_id, mailstats.KINDS.index(kind) if kind in mailstats.KINDS else
+             len(mailstats.KINDS) - 1, max(0, int(size)))
+            for kind, size in files
+        ] or [(doc_id, NO_FILE, 0)]
+        self.db.executemany("INSERT INTO attached (doc_id, kind, size) VALUES (?, ?, ?)", rows)
+
+    def unstructured(self, account_id: str, raw: str) -> list[int]:
+        """The UIDs of a folder whose files are not counted yet, newest first."""
+        return [
+            int(uid)
+            for (uid,) in self.db.execute(
+                "SELECT d.uid FROM docs d WHERE d.account_id = ? AND d.folder = ? "
+                "AND NOT EXISTS (SELECT 1 FROM attached a WHERE a.doc_id = d.id) "
+                "ORDER BY d.uid DESC",
+                (account_id, raw),
+            )
+        ]
+
+    def set_attached(
+        self, account_id: str, raw: str, found: dict[int, list[tuple[str, int]]]
+    ) -> int:
+        """Keep the files of messages already indexed, by UID."""
+        done = 0
+        for uid, files in found.items():
+            row = self.db.execute(
+                "SELECT id FROM docs WHERE account_id = ? AND folder = ? AND uid = ?",
+                (account_id, raw, uid),
+            ).fetchone()
+            if row is None:
+                continue
+            self.db.execute("DELETE FROM attached WHERE doc_id = ?", (row[0],))
+            self._attach(row[0], files)
+            done += 1
+        self.db.commit()
+        if done:
+            self.dirty = True
+        return done
+
+    def totals(self, account_ids: list[str], *, people: bool = True) -> mailstats.AllMail:
+        """Everything indexed of some mailboxes, whatever its age: the people
+        written to, the spam kept in Junk and the files received and sent.
+
+        ``people`` adds the addresses (recipients, spam senders): only for the
+        mailboxes' own user. Files are counted from the messages whose
+        structure was read (``counted`` of ``messages``).
+        """
+        out = mailstats.AllMail()
+        if not account_ids:
+            return out
+        marks = ",".join("?" * len(account_ids))
+        joined = (
+            "FROM docs d LEFT JOIN folders f ON f.account_id = d.account_id "
+            f"AND f.raw = d.folder WHERE d.account_id IN ({marks})"
+        )
+        roles = {
+            str(role)
+            for (role,) in self.db.execute(
+                f"SELECT DISTINCT role FROM folders WHERE account_id IN ({marks})", account_ids
+            )
+        }
+        out.has_sent, out.has_junk = "sent" in roles, "junk" in roles
+        for role, count in self.db.execute(
+            f"SELECT coalesce(f.role, ''), count(*) {joined} GROUP BY 1", account_ids
+        ):
+            if role == "junk":
+                out.spam += int(count)
+            elif role not in ("sent", "drafts", "trash"):
+                out.received += int(count)
+            if role not in UNCOUNTED_ROLES:
+                out.messages += int(count)
+        kept = "coalesce(f.role, '') NOT IN ({})".format(
+            ", ".join(f"'{role}'" for role in sorted(UNCOUNTED_ROLES))
+        )
+        out.counted = int(self.db.execute(
+            f"SELECT count(*) {joined} AND {kept} AND EXISTS "
+            "(SELECT 1 FROM attached a WHERE a.doc_id = d.id)",
+            account_ids,
+        ).fetchone()[0])
+        side = "CASE WHEN coalesce(f.role, '') = 'sent' THEN 1 ELSE 0 END"
+        sides = {0: out.files_in, 1: out.files_out}
+        for sent, kind, files, size, largest in self.db.execute(
+            f"SELECT {side}, a.kind, count(*), sum(a.size), max(a.size) FROM attached a "
+            "JOIN docs d ON d.id = a.doc_id LEFT JOIN folders f ON f.account_id = d.account_id "
+            f"AND f.raw = d.folder WHERE d.account_id IN ({marks}) AND a.kind >= 0 AND {kept} "
+            "GROUP BY 1, 2",
+            account_ids,
+        ):
+            tally = sides[int(sent)]
+            name = mailstats.KINDS[kind] if 0 <= kind < len(mailstats.KINDS) else "Other"
+            entry = tally.kinds.setdefault(name, [0, 0])
+            entry[0] += int(files)
+            entry[1] += int(size or 0)
+            tally.files += int(files)
+            tally.bytes += int(size or 0)
+            tally.largest = max(tally.largest, int(largest or 0))
+        for sent, messages in self.db.execute(
+            f"SELECT {side}, count(DISTINCT a.doc_id) FROM attached a "
+            "JOIN docs d ON d.id = a.doc_id LEFT JOIN folders f ON f.account_id = d.account_id "
+            f"AND f.raw = d.folder WHERE d.account_id IN ({marks}) AND a.kind >= 0 AND {kept} "
+            "GROUP BY 1",
+            account_ids,
+        ):
+            sides[int(sent)].messages = int(messages)
+        if not people:
+            return out
+        for (recipients,) in self.db.execute(
+            "SELECT t.recipients FROM docs d JOIN folders f ON f.account_id = d.account_id "
+            f"AND f.raw = d.folder JOIN fts t ON t.rowid = d.id WHERE d.account_id IN ({marks}) "
+            "AND f.role = 'sent'",
+            account_ids,
+        ):
+            for address in {_address(found) for found in
+                            email.utils.getaddresses([str(recipients or "")])}:
+                if address:
+                    out.recipients[address] += 1
+                    out.recipient_domains[address.rpartition("@")[2]] += 1
+        for sender, count in self.db.execute(
+            "SELECT d.sender, count(*) FROM docs d JOIN folders f ON f.account_id = d.account_id "
+            f"AND f.raw = d.folder WHERE d.account_id IN ({marks}) AND f.role = 'junk' "
+            "GROUP BY d.sender",
+            account_ids,
+        ):
+            found = email.utils.getaddresses([str(sender)])
+            address = _address(found[0]) if found else ""
+            if address:
+                out.spam_senders[address] += int(count)
+                out.spam_domains[address.rpartition("@")[2]] += int(count)
+        return out
 
     def _delete_docs(self, where: str, params: tuple[Any, ...]) -> int:
         ids = [row[0] for row in self.db.execute(f"SELECT id FROM docs WHERE {where}", params)]
@@ -730,6 +903,7 @@ class MailIndex:
             self.db.execute(f"DELETE FROM fts WHERE rowid IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM vectors WHERE doc_id IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM file_counts WHERE doc_id IN ({marks})", chunk)
+            self.db.execute(f"DELETE FROM attached WHERE doc_id IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM docs WHERE id IN ({marks})", chunk)
         if ids:
             self._vectors_changed()
@@ -1048,8 +1222,8 @@ class MailIndex:
             account_ids,
         ):
             found = email.utils.getaddresses([str(sender)])
-            address = found[0][1].strip().lower() if found else ""
-            if "@" in address and " " not in address:
+            address = _address(found[0]) if found else ""
+            if address:
                 senders[address] += int(count)
         domains: Counter = Counter()
         for address, count in senders.items():
@@ -1590,7 +1764,8 @@ class Indexer:
         index.begin_account(account.account_id, print_)
         self._seed(account)
         client = self._client_factory(account)
-        backlog = 0
+        backlog = unread = 0
+        structures = STRUCTURE_ROUND
         try:
             folders = indexed_folders(await client.list_folders(refresh=True), account)
             index.keep_folders(account.account_id, {folder.raw_name for folder in folders})
@@ -1608,7 +1783,12 @@ class Indexer:
                 fetched, left = await self._sync_folder(client, account, folder, budget)
                 budget -= fetched
                 backlog += left
-                if not left and state is not None:
+                read, waiting = (0, 0) if left else await self._structure_folder(
+                    client, account, folder, structures
+                )
+                structures -= read
+                unread += waiting
+                if not left and not waiting and state is not None:
                     self._unchanged[key] = state
         except (ImapError, OSError) as e:
             detail = getattr(e, "message", "") or str(e)
@@ -1619,7 +1799,7 @@ class Indexer:
             with contextlib.suppress(Exception):
                 await client.close()
         index.finish_account(account.account_id, backlog=backlog)
-        return backlog > 0
+        return backlog > 0 or unread > 0
 
     async def _sync_folder(
         self, client: ImapClient, account: MailAccount, folder: FolderInfo, budget: int
@@ -1643,9 +1823,15 @@ class Indexer:
         for start in range(0, len(todo), BATCH):
             batch = todo[start : start + BATCH]
             items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
+            structures = (
+                None if folder.role in UNCOUNTED_ROLES else await _structures(client, raw, batch)
+            )
             if files:
-                await self._fetch_files(client, raw, items, ocr)
+                await self._fetch_files(client, raw, items, ocr, structures)
             documents = await asyncio.to_thread(_documents, items, files, self.workers, ocr)
+            if structures is not None:
+                for document in documents:
+                    document.attached = mailstats.files_of(structures.get(document.uid))
             if index.add(account_id, raw, documents) and self.on_added is not None:
                 self.on_added()
             if self.habits is not None and folder.role not in NOT_ARRIVALS:
@@ -1655,8 +1841,34 @@ class Indexer:
                 )
         return len(todo), len(missing) - len(todo)
 
+    async def _structure_folder(
+        self, client: ImapClient, account: MailAccount, folder: FolderInfo, budget: int
+    ) -> tuple[int, int]:
+        """Count the files of messages indexed before the index kept them:
+        ``(read, still waiting)``. Only their BODYSTRUCTURE is fetched."""
+        if folder.role in UNCOUNTED_ROLES:
+            return 0, 0
+        account_id, raw = account.account_id, folder.raw_name
+        waiting = self.index.unstructured(account_id, raw)
+        read = 0
+        for start in range(0, min(len(waiting), max(0, budget)), STRUCTURE_BATCH):
+            uids = waiting[start : start + STRUCTURE_BATCH]
+            found = await _structures(client, raw, uids)
+            if found is None:
+                return read, 0  # the server refused: try again at the next round, not now
+            self.index.set_attached(
+                account_id, raw, {uid: mailstats.files_of(found.get(uid)) for uid in uids}
+            )
+            read += len(uids)
+        return read, len(waiting) - read
+
     async def _fetch_files(
-        self, client: ImapClient, raw: str, items: list[dict[str, Any]], ocr: bool = False
+        self,
+        client: ImapClient,
+        raw: str,
+        items: list[dict[str, Any]],
+        ocr: bool = False,
+        structures: dict[int, Any] | None = None,
     ) -> None:
         """Fetch the files worth reading of the messages that were cut short.
 
@@ -1669,7 +1881,8 @@ class Indexer:
         cut = [item for item in items if int(item.get("size") or 0) > len(item.get("raw") or b"")]
         if not cut:
             return
-        structures = await client.fetch_structures(raw, [item["uid"] for item in cut])
+        if structures is None:
+            structures = await client.fetch_structures(raw, [item["uid"] for item in cut])
         for item in cut:
             chosen: list[tuple[str, bodystructure.Part]] = []
             for part in bodystructure.leaf_parts(structures.get(item["uid"])):

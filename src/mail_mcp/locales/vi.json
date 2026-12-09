@@ -1079,5 +1079,11 @@
  "Every browser signed in to this account has to sign in again with a passkey.": "Mọi trình duyệt đăng nhập vào tài khoản này phải đăng nhập lại bằng khóa truy cập.",
  "{count} recorded call will be deleted for every user.": {
   "other": "{count} lệnh gọi đã ghi sẽ bị xóa cho mọi người dùng."
- }
+ },
+ "Everything in Junk": "Mọi thư trong Thư rác",
+ "files received": "tệp đã nhận",
+ "No file in the indexed mail.": "Không có tệp nào trong thư đã lập chỉ mục.",
+ "No sent mail indexed.": "Không có thư đã gửi nào trong chỉ mục.",
+ "Files counted in {done} of {total} messages so far.": "Hiện đã đếm tệp trong {done} trên {total} thư.",
+ "No spam in Junk.": "Không có thư rác nào trong Thư rác."
 }

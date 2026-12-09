@@ -715,7 +715,7 @@ def mailbox_stats(
     """
     points = history.points(account) if history is not None else []
     status = detail = figures = None
-    senders = None
+    senders = totals = None
     if account.index and index is not None and index.available:
         status = index.status(account.account_id)
         if status is not None:
@@ -723,6 +723,7 @@ def mailbox_stats(
             figures = index.mailbox_figures(account.account_id)
             if people:
                 senders = index.senders([account.account_id])
+            totals = index.totals([account.account_id], people=people)
     return {
         **mailbox_view(account, connection, counter, index),
         "owner": owner_email,
@@ -737,6 +738,7 @@ def mailbox_stats(
         "figures": figures,
         "people": people,
         "indexed_senders": senders,
+        "indexed_totals": totals,
     }
 
 

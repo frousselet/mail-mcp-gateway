@@ -95,7 +95,9 @@ async def test_only_the_start_of_each_message_is_fetched_and_nothing_is_marked_r
 ):
     await indexer.run_once()
     specs = [spec for _, _, spec in imap_server.state.fetches]
-    assert specs and all(f"BODY.PEEK[]<0.{FETCH_BYTES}>" in spec for spec in specs)
+    # The content, cut short; the structure alone says which files a message carries.
+    content = [spec for spec in specs if spec != "(UID BODYSTRUCTURE)"]
+    assert content and all(f"BODY.PEEK[]<0.{FETCH_BYTES}>" in spec for spec in content)
     assert "\\Seen" not in imap_server.state.folders["INBOX"].messages[2][1]
 
 
