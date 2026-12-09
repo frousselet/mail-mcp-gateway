@@ -432,9 +432,9 @@ td .actions { flex-wrap: nowrap; justify-content: flex-end; }
   transform: translateX(-50%); width: max-content; max-width: 18rem;
   padding: .45rem .65rem; border-radius: 9px; background: var(--ink); color: var(--surface);
   font-size: var(--t-xs); font-weight: 600; line-height: 1.4; text-align: left; white-space: normal;
-  box-shadow: var(--shadow-pop); opacity: 0; pointer-events: none; transition: opacity .12s;
+  box-shadow: var(--shadow-pop); pointer-events: none; display: none;
 }
-.tip:hover::after, .tip:focus::after { opacity: 1; }
+.tip:hover::after, .tip:focus::after { display: block; }
 
 /* ---------------------------------------------------------------- forms */
 form { margin: 0; }
@@ -1384,8 +1384,8 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
 .wizard .notice { width: 100%; text-align: left; }
 .wizard-tight { margin-bottom: var(--s4); }
 .name-form { display: flex; gap: var(--s2); width: 100%; margin: var(--s3) 0 var(--s1); }
-.name-form input { flex: 1; min-height: 3rem; font-size: var(--t-md); }
-.name-form button { min-height: 3rem; }
+.name-form input { flex: 1; height: 3rem; margin: 0; font-size: var(--t-md); }
+.name-form button { height: 3rem; min-height: 3rem; margin: 0; }
 .btn.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); margin-top: var(--s3); }
 .intro-steps { list-style: none; margin: var(--s4) 0 var(--s2); padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); width: min(46rem, 100%); }
 .intro-steps li { display: flex; flex-direction: column; align-items: center; gap: var(--s1); padding: var(--s4) var(--s3); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line); }
@@ -1420,6 +1420,81 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
   .intro-steps .orb { margin: 0; }
   .name-form { flex-direction: column; }
 }
+/* ------------------------------------------------------ small menus */
+.pop { position: relative; display: inline-block; border: 0; border-radius: 0; background: none; padding: 0; margin: 0; }
+.pop[open] { padding-bottom: 0; }
+.pop > summary { list-style: none; font-weight: 700; }
+.pop > summary.btn { padding: .3rem .75rem; display: inline-flex; }
+.pop > summary.icon-btn { padding: 0; display: inline-grid; }
+.pop > summary::before, .pop > summary::-webkit-details-marker { display: none; }
+.pop > summary .i + .i { width: .85rem; height: .85rem; opacity: .6; margin-left: -.1rem; }
+.pop[open] > summary.btn { background: var(--surface-2); border-color: var(--ink-3); }
+.pop[open] > summary.icon-btn { background: var(--surface-2); color: var(--ink); border-color: var(--line); }
+.pop > .menu { left: 0; right: auto; top: calc(100% + 6px); bottom: auto; width: max-content; min-width: 13rem; }
+.pop.end > .menu { left: auto; right: 0; }
+.menu button.menu-item { min-height: 2.4rem; justify-content: flex-start; }
+.menu .menu-item.plain { color: var(--ink); }
+.menu .menu-item.plain:hover { background: var(--surface-2); color: var(--ink); }
+.menu form + form { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 2px; }
+.connector { overflow: visible; }
+.connector-foot { align-items: center; border-radius: 0 0 var(--r-card) var(--r-card); }
+.attached-rows .row-end { flex-wrap: wrap; row-gap: var(--s2); }
+.attached-rows .row-end .tools { margin-left: auto; }
+.connector-foot .manage { gap: var(--s1); margin-left: auto; }
+
+/* A connector with nothing attached: the three things to attach. */
+.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--s2); padding: 0 var(--s5) var(--s5); }
+.pick {
+  display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4);
+  border: 1px dashed var(--line-2); border-radius: var(--r-ctl); color: var(--ink); font-weight: 650; text-decoration: none;
+}
+.pick:hover { border-color: var(--accent); border-style: solid; background: var(--accent-soft); color: var(--ink); text-decoration: none; }
+.pick .ico { background: var(--accent-soft); color: var(--accent); }
+.empty-note + .picks { margin-top: calc(-1 * var(--s1)); }
+
+/* On a phone a tip opens as a bar above the navigation, never off the screen. */
+@media (max-width: 40rem) {
+  .tip::after, .tile-actions .tip::after, .strip > .tip::after {
+    position: fixed; left: var(--s4); right: var(--s4); top: auto;
+    bottom: calc(5.5rem + env(safe-area-inset-bottom)); transform: none; width: auto; max-width: none;
+    font-size: var(--t-sm); padding: .7rem .9rem; border-radius: 14px;
+  }
+}
+/* Lines of a list keep to the screen: what does not fit goes under. */
+@media (max-width: 48rem) {
+  .rows > li { flex-wrap: wrap; }
+  .rows > li > .row-end { flex: 0 1 auto; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  .rows .row-end .minis { justify-content: flex-start; }
+}
+
+/* A tile as tall as its content, beside a longer one. */
+.bento > .tile.fit { align-self: start; }
+.bento > .stack { display: flex; flex-direction: column; gap: var(--s4); }
+.bento > .stack > .tile:last-child { flex: 1; }
+
+/* Signed out: the card sits in the middle of the window, not at its top. */
+.outside .app { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+.outside .shell { margin: auto; padding-bottom: calc(var(--s7) + 2.5rem); }
+.wizard > h1 + .hero-sub { font-size: var(--t-base); font-weight: 500; color: var(--ink-2); max-width: 32rem; }
+
+/* -------------------------------------------------------------- forms */
+/* Inside a tile the first field starts right under its heading. */
+.tiles-form .tile-head + .choices { margin-top: 0; }
+.tiles-form .tile-head + .grid > .field { margin-top: 0; }
+.tiles-form .tile-head + .limits > .inactive-note[hidden] + .field { margin-top: 0; }
+.server-group .server { margin-top: var(--s2); gap: var(--s3); }
+.server-group .server .field { margin-top: 0; }
+/* The buttons of a long form stay in reach while scrolling, on a computer. */
+@media (min-width: 56rem) {
+  .tiles-form > .form-foot {
+    position: sticky; bottom: var(--s4); z-index: 20; margin-top: var(--s4);
+    padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r-card);
+    background: color-mix(in srgb, var(--surface) 88%, transparent); box-shadow: var(--shadow-pop);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+}
+.copy-row { align-items: center; }
+
 @media (prefers-reduced-motion: reduce) {
   .stepper-fill { transition: none; }
   .spin, .status-busy::before, .orb::after, .chip.live .i { animation: none; }
@@ -2015,13 +2090,13 @@ document.addEventListener('click', function (event) {
 
 // --- the user menu closes when you click elsewhere, or press Escape ----------
 document.addEventListener('click', function (event) {
-  for (const menu of document.querySelectorAll('details.user-menu[open]')) {
+  for (const menu of document.querySelectorAll('details.user-menu[open], details.pop[open]')) {
     if (!menu.contains(event.target)) menu.open = false;
   }
 });
 document.addEventListener('keydown', function (event) {
   if (event.key !== 'Escape') return;
-  for (const menu of document.querySelectorAll('details.user-menu[open]')) {
+  for (const menu of document.querySelectorAll('details.user-menu[open], details.pop[open]')) {
     menu.open = false;
     menu.querySelector('summary').focus();
   }

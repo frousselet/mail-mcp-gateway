@@ -667,22 +667,43 @@ def _connector_card(connection: dict[str, Any]) -> str:
         used = _badge("Never used", "idle")
     rows = _mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
     connection_id = esc(connection["connection_id"])
-    body = (
-        f'<ul class="rows attached-rows">{rows}</ul>'
-        if rows
-        else f'<div class="empty-note">{_ico("unplug", "warn", "sm")}<span>Nothing attached '
-        "yet: an agent can do nothing with it.</span></div>"
+    adds = (
+        (f"/connections/{connection_id}", "mail", "Add a mailbox", "Mailbox"),
+        (f"/connections/{connection_id}/calendar", "calendar", "Add a calendar", "Calendar"),
+        (f"/connections/{connection_id}/contacts", "book-user", "Add an address book",
+         "Address book"),
     )
+    if rows:
+        body = f'<ul class="rows attached-rows">{rows}</ul>'
+    else:
+        picks = "".join(
+            f'<a class="pick" href="{href}">{_ico(name, "", "sm")}<span>{word}</span></a>'
+            for href, name, _label, word in adds
+        )
+        body = (
+            f'<div class="empty-note">{_ico("unplug", "warn", "sm")}<span>Nothing attached '
+            f'yet: an agent can do nothing with it.</span></div><div class="picks">{picks}</div>'
+        )
     can_send = connection.get("can_send", True)
     sending = (
         _badge("Can send mail", "write") if can_send else _badge("Sending off", "read")
     )
-    sending_toggle = (
+    add_menu = _pop(
+        f'{icon("plus")}Add{icon("chevron-down")}', "btn small secondary",
+        "".join(f'<a href="{href}">{icon(name)}{label}</a>' for href, name, label, _ in adds),
+        label="Add to this connector",
+    )
+    more_menu = _pop(
+        f'{icon("ellipsis")}<span class="sr-only">More</span>', "icon-btn",
+        f'<a href="/connections/{connection_id}/rename">{icon("pencil")}Rename</a>'
         f'<form method="post" action="/connections/{connection_id}/sending">'
         f'{_hidden({"allow": "0" if can_send else "1"})}'
-        f'<button class="small secondary quiet" data-busy="Saving">'
-        f'{icon("ban" if can_send else "send")}'
+        f'<button class="menu-item plain" data-busy="Saving">{icon("ban" if can_send else "send")}'
         f'{"Stop sending" if can_send else "Allow sending"}</button></form>'
+        f'<form method="get" action="/connections/remove">'
+        f'{_hidden({"connection_id": connection["connection_id"]})}'
+        f'<button class="menu-item">{icon("trash-2")}Delete connector</button></form>',
+        label="More", end=True,
     )
     name = connection["label"] or "Connector"
     return f"""
@@ -694,22 +715,21 @@ def _connector_card(connection: dict[str, Any]) -> str:
   </div>
   {body}
   <div class="connector-foot">
-    <div class="actions">
-      <a class="btn small" href="/connections/{connection_id}">{icon("plus")}Add a mailbox</a>
-      <a class="btn small secondary" href="/connections/{connection_id}/calendar">{icon("plus")}Add a calendar</a>
-      <a class="btn small secondary" href="/connections/{connection_id}/contacts">{icon("plus")}Add an address book</a>
-    </div>
+    {add_menu if rows else ""}
     <div class="actions manage">
       <a class="btn small secondary quiet" href="/connections/{connection_id}/credentials">{icon("key-round")}Connection details</a>
-      <a class="btn small secondary quiet" href="/connections/{connection_id}/rename">{icon("pencil")}Rename</a>
-      {sending_toggle}
-      <form method="get" action="/connections/remove">
-        {_hidden({"connection_id": connection["connection_id"]})}
-        <button class="small danger quiet">{icon("trash-2")}Delete connector</button>
-      </form>
+      {more_menu}
     </div>
   </div>
 </section>"""
+
+
+def _pop(face: str, cls: str, items: str, *, label: str, end: bool = False) -> str:
+    """A button that opens a short menu; it closes on a click elsewhere or Escape."""
+    return (
+        f'<details class="pop{" end" if end else ""}"><summary class="{cls}" title="{esc(label)}">'
+        f'{face}</summary><div class="menu">{items}</div></details>'
+    )
 
 
 def rename_connector_page(connection: dict[str, Any], error: str = "") -> str:
@@ -792,7 +812,9 @@ def connectors_page(
         else _tile(_empty("plug", "No connector yet. Create one for each agent."))
     )
     new = (
-        f'<a class="tile add-tile" href="/connectors/new">{_ico("plus")}'
+        ""
+        if connections
+        else f'<a class="tile add-tile" href="/connectors/new">{_ico("plus")}'
         "<span>New connector</span></a>"
     )
     body = f"""
@@ -1169,18 +1191,21 @@ def home_page(
         if feed
         else _empty("activity", "No call yet.")
     )
+    tools = (
+        charts.tool_usage_chart(o.tools[:4] if attention else o.tools[:6],
+                                title="Most used tools", sub=f"Last {len(days)} days")
+        or _empty("chart-column", "No call yet.")
+    )
     if attention:
-        side = _tile(
-            f'<ul class="rows">{"".join(attention)}</ul>', title="Needs attention",
-            name="bell", tone="warn", span="span-4", ident="attention",
+        # What needs doing first, the tools under it: one column, no empty tile.
+        side = (
+            '<div class="span-4 stack">'
+            + _tile(f'<ul class="rows">{"".join(attention)}</ul>', title="Needs attention",
+                    name="bell", tone="warn", ident="attention")
+            + _tile(tools) + "</div>"
         )
     else:
-        side = _tile(
-            charts.tool_usage_chart(o.tools[:6], title="Most used tools",
-                                    sub=f"Last {len(days)} days")
-            or _empty("chart-column", "No call yet."),
-            span="span-4",
-        )
+        side = _tile(tools, span="span-4")
     summary = _summary_blocks(figures) if figures else ""
     outage = _outage_tile(down, now) if down else ""
     body = f"""
@@ -1366,6 +1391,7 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
         zone=zone, curve=curve, index=figures["index"], senders=figures["senders"],
         state="Reading the last 30 days of your mailboxes." if figures["reading"]
         else "The last 30 days of your mailboxes could not be read.",
+        counted_above=True,
     )
     boxes = figures.get("boxes") or []
     links = "".join(
@@ -1874,7 +1900,7 @@ def mailbox_form_page(
     {_tile(_access_choices(values), title="What the agent may do", name="shield", span="span-12")}
     {_tile(limits, title="Sending limits", name="gauge", span="span-6")}
     {_tile(index, title="Full-text index", name="database", span="span-6")}
-    {_tile(sorting, title="Rules and filters", name="filter", span="span-6")}
+    {_tile(sorting, title="Rules and filters", name="filter", span="span-12")}
     {fold(identity, "Identity", "user", "identity", identity_set)}
     {fold(advanced, "Advanced", "sliders-horizontal", "advanced", advanced_set)}
   </div>
@@ -2372,7 +2398,7 @@ def logs_page(
         '<div class="bento">'
         f'<section class="tile span-8">{trend}</section>'
         + (f'<section class="tile span-4">{tools_chart}</section>' if tools_chart else "")
-        + (f'<section class="tile span-6">{heat}</section>' if heat else "")
+        + (f'<section class="tile span-6 fit">{heat}</section>' if heat else "")
         + _timings_table(timings or [])
         + "</div>"
     )
@@ -3437,8 +3463,12 @@ def mail_blocks(
     index: dict[str, Any] | None = None,
     senders: Any = None,
     state: str = "",
+    counted_above: bool = False,
 ) -> list[tuple[str, str, str]]:
     """The statistics of one mailbox or of several, as ``(id, label, html)``.
+
+    ``counted_above``: the page already shows the mail received and sent in
+    30 days in its figures, so the Volume section leaves them out.
 
     ``people`` shows who writes and who is written to: only to the mailbox's
     own user. ``index`` and ``senders`` come from the full-text index, for
@@ -3504,11 +3534,12 @@ def mail_blocks(
             notes.append(f"Only the first {mailstats.MAX_FOLDERS} folders of a mailbox are read.")
         got = recent.total_received
         lead = _strip(
-            _fact(_ico("inbox"), _number(got), "received, 30 days"),
+            "" if counted_above else _fact(_ico("inbox"), _number(got), "received, 30 days"),
             _fact(_pct_ring(recent.read, got), _share(recent.read, got), "read") if got else "",
             _fact(_pct_ring(recent.answered, got), _share(recent.answered, got), "answered")
             if got else "",
-            _fact(_ico("send"), _number(recent.total_sent), "sent") if recent.has_sent else "",
+            _fact(_ico("send"), _number(recent.total_sent), "sent")
+            if recent.has_sent and not counted_above else "",
             tip=" ".join(notes),
         )
     else:
