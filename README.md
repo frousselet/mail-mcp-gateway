@@ -486,7 +486,24 @@ numbers: each bar, cell and point gives its exact value in a tooltip.
 
 The pages are reached from a floating bar of icons: on the left, centred, on a
 computer, and at the bottom on a phone. The name of each page shows on hover.
-The avatar at its end opens the account menu (Passkeys, Sign out).
+The avatar at its end opens the account menu (Passkeys, Language, Sign out).
+
+### Languages
+
+The pages speak English, French, Spanish, Japanese and Vietnamese. By default
+they follow the language of the browser (its `Accept-Language` header, which
+follows the system's): the first of these five it prefers, English when it
+prefers none of them. **Language** in the account menu overrides that for the
+person, on every browser they sign in from; *Same as the browser* goes back to
+the default. Numbers, percentages, months and days follow the language too.
+
+What the agent reads (tool descriptions, results and errors, over MCP) stays in
+English whatever the setting.
+
+The texts are written in English in the code, inside `tr()` (or `trn()` when
+they depend on a count), and translated in `src/mail_mcp/locales/<code>.json`,
+keyed by the English text. `python -m mail_mcp.i18n` lists what a catalog
+lacks or no longer needs; a test fails on the same.
 
 Long pages (the Mail view, a mailbox's statistics, the administration page)
 keep an index of their sections at the top of the window while scrolling, with

@@ -169,7 +169,7 @@ def test_a_ranking_can_carry_a_note_after_each_count():
     html = tool_usage_chart([("PDF", 3), ("Images", 1)], title="Files", unit="files",
                             notes=["2.0 MiB", "1.0 KiB"])
     assert '3<span class="rank-note">2.0 MiB</span>' in html
-    assert 'title="Images: 1 files"' in html
+    assert 'title="Images: 1 file"' in html
 
 
 def test_values_are_escaped():
@@ -252,7 +252,7 @@ def test_the_week_grid_shades_by_count_and_names_the_busiest_hour():
     grid[0][9] = 1
     html = charts.week_heatmap(grid, title="When", unit="calls", zone="CET")
     assert 'title="Wed 14:00: 10 calls"' in html and 'class="h5"' in html
-    assert 'title="Mon 09:00: 1 calls"' in html and 'class="h1"' in html
+    assert 'title="Mon 09:00: 1 call"' in html and 'class="h1"' in html
     assert "Busiest: Wed 14:00" in html and "Hours in CET" in html
     assert html.count("<tr>") == 8  # the hours, then a row per weekday
     assert charts.week_heatmap([[0] * 24] * 7, title="x", unit="y", zone="z") == ""

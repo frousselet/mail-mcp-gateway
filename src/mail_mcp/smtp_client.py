@@ -15,6 +15,7 @@ from typing import Any
 
 from mail_mcp import netguard
 from mail_mcp.accounts import AUTH_XOAUTH2, SECURITY_NONE, SECURITY_SSL, MailAccount
+from mail_mcp.i18n import tr
 from mail_mcp.imap_client import ssl_context
 from mail_mcp.xoauth2 import TokenError, access_token_for, sasl_xoauth2_b64
 
@@ -101,7 +102,7 @@ async def send(
                 tenant=account.oauth_tenant,
             )
         except TokenError as e:
-            raise SmtpError("OAuth token refresh failed.", detail=str(e)) from e
+            raise SmtpError(tr("OAuth token refresh failed."), detail=str(e)) from e
 
     envelope_from = sender or account.address
     context = ssl_context(account.verify_ssl)
@@ -111,7 +112,10 @@ async def send(
             server = _connect(account, context)
         except (OSError, smtplib.SMTPException, ssl.SSLError) as e:
             raise SmtpError(
-                f"Cannot reach the SMTP server {account.smtp_host}:{account.smtp_port}.",
+                tr(
+                    "Cannot reach the SMTP server {smtp_host}:{smtp_port}.",
+                    smtp_host=account.smtp_host, smtp_port=account.smtp_port
+                ),
                 detail=str(e),
             ) from e
         try:
@@ -119,13 +123,13 @@ async def send(
         except smtplib.SMTPAuthenticationError as e:
             server.close()
             raise SmtpError(
-                f"SMTP login rejected for {account.address}.",
+                tr("SMTP login rejected for {address}.", address=account.address),
                 detail=f"{e.smtp_code} {_text(e.smtp_error)} Many providers "
                 "require an app password for SMTP.",
             ) from e
         except smtplib.SMTPException as e:
             server.close()
-            raise SmtpError("SMTP authentication failed.", detail=str(e)) from e
+            raise SmtpError(tr("SMTP authentication failed."), detail=str(e)) from e
         try:
             refused = server.sendmail(envelope_from, recipients, message)
         except smtplib.SMTPRecipientsRefused as e:
@@ -173,7 +177,7 @@ async def check(account: MailAccount) -> dict[str, Any]:
                 tenant=account.oauth_tenant,
             )
         except TokenError as e:
-            raise SmtpError("OAuth token refresh failed.", detail=str(e)) from e
+            raise SmtpError(tr("OAuth token refresh failed."), detail=str(e)) from e
     context = ssl_context(account.verify_ssl)
 
     def _probe() -> dict[str, Any]:
@@ -181,19 +185,22 @@ async def check(account: MailAccount) -> dict[str, Any]:
             server = _connect(account, context)
         except (OSError, smtplib.SMTPException, ssl.SSLError) as e:
             raise SmtpError(
-                f"Cannot reach the SMTP server {account.smtp_host}:{account.smtp_port}.",
+                tr(
+                    "Cannot reach the SMTP server {smtp_host}:{smtp_port}.",
+                    smtp_host=account.smtp_host, smtp_port=account.smtp_port
+                ),
                 detail=str(e),
             ) from e
         try:
             _authenticate(server, account, access_token)
         except smtplib.SMTPAuthenticationError as e:
             raise SmtpError(
-                f"SMTP login rejected for {account.address}.",
+                tr("SMTP login rejected for {address}.", address=account.address),
                 detail=f"{e.smtp_code} {_text(e.smtp_error)}",
                 answer=f"{e.smtp_code} {_text(e.smtp_error)}",
             ) from e
         except smtplib.SMTPException as e:
-            raise SmtpError("SMTP authentication failed.", detail=str(e)) from e
+            raise SmtpError(tr("SMTP authentication failed."), detail=str(e)) from e
         finally:
             try:
                 server.quit()

@@ -455,7 +455,7 @@ async def test_delete_a_user_and_everything_they_set_up(client, gateway, account
 
     confirm = await client.get(f"/admin/users/{gateway.bob}/delete")
     assert "Delete bob@example.test and everything they set up here?" in confirm.text
-    assert "1 connector(s) with 1 mailbox(es)" in confirm.text
+    assert "1 connector with 1 mailbox" in confirm.text
 
     # Not confirmed: nothing happens.
     await client.post(f"/admin/users/{gateway.bob}/delete", data={})
@@ -703,7 +703,7 @@ async def test_a_shorter_retention_asks_before_deleting(client, gateway):
     asked = await client.post("/admin/activity", data={"retention": "30d"})
     assert asked.status_code == 200
     assert "Keep calls for 30 days and delete the older ones?" in asked.text
-    assert "2 recorded call(s) will be deleted" in asked.text
+    assert "2 recorded calls will be deleted" in asked.text
     assert server.ACTIVITY.retention == "1y"  # nothing changed yet
     assert gateway.store.activity_retention() is None
 

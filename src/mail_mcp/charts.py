@@ -24,9 +24,41 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
 
+from mail_mcp.i18n import num, pct, tr, trn, weekdays
+
 
 def _esc(value: object) -> str:
     return escape(str(value), quote=True)
+
+
+# How a count reads with its unit, by unit; any other unit is written as given.
+_UNITS = {
+    "messages": lambda n: trn("{count} message", "{count} messages", n),
+    "calls": lambda n: trn("{count} call", "{count} calls", n),
+    "events": lambda n: trn("{count} event", "{count} events", n),
+    "hours": lambda n: trn("{count} hour", "{count} hours", n),
+    "files": lambda n: trn("{count} file", "{count} files", n),
+}
+# How many columns a chart has, by what a column is.
+_SPANS = {
+    "hour": lambda n: trn("{count} hour", "{count} hours", n),
+    "day": lambda n: trn("{count} day", "{count} days", n),
+    "week": lambda n: trn("{count} week", "{count} weeks", n),
+    "month": lambda n: trn("{count} month", "{count} months", n),
+    "year": lambda n: trn("{count} year", "{count} years", n),
+}
+
+
+def _count(value: int, unit: str) -> str:
+    """A count and its unit, in the language of the page: "3 messages"."""
+    words = _UNITS.get(unit)
+    return words(value) if words else f"{num(value)} {unit}"
+
+
+def _span(value: int, column: str) -> str:
+    """How many columns: "30 days"."""
+    words = _SPANS.get(column.lower())
+    return words(value) if words else num(value)
 
 
 def _pct(value: float, total: float) -> int:
@@ -85,7 +117,7 @@ def daily_activity_chart(
     *,
     title: str,
     unit: str = "day",
-    names: tuple[str, str] = ("Succeeded", "Failed or refused"),
+    names: tuple[str, str] | None = None,
     empty: str = "",
     sub: str = "",
     stacked: bool = True,
@@ -100,10 +132,10 @@ def daily_activity_chart(
     each column's tooltip, for a chart where they are not the point.
     """
     if not days or not any(day.total for day in days):
-        message = empty or "No call in this period."
+        message = empty or tr("No call in this period.")
         return (f'<figure class="chart">{_caption(title, sub)}'
                 f'<p class="panel-empty">{_esc(message)}</p></figure>')
-    ok_name, alert_name = names
+    ok_name, alert_name = names or (tr("Succeeded"), tr("Failed or refused"))
     unit_name = "calls"
 
     top = _nice_ceiling(max(day.total for day in days))
@@ -112,9 +144,9 @@ def daily_activity_chart(
 
     midpoint = top // 2
     scale = (
-        f"<span>{top}</span><span>{midpoint}</span><span>0</span>"
+        f"<span>{num(top)}</span><span>{num(midpoint)}</span><span>0</span>"
         if 0 < midpoint < top
-        else f"<span>{top}</span><span>0</span>"
+        else f"<span>{num(top)}</span><span>0</span>"
     )
 
     columns = []
@@ -140,16 +172,16 @@ def daily_activity_chart(
                 f'<span class="seg seg-ok v{share}{"" if day.failed else " capped"}"></span>'
             )
         value = (
-            f'<span class="col-value">{day.total:,}</span>'
+            f'<span class="col-value">{num(day.total)}</span>'
             if index == peak and day.total
             else ""
         )
         if stacked:
-            tip = (f"{_esc(day.full)}: {day.ok:,} {_esc(ok_name.lower())}, "
-                   f"{day.failed:,} {_esc(alert_name.lower())}")
+            tip = (f"{_esc(day.full)}: {num(day.ok)} {_esc(ok_name.lower())}, "
+                   f"{num(day.failed)} {_esc(alert_name.lower())}")
         else:
-            tip = f"{_esc(day.full)}: {day.total:,} {_esc(unit_name)}" + (
-                f", {day.failed:,} {_esc(alert_name.lower())}" if day.failed else "")
+            tip = f"{_esc(day.full)}: {_esc(_count(day.total, unit_name))}" + (
+                f", {num(day.failed)} {_esc(alert_name.lower())}" if day.failed else "")
         columns.append(
             f'<div class="slot" title="{tip}">'
             f'<span class="col v{column_height}">{value}{"".join(segments)}</span></div>'
@@ -161,19 +193,25 @@ def daily_activity_chart(
     )
     total_ok = sum(day.ok for day in days)
     total_failed = sum(day.failed for day in days)
+    span, peak_value, peak_when = _span(len(days), unit), num(days[peak].total), days[peak].full
     if not stacked:
-        total = total_ok + total_failed
+        label = tr("{title}: {total} over {span}, peaking at {peak} on {when}.", title=title,
+                   total=_count(total_ok + total_failed, unit_name), span=span,
+                   peak=peak_value, when=peak_when)
         return f"""
 <figure class="chart">
   {_caption(title, sub)}
-  <div class="plot" role="img" aria-label="{_esc(title)}: {total:,} {_esc(unit_name)} over
-    {len(days)} {_esc(unit)}s, peaking at {days[peak].total:,} on {_esc(days[peak].full)}.">
+  <div class="plot" role="img" aria-label="{_esc(label)}">
     <div class="scale" aria-hidden="true">{scale}</div>
     <div class="cols">{"".join(columns)}</div>
     <div class="axis" aria-hidden="true">{axis}</div>
   </div>
 </figure>"""
 
+    label = tr("{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.",
+               title=title, ok=f"{num(total_ok)} {ok_name.lower()}",
+               failed=f"{num(total_failed)} {alert_name.lower()}", span=span,
+               peak=peak_value, when=peak_when)
     return f"""
 <figure class="chart">
   {_caption(title, sub)}
@@ -181,9 +219,7 @@ def daily_activity_chart(
     <span><span class="key key-ok"></span>{_esc(ok_name)}</span>
     <span><span class="key key-alert"></span>{_esc(alert_name)}</span>
   </p>
-  <div class="plot" role="img" aria-label="{_esc(title)}: {total_ok:,} {_esc(ok_name.lower())}
-    and {total_failed:,} {_esc(alert_name.lower())} over {len(days)} {_esc(unit)}s, peaking at
-    {days[peak].total:,} on {_esc(days[peak].full)}.">
+  <div class="plot" role="img" aria-label="{_esc(label)}">
     <div class="scale" aria-hidden="true">{scale}</div>
     <div class="cols">{"".join(columns)}</div>
     <div class="axis" aria-hidden="true">{axis}</div>
@@ -210,10 +246,10 @@ def tool_usage_chart(
     top = max(count for _, count in counts)
     rows = "".join(
         f'<li class="rank{" with-mark" if marks else ""}"'
-        f' title="{_esc(name)}: {count:,} {_esc(unit)}">'
+        f' title="{_esc(name)}: {_esc(_count(count, unit))}">'
         + (f'<span class="rank-mark">{marks[index]}</span>' if marks else "")
         + f'<span class="rank-label">{_esc(name)}</span>'
-        f'<span class="rank-value">{count:,}'
+        f'<span class="rank-value">{num(count)}'
         + (f'<span class="rank-note">{_esc(notes[index])}</span>' if notes else "")
         + "</span>"
         f'<span class="rank-track" aria-hidden="true">'
@@ -284,32 +320,33 @@ def column_chart(
     label_every = label_every or max(1, len(points) // 8)
     midpoint = top // 2
     scale = (
-        f"<span>{top:,}</span><span>{midpoint:,}</span><span>0</span>"
+        f"<span>{num(top)}</span><span>{num(midpoint)}</span><span>0</span>"
         if 0 < midpoint < top
-        else f"<span>{top:,}</span><span>0</span>"
+        else f"<span>{num(top)}</span><span>0</span>"
     )
     columns = []
     for index, point in enumerate(points):
         value = (
-            f'<span class="col-value">{point.value:,}</span>' if index == peak else ""
+            f'<span class="col-value">{num(point.value)}</span>' if index == peak else ""
         )
         segment = (
             '<span class="seg seg-ok capped v100"></span>' if point.value else ""
         )
         columns.append(
-            f'<div class="slot" title="{_esc(point.full)}: {point.value:,} {_esc(unit)}">'
+            f'<div class="slot" title="{_esc(point.full)}: {_esc(_count(point.value, unit))}">'
             f'<span class="col v{_pct(point.value, top)}">{value}{segment}</span></div>'
         )
     axis = "".join(
         f'<span class="tick">{_esc(point.label) if index % label_every == 0 else ""}</span>'
         for index, point in enumerate(points)
     )
+    label = tr("{title}: {total} over {span}, the most in {when} with {peak}.", title=title,
+               total=_count(sum(p.value for p in points), unit), span=_span(len(points), column),
+               when=points[peak].full, peak=num(points[peak].value))
     return f"""
 <figure class="chart">
   {_caption(title, sub)}
-  <div class="plot" role="img" aria-label="{_esc(title)}: {sum(p.value for p in points):,}
-    {_esc(unit)} over {len(points)} {_esc(column.lower())}s, the most in
-    {_esc(points[peak].full)} with {points[peak].value:,}.">
+  <div class="plot" role="img" aria-label="{_esc(label)}">
     <div class="scale" aria-hidden="true">{scale}</div>
     <div class="cols">{"".join(columns)}</div>
     <div class="axis" aria-hidden="true">{axis}</div>
@@ -348,19 +385,22 @@ def line_chart(
     hits = "".join(
         f'<rect class="hit" x="{max(0.0, index * step - step / 2):.1f}" y="0" '
         f'width="{step:.1f}" height="{height:.0f}">'
-        f"<title>{_esc(point.full)}: {point.value:,} {_esc(unit)}</title></rect>"
+        f"<title>{_esc(point.full)}: {_esc(_count(point.value, unit))}</title></rect>"
         for index, point in enumerate(points)
     )
     middle = (low + high) // 2
     first, last = points[0], points[-1]
     change = last.value - first.value
+    label = tr("{title}: from {first} on {first_when} to {last} on {last_when}, {change}.",
+               title=title, first=num(first.value), first_when=first.full,
+               last=num(last.value), last_when=last.full,
+               change=("+" if change >= 0 else "\u2212") + _count(abs(change), unit))
     return f"""
 <figure class="chart">
   {_caption(title, sub)}
-  <div class="plot line-plot" role="img" aria-label="{_esc(title)}: from {first.value:,} on
-    {_esc(first.full)} to {last.value:,} on {_esc(last.full)}, {change:+,} {_esc(unit)}.">
+  <div class="plot line-plot" role="img" aria-label="{_esc(label)}">
     <div class="scale" aria-hidden="true">
-      <span>{high:,}</span><span>{middle:,}</span><span>{low:,}</span></div>
+      <span>{num(high)}</span><span>{num(middle)}</span><span>{num(low)}</span></div>
     <svg class="line-svg" viewBox="0 0 {width:.0f} {height:.0f}" preserveAspectRatio="none"
       aria-hidden="true">
       <polygon class="c-area" points="{area}"/>
@@ -372,9 +412,6 @@ def line_chart(
   </div>
   {f'<p class="chart-note">{_esc(note)}</p>' if note else ""}
 </figure>"""
-
-
-WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 def week_heatmap(
@@ -392,26 +429,29 @@ def week_heatmap(
         for hour in range(24)
     )
     body = []
-    for day, row in zip(WEEKDAYS, grid, strict=False):
+    days = weekdays()
+    for day, row in zip(days, grid, strict=False):
         cells = "".join(
             f'<td class="h{0 if not value else max(1, -(-5 * value // top))}" '
-            f'title="{day} {hour:02d}:00: {value:,} {_esc(unit)}">'
-            f'<span class="sr-only">{value:,}</span></td>'
+            f'title="{_esc(day)} {hour:02d}:00: {_esc(_count(value, unit))}">'
+            f'<span class="sr-only">{num(value)}</span></td>'
             for hour, value in enumerate(row)
         )
-        body.append(f'<tr><th scope="row">{day}</th>{cells}</tr>')
+        body.append(f'<tr><th scope="row">{_esc(day)}</th>{cells}</tr>')
     shades = "".join(f'<span class="h{level}"></span>' for level in range(1, 6))
     busiest_day, busiest_hour = max(
         ((d, h) for d in range(7) for h in range(24)), key=lambda dh: grid[dh[0]][dh[1]]
     )
+    busiest = tr("Busiest: {when}", when=f"{days[busiest_day]} {busiest_hour:02d}:00")
     return f"""
 <figure class="chart">
-  {_caption(title, sub or f"Hours in {zone}")}
-  <p class="legend"><span>Busiest: {WEEKDAYS[busiest_day]} {busiest_hour:02d}:00</span>
-    <span class="heat-key" aria-hidden="true">Fewer{shades}More</span></p>
+  {_caption(title, sub or tr("Hours in {zone}", zone=zone))}
+  <p class="legend"><span>{_esc(busiest)}</span>
+    <span class="heat-key" aria-hidden="true">{_esc(tr("Fewer"))}{shades}{_esc(tr("More"))}</span>
+  </p>
   <div class="table-wrap"><table class="heat">
-    <caption class="sr-only">{_esc(title)}, {_esc(unit)} by weekday and hour</caption>
-    <thead><tr><th scope="col"><span class="sr-only">Day</span></th>{head}</tr></thead>
+    <caption class="sr-only">{_esc(tr("{title}, by weekday and hour", title=title))}</caption>
+    <thead><tr><th scope="col"><span class="sr-only">{tr('Day')}</span></th>{head}</tr></thead>
     <tbody>{"".join(body)}</tbody>
   </table></div>
 </figure>"""
@@ -441,14 +481,14 @@ def theme_cloud(
     words = []
     for label, count in [*reversed(before), *after]:
         size = max(1, min(6, math.ceil(6 * math.sqrt(count / top))))
-        unit = "message" if count == 1 else "messages"
-        share = f", {count / total:.0%}" if total else ""
+        unit = _count(count, "messages")
+        share = f", {pct(count / total)}" if total else ""
         # The dots between the words of a name lighter than the words, so
         # that two names side by side read as two.
         name = ' <span class="sep">·</span> '.join(_esc(word) for word in label.split(" · "))
         words.append(
-            f'<li class="size{size}" title="{_esc(label)}: {count:,} {unit}{share}">{name}'
-            f'<span class="sr-only">: {count:,} {unit}</span></li>'
+            f'<li class="size{size}" title="{_esc(label)}: {_esc(unit)}{share}">{name}'
+            f'<span class="sr-only">: {_esc(unit)}</span></li>'
         )
     return f"""
 <figure class="chart">

@@ -37,6 +37,7 @@ from mail_mcp.events import (
     parse_events,
     zone,
 )
+from mail_mcp.i18n import tr
 from mail_mcp.tasks import TaskRecord, master_task, parse_tasks, sort_key
 
 logger = logging.getLogger("mail-mcp.caldav")
@@ -200,7 +201,7 @@ class CalDavClient:
         self._entry_point = account.entry_point()
         if not self._entry_point:
             raise CalDavError(
-                f"No CalDAV server is known for {account.address}. Set the URL."
+                tr("No CalDAV server is known for {address}. Set the URL.", address=account.address)
             )
         self._client = httpx.AsyncClient(
             auth=httpx.BasicAuth(account.username, account.secret),
@@ -265,7 +266,7 @@ class CalDavClient:
             raise CalDavError(str(e)) from e
         except httpx.HTTPError as e:
             raise CalDavError(
-                f"Cannot reach the CalDAV server at {url}.", detail=str(e)
+                tr("Cannot reach the CalDAV server at {url}.", url=url), detail=str(e)
             ) from e
 
         if writes and 300 <= response.status_code < 400:
@@ -279,7 +280,7 @@ class CalDavClient:
 
         if response.status_code == 401 or (response.status_code == 403 and not writes):
             raise CalDavError(
-                f"CalDAV login rejected for {self.account.address}.",
+                tr("CalDAV login rejected for {address}.", address=self.account.address),
                 detail="Apple iCloud needs an app-specific password, not your "
                 "Apple ID password.",
                 status=response.status_code,
@@ -326,7 +327,7 @@ class CalDavClient:
             return ET.fromstring(response.content)
         except ET.ParseError as e:
             raise CalDavError(
-                "The CalDAV server sent a reply I could not parse.", detail=str(e)
+                tr("The CalDAV server sent a reply I could not parse."), detail=str(e)
             ) from e
 
     # --- discovery -----------------------------------------------------------
@@ -353,7 +354,7 @@ class CalDavClient:
         if last_error is not None:
             raise last_error
         raise CalDavError(
-            "The server did not say which principal this login belongs to.",
+            tr("The server did not say which principal this login belongs to."),
             detail="It may not be a CalDAV server, or the URL may point elsewhere.",
         )
 
@@ -371,7 +372,7 @@ class CalDavClient:
         )
         node = self._tree(response).find(".//c:calendar-home-set/d:href", NS)
         if node is None or not node.text:
-            raise CalDavError("The server exposed no calendar home for this account.")
+            raise CalDavError(tr("The server exposed no calendar home for this account."))
         self._home = self.absolute(node.text.strip())
         self.account.discovered_home = self._home
         logger.info("CalDAV home for %s: %s", self.account.address, self._home)

@@ -55,6 +55,21 @@ APP_CSS = """
      the lightness band, CVD separation 27.4 (protan), over 3:1. */
   --chart-1: #5b47e0; --chart-alert: #e0453a;
 }
+/* Atkinson has no Vietnamese letters (ạ, ộ, ữ...): on a Vietnamese page one
+   word would mix two typefaces, so the system's own takes the whole text.
+   Japanese keeps Atkinson for Latin letters and digits, then the system's
+   Japanese face. */
+:root:lang(vi) {
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono", monospace;
+}
+:root:lang(ja) {
+  --font: "Atkinson Hyperlegible Next", "Hiragino Sans", "Hiragino Kaku Gothic ProN",
+    "Yu Gothic UI", Meiryo, "Noto Sans JP", system-ui, sans-serif;
+}
+/* A setting that is one choice and its button, side by side. */
+.inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.inline-form select { width: auto; min-width: 14rem; max-width: 100%; }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0b0e1a; --surface: #151a2e; --surface-2: #1b2138; --surface-3: #232a45;
@@ -708,6 +723,7 @@ tbody:first-of-type tr.day th { padding-top: var(--s2); }
 .row-title { font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-title code { background: none; border: 0; padding: 0; font-size: .92em; }
 .row-sub { font-size: var(--t-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-sub.wrap { white-space: normal; }
 .row-end { display: flex; align-items: center; gap: var(--s3); flex: none; color: var(--ink-3); font-size: var(--t-sm); }
 .rows a.row-title:hover { color: var(--accent); }
 .empty {
@@ -1509,6 +1525,19 @@ APP_JS = """
 // --- helpers ---------------------------------------------------------------
 function $(id) { return document.getElementById(id); }
 
+// The texts of this script in the language of the page (the page writes them
+// in the data-i18n attribute of the document; none in English), and the
+// language the dates follow.
+const I18N = (function () {
+  try { return JSON.parse(document.documentElement.dataset.i18n || '{}'); } catch (e) { return {}; }
+})();
+const PAGE_LANG = document.documentElement.lang || undefined;
+function T(text, values) {
+  let out = I18N[text] || text;
+  for (const key in values || {}) out = out.split('{' + key + '}').join(values[key]);
+  return out;
+}
+
 function setStatus(id, message, kind) {
   const node = $(id);
   if (!node) return;
@@ -1565,21 +1594,20 @@ function fields(names) {
 // --- passkeys --------------------------------------------------------------
 function passkeySupport() {
   if (!window.isSecureContext) {
-    return 'Passkeys need a secure page. Open this over https, or on ' +
-           'http://localhost while you are setting it up.';
+    return T('Passkeys need a secure page. Open this over https, or on http://localhost while you are setting it up.');
   }
   if (!window.PublicKeyCredential || !navigator.credentials) {
-    return 'This browser has no passkey support. Try Safari, Chrome, Edge or Firefox.';
+    return T('This browser has no passkey support. Try Safari, Chrome, Edge or Firefox.');
   }
   return '';
 }
 
 function passkeyError(error) {
   const name = error && error.name;
-  if (name === 'NotAllowedError') return 'That was cancelled, or it timed out. Try again.';
-  if (name === 'InvalidStateError') return 'This device already has a passkey for this account. Sign in instead.';
-  if (name === 'SecurityError') return 'The page address does not match the passkey. Open the gateway on its usual https address.';
-  return (error && error.message) || 'Something went wrong.';
+  if (name === 'NotAllowedError') return T('That was cancelled, or it timed out. Try again.');
+  if (name === 'InvalidStateError') return T('This device already has a passkey for this account. Sign in instead.');
+  if (name === 'SecurityError') return T('The page address does not match the passkey. Open the gateway on its usual https address.');
+  return (error && error.message) || T('Something went wrong.');
 }
 
 async function doRegister(button) {
@@ -1588,9 +1616,9 @@ async function doRegister(button) {
   const email = ($('email') || {}).value;
   const code = ($('code') || {}).value;
   const invite = ($('invite') || {}).value || '';
-  if (!email || !email.trim()) { setStatus('err', 'Enter your email address.', 'error'); return; }
+  if (!email || !email.trim()) { setStatus('err', T('Enter your email address.'), 'error'); return; }
   setStatus('err', '');
-  const restore = busy(button, 'Waiting for your passkey');
+  const restore = busy(button, T('Waiting for your passkey'));
   try {
     const options = await postJSON('/webauthn/register/begin',
       { email: email.trim(), code: code ? code.trim() : '', invite: invite });
@@ -1640,7 +1668,7 @@ async function doLogin(button) {
   const unsupported = passkeySupport();
   if (unsupported) { setStatus('err', unsupported, 'error'); return; }
   setStatus('err', '');
-  const restore = busy(button, 'Waiting for your passkey');
+  const restore = busy(button, T('Waiting for your passkey'));
   try {
     await passkeyAssertion('/webauthn/login/begin', '/webauthn/login/complete');
     location.href = '/';
@@ -1654,7 +1682,7 @@ async function revealSecret(button) {
   const unsupported = passkeySupport();
   if (unsupported) { setStatus('copy-status', unsupported, 'error'); return; }
   setStatus('copy-status', '');
-  const restore = busy(button, 'Waiting for your passkey');
+  const restore = busy(button, T('Waiting for your passkey'));
   try {
     await passkeyAssertion('/webauthn/reauth/begin', '/webauthn/reauth/complete');
     location.reload();
@@ -1674,15 +1702,15 @@ const MAILBOX_FIELDS = ['address', 'secret', 'imap_host', 'imap_port', 'imap_sec
 async function detectSettings(button) {
   const address = ($('address') || {}).value;
   if (!address || !address.trim()) {
-    setStatus('probe', 'Enter the address first.', 'error');
+    setStatus('probe', T('Enter the address first.'), 'error');
     return;
   }
-  const restore = busy(button, 'Looking up');
-  setStatus('probe', 'Looking up this provider...', 'busy');
+  const restore = busy(button, T('Looking up'));
+  setStatus('probe', T('Looking up this provider...'), 'busy');
   try {
     const found = await postJSON('/discover', { address: address.trim() });
     if (!found.found) {
-      setStatus('probe', 'No published settings for this domain. Fill the servers in by hand.', 'error');
+      setStatus('probe', T('No published settings for this domain. Fill the servers in by hand.'), 'error');
       return;
     }
     const settings = found.settings;
@@ -1690,8 +1718,8 @@ async function detectSettings(button) {
       imap_security: settings.imap_security, smtp_host: settings.smtp_host,
       smtp_port: settings.smtp_port, smtp_security: settings.smtp_security };
     for (const key in assign) { const node = $(key); if (node && assign[key] != null) node.value = assign[key]; }
-    const where = settings.provider_name ? (settings.provider_name + ' settings') : 'Settings';
-    setStatus('probe', where + ' filled in (source: ' + settings.source + '). Now enter the password.', 'ok');
+    const source = settings.provider_name ? (settings.provider_name + ', ' + settings.source) : settings.source;
+    setStatus('probe', T('Settings filled in ({source}). Now enter the password.', { source: source }), 'ok');
     const note = $('provider_note');
     if (note) {
       const notes = (settings.notes || []).join(' ');
@@ -1706,8 +1734,8 @@ async function detectSettings(button) {
 }
 
 async function testMailbox(button) {
-  const restore = busy(button, 'Testing');
-  setStatus('probe', 'Connecting to IMAP and SMTP. This can take up to a minute.', 'busy');
+  const restore = busy(button, T('Testing'));
+  setStatus('probe', T('Connecting to IMAP and SMTP. This can take up to a minute.'), 'busy');
   try {
     const result = await postJSON('/test', fields(MAILBOX_FIELDS));
     setStatus('probe', result.message, result.ok ? 'ok' : 'error');
@@ -1725,7 +1753,7 @@ function onAuthChange() {
   const panel = $('oauth_fields');
   if (panel) panel.hidden = !oauth;
   const label = $('secret_label_text');
-  if (label) label.textContent = oauth ? 'OAuth refresh token' : 'Password or app password';
+  if (label) label.textContent = oauth ? T('OAuth refresh token') : T('Password or app password');
 }
 
 // --- calendar form ---------------------------------------------------------
@@ -1743,7 +1771,7 @@ function fillPicker(id, items, blank) {
   for (const item of items) {
     const option = document.createElement('option');
     option.value = item.name;
-    option.textContent = item.name + (item.read_only ? ' (read-only on the server)' : '');
+    option.textContent = item.read_only ? T('{name} (read-only on the server)', { name: item.name }) : item.name;
     picker.appendChild(option);
   }
   picker.hidden = false;
@@ -1752,8 +1780,8 @@ function fillPicker(id, items, blank) {
 }
 
 async function testCalendar(button) {
-  const restore = busy(button, 'Testing');
-  setStatus('probe', 'Connecting to the CalDAV server...', 'busy');
+  const restore = busy(button, T('Testing'));
+  setStatus('probe', T('Connecting to the CalDAV server...'), 'busy');
   try {
     const payload = fields(CALENDAR_FIELDS);
     const link = $('password_from');
@@ -1761,8 +1789,8 @@ async function testCalendar(button) {
     const result = await postJSON('/test-calendar', payload);
     setStatus('probe', result.message, result.ok ? 'ok' : 'error');
     if (result.ok) {
-      fillPicker('default_calendar_pick', result.calendars, '(first calendar)');
-      fillPicker('default_task_list_pick', result.task_lists, '(first task list)');
+      fillPicker('default_calendar_pick', result.calendars, T('(first calendar)'));
+      fillPicker('default_task_list_pick', result.task_lists, T('(first task list)'));
     }
   } catch (error) {
     setStatus('probe', error.message, 'error');
@@ -1774,8 +1802,8 @@ async function testCalendar(button) {
 const CONTACTS_FIELDS = ['address', 'secret', 'url', 'username', 'connection_id', 'contacts_id'];
 
 async function testContacts(button) {
-  const restore = busy(button, 'Testing');
-  setStatus('probe', 'Connecting to the CardDAV server...', 'busy');
+  const restore = busy(button, T('Testing'));
+  setStatus('probe', T('Connecting to the CardDAV server...'), 'busy');
   try {
     const payload = fields(CONTACTS_FIELDS);
     const link = $('password_from');
@@ -1804,11 +1832,11 @@ async function copyValue(button) {
       document.body.appendChild(area); area.select();
       document.execCommand('copy'); document.body.removeChild(area);
     }
-    setStatus('copy-status', 'Copied.', 'ok');
+    setStatus('copy-status', T('Copied.'), 'ok');
     button.classList.add('copied');
     setTimeout(() => button.classList.remove('copied'), 1600);
   } catch (error) {
-    setStatus('copy-status', 'Could not copy. Select the text and copy it by hand.', 'error');
+    setStatus('copy-status', T('Could not copy. Select the text and copy it by hand.'), 'error');
   }
 }
 
@@ -1824,13 +1852,13 @@ function localiseTimestamps(root) {
     if (part === 'day') {
       cell.textContent = String(moment.getDate()).padStart(2, '0');
     } else if (part === 'month') {
-      cell.textContent = moment.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+      cell.textContent = moment.toLocaleDateString(PAGE_LANG, { month: 'short', year: 'numeric' });
     } else if (part === 'date') {
-      cell.textContent = moment.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+      cell.textContent = moment.toLocaleDateString(PAGE_LANG, { day: 'numeric', month: 'long', year: 'numeric' });
     } else if (part === 'time') {
-      cell.textContent = moment.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      cell.textContent = moment.toLocaleTimeString(PAGE_LANG, { hour: '2-digit', minute: '2-digit' });
     } else {
-      cell.textContent = moment.toLocaleString();
+      cell.textContent = moment.toLocaleString(PAGE_LANG);
     }
   }
 }
@@ -1850,7 +1878,7 @@ function regroup(list) {
     const ms = cell ? Number(cell.getAttribute('data-ts')) * 1000 : NaN;
     if (Number.isNaN(ms)) continue;
     const moment = new Date(ms);
-    const day = moment.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const day = moment.toLocaleDateString(PAGE_LANG, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     if (day !== last) {
       const head = document.createElement('li');
       head.className = 'day-head';
@@ -1860,8 +1888,8 @@ function regroup(list) {
     }
     if (!cell.hasAttribute('data-local')) {
       cell.setAttribute('data-local', '');
-      cell.textContent = moment.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-      cell.title = moment.toLocaleString();
+      cell.textContent = moment.toLocaleTimeString(PAGE_LANG, { hour: '2-digit', minute: '2-digit' });
+      cell.title = moment.toLocaleString(PAGE_LANG);
     }
   }
 }
@@ -1978,7 +2006,7 @@ function liveLog() {
       cursor = data.cursor;
       more.hidden = !data.more;
       const text = empty.querySelector('span');
-      if (text) text.textContent = query().toString() ? 'No call matches these filters.' : 'No call yet.';
+      if (text) text.textContent = query().toString() ? T('No call matches these filters.') : T('No call yet.');
       localiseTimestamps(list);
       regroup(list);
       showEmpty();
