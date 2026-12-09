@@ -199,8 +199,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: var(--s5) 0; }
 .hue6 { background: #b45309; } .hue7 { background: #be185d; }
 
 /* ---------------------------------------------------------------- shell */
-/* A rail of icons on the inset-inline-start: the product, the sections, then whoever is
-   signed in and their menu. A section's name shows beside its icon on hover
+/* A rail of icons on the starting side (left, right in Arabic): the product,
+   the sections, then whoever is signed in and their menu. A section's name shows beside its icon on hover
    or focus. On a phone the rail becomes a top bar, and the sections move to
    a tab bar at the bottom, where a thumb reaches them. */
 .app { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: 100vh; }
