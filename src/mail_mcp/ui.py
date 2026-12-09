@@ -1140,7 +1140,7 @@ def home_page(
 
     # --- what needs doing
     attention = []
-    for connection, label, kind, hint in troubled:
+    for connection, _label, kind, hint in troubled:
         target = f"/connections/{connection['connection_id']}"
         attention.append(
             f'<li>{_ico("triangle-alert" if kind == "attn" else "circle-x", _TONES.get(kind, "warn"), "sm")}'
@@ -1295,15 +1295,13 @@ def themes_page(email: str, text: str, *, custom: bool, notice: str = "") -> str
         else ""
     )
     body = f"""
-{_header("Themes", trail=[("Home", "/")])}
+{_header("Themes", _chip(f"{count} / {themes.MAX_LISTED}", "tag", title="Themes listed, and the most allowed"), trail=[("Home", "/")], name="tag")}
 {_notice(notice, "ok")}
 <form method="post" action="/themes">
   <div class="sheet">
-    <label class="field" for="themes">One theme a line<span class="hint">Name : words that
-      describe it. The groups that fit none get a name of their own.</span>
+    <label class="field" for="themes">{_named("One theme a line", "Name : words that describe it. The groups that fit none get a name of their own.")}
       <textarea id="themes" name="themes" rows="22" spellcheck="false">{esc(text)}</textarea>
     </label>
-    <p class="muted small-text">{_plural(count, "theme")}, {themes.MAX_LISTED} at most.</p>
   </div>
   <div class="form-foot">
     <div class="actions">
