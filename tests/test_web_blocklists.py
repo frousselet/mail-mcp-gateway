@@ -220,7 +220,7 @@ async def test_a_running_scan_refreshes_its_part_of_the_page():
     view = {"connection_id": "con_1", "account_id": "box_1", "now": 100.0,
             "blocklists": ["openphish"],
             "scan": {"running": True, "started_at": 90.0, "finished_at": 0.0, "total": 400,
-                     "done": 150, "left_out": 0, "error": "", "problem": "", "moved": 0,
+                     "done": 150, "error": "", "problem": "", "moved": 0,
                      "found": []}}
     html = ui.scan_panel(view)
     assert 'data-refresh="/mailboxes/blocklists/scan?connection_id=con_1&amp;account_id=box_1"' in html

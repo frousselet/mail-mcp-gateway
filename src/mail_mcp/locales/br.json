@@ -1440,12 +1440,6 @@
  "Scanning": "O tielfennañ",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "Ar rolloù a wir ar postel nevez pa zegouezh. Dielfennit ar voest degemer evit kavout ar pezh a zo enni dija: netra ne fiñv keit ha ma n'ho peus ket dibabet.",
  "The scan stopped: {error}": "Paouezet eo an dielfennadur: {error}",
- "The {count} oldest message was left out.": {
-  "one": "N'eo ket bet lennet an {count} kemennadenn koshañ.",
-  "two": "N'eo ket bet lennet an {count} kemennadenn koshañ.",
-  "few": "N'eo ket bet lennet an {count} kemennadenn koshañ.",
-  "other": "N'eo ket bet lennet an {count} kemennadenn koshañ."
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "one": "{count} kemennadenn paket. Diziuzit ar re da virout, ha dilec'hit ar re all da Lastez.",
   "two": "{count} kemennadenn paket. Diziuzit ar re da virout, ha dilec'hit ar re all da Lastez.",

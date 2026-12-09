@@ -59,7 +59,6 @@ NO_IDLE_RETRY = 6 * 3600  # how long a server without IDLE is polled before aski
 BACKOFF = (30, 60, 120, 300, 900)
 PREVIEW = 20
 UID_MAX = 4294967295
-SCAN_LIMIT = 20000  # the newest messages of the inbox a scan reads
 
 
 @dataclass
@@ -101,7 +100,6 @@ class Scan:
     lists: tuple[str, ...]
     total: int = 0  # messages to read
     done: int = 0  # messages read
-    left_out: int = 0  # older messages past SCAN_LIMIT, not read
     finished_at: float = 0.0
     error: str = ""
     validity: int = 0
@@ -643,9 +641,8 @@ class Watcher:
                 return
             client = self._client_factory(account)
             scan.validity, uids = await client.folder_uids("INBOX")
-            newest = sorted(uids, reverse=True)
-            picked = newest[:SCAN_LIMIT]
-            scan.total, scan.left_out = len(picked), len(newest) - len(picked)
+            picked = sorted(uids, reverse=True)  # the whole inbox, newest first
+            scan.total = len(picked)
             links = any(listbook.BY_KEY[key].links for key in scan.lists)
             for start in range(0, len(picked), BATCH):
                 batch = picked[start : start + BATCH]

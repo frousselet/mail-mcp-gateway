@@ -1257,9 +1257,6 @@
  "Scanning": "Đang quét",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "Danh sách kiểm tra thư mới khi đến. Hãy quét Hộp thư đến để tìm những thư đã có sẵn: không có gì bị chuyển cho đến khi bạn chọn.",
  "The scan stopped: {error}": "Lần quét đã dừng: {error}",
- "The {count} oldest message was left out.": {
-  "other": "{count} thư cũ nhất không được đọc."
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "other": "Phát hiện {count} thư. Bỏ chọn những thư cần giữ, rồi chuyển các thư còn lại vào Thư rác."
  },

@@ -1318,10 +1318,6 @@
  "Scanning": "Analisando",
  "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "As listas verificam os novos e-mails ao chegarem. Analise a caixa de entrada para encontrar o que já está lá: nada é movido até você escolher.",
  "The scan stopped: {error}": "A análise parou: {error}",
- "The {count} oldest message was left out.": {
-  "one": "A mensagem mais antiga não foi lida.",
-  "other": "As {count} mensagens mais antigas não foram lidas."
- },
  "{count} message caught. Untick those to keep, then move the others to Junk.": {
   "one": "{count} mensagem pega. Desmarque as que quer manter e mova as outras para Spam.",
   "other": "{count} mensagens pegas. Desmarque as que quer manter e mova as outras para Spam."
