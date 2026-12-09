@@ -1208,5 +1208,37 @@
  "{count} message in the last year": {
   "other": "{count} thư trong năm qua"
  },
- "{day}: {count}": "{day}: {count}"
+ "{day}: {count}": "{day}: {count}",
+ "Unknown blocklist: {name}.": "Danh sách chặn không xác định: {name}.",
+ "What a blocklist does must be one of {choices}.": "Hành động của danh sách chặn phải là một trong các lựa chọn sau: {choices}.",
+ "At most {count} domains can be exempted.": "Chỉ được miễn tối đa {count} tên miền.",
+ "Not a domain: {names}.": "Không phải tên miền: {names}.",
+ "Domains used for phishing and still active, checked by the project.": "Tên miền dùng để lừa đảo và vẫn còn hoạt động, được dự án kiểm tra.",
+ "Free for non-commercial use": "Miễn phí cho mục đích phi thương mại",
+ "Phishing links found in the last days, updated every 12 hours.": "Liên kết lừa đảo tìm thấy trong những ngày gần đây, cập nhật mỗi 12 giờ.",
+ "Throwaway address services: checked against the sender only.": "Dịch vụ địa chỉ dùng một lần: chỉ kiểm tra người gửi.",
+ "Downloaded once a mailbox turns it on, then every day.": "Tải xuống khi một hộp thư bật nó, sau đó mỗi ngày.",
+ "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "Các danh sách lừa đảo cũng gắn cho thư từ khóa {keyword}. Quy tắc của bạn thấy danh sách nào đã phát hiện thư trong tiêu đề {header}, ví dụ {example}.",
+ "the server refused the keywords": "máy chủ đã từ chối các từ khóa",
+ "Move it to Junk": "Chuyển vào Thư rác",
+ "Leave it in the inbox for my rules": "Để lại trong Hộp thư đến cho quy tắc của tôi",
+ "Download failed: {error}.": "Tải xuống thất bại: {error}.",
+ "{count} entry, downloaded {age}.": {
+  "other": "{count} mục. Tải xuống lần cuối {age}."
+ },
+ "Licence: {licence}": "Giấy phép: {licence}",
+ "Turn on <strong>Apply rules in the gateway</strong> in the mailbox settings for your rules to see it.": "Bật <strong>Áp dụng quy tắc trong cổng</strong> trong cài đặt hộp thư để quy tắc của bạn thấy được.",
+ "Caught lately": "Phát hiện gần đây",
+ "Blocklists": "Danh sách chặn",
+ "Read only: the lists cannot move or mark the mail of this mailbox. Choose another access in the mailbox settings to use them.": "Chỉ đọc: danh sách không thể chuyển hay đánh dấu thư của hộp thư này. Hãy chọn kiểu truy cập khác trong cài đặt hộp thư để dùng chúng.",
+ "Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.": "Mỗi thư mới trong Hộp thư đến được kiểm tra khi đến: tên miền của người gửi và tên miền của các liên kết. Một tên miền trong danh sách bao gồm cả các tên miền con.",
+ "Nothing caught since the gateway started.": "Chưa phát hiện gì từ khi cổng khởi động.",
+ "on {list} ({domains})": "có trong {list} ({domains})",
+ "The last copy stays in use.": "Bản sao gần nhất vẫn được dùng.",
+ "When a message is on a list": "Khi một thư có trong danh sách",
+ "Never catch these domains": "Không bao giờ chặn các tên miền này",
+ "One a line. A domain covers its subdomains.": "Mỗi dòng một tên miền. Một tên miền bao gồm cả tên miền con.",
+ "Blocklists saved. They check mail that arrives from now on.": "Đã lưu danh sách chặn. Danh sách kiểm tra thư đến từ bây giờ.",
+ "The lists cannot act on a read-only mailbox: they move and mark mail.": "Danh sách không thể tác động lên hộp thư chỉ đọc: chúng chuyển và đánh dấu thư.",
+ "{before}; {after}": "{before}; {after}"
 }

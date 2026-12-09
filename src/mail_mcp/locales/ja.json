@@ -1208,5 +1208,37 @@
  "{count} message in the last year": {
   "other": "過去1年間に {count} 通"
  },
- "{day}: {count}": "{day}：{count}"
+ "{day}: {count}": "{day}：{count}",
+ "Unknown blocklist: {name}.": "不明なブロックリスト：{name}。",
+ "What a blocklist does must be one of {choices}.": "ブロックリストの動作は次のいずれかにしてください：{choices}。",
+ "At most {count} domains can be exempted.": "除外できるドメインは最大 {count} 件です。",
+ "Not a domain: {names}.": "ドメインではありません：{names}。",
+ "Domains used for phishing and still active, checked by the project.": "フィッシングに使われ、まだ有効なドメイン。プロジェクトが確認しています。",
+ "Free for non-commercial use": "非商用に限り無料",
+ "Phishing links found in the last days, updated every 12 hours.": "ここ数日に見つかったフィッシングリンク。12 時間ごとに更新。",
+ "Throwaway address services: checked against the sender only.": "使い捨てアドレスのサービス。差出人だけを照合します。",
+ "Downloaded once a mailbox turns it on, then every day.": "メールボックスで有効にした時点でダウンロードし、その後は毎日更新します。",
+ "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "フィッシングのリストはメッセージに {keyword} キーワードも付けます。どのリストで見つかったかは、ルールからヘッダー {header} で確認できます。例：{example}。",
+ "the server refused the keywords": "サーバーがキーワードを拒否しました",
+ "Move it to Junk": "迷惑メールに移動",
+ "Leave it in the inbox for my rules": "ルールのために受信トレイに残す",
+ "Download failed: {error}.": "ダウンロードに失敗しました：{error}。",
+ "{count} entry, downloaded {age}.": {
+  "other": "{count} 件。最終ダウンロード {age}。"
+ },
+ "Licence: {licence}": "ライセンス：{licence}",
+ "Turn on <strong>Apply rules in the gateway</strong> in the mailbox settings for your rules to see it.": "ルールで確認するには、メールボックスの設定で<strong>ゲートウェイでルールを適用</strong>をオンにしてください。",
+ "Caught lately": "最近見つかったもの",
+ "Blocklists": "ブロックリスト",
+ "Read only: the lists cannot move or mark the mail of this mailbox. Choose another access in the mailbox settings to use them.": "読み取り専用：このメールボックスのメールはリストで移動もマークもできません。使うにはメールボックスの設定で別のアクセスを選んでください。",
+ "Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.": "受信トレイの新着メッセージは届いた時点で照合されます。対象は差出人のドメインとリンク先のドメインです。リストにあるドメインはそのサブドメインも対象になります。",
+ "Nothing caught since the gateway started.": "ゲートウェイの起動以来、見つかったものはありません。",
+ "on {list} ({domains})": "{list} に掲載 ({domains})",
+ "The last copy stays in use.": "最後のコピーを引き続き使います。",
+ "When a message is on a list": "メッセージがリストに載っているとき",
+ "Never catch these domains": "これらのドメインは対象外",
+ "One a line. A domain covers its subdomains.": "1 行に 1 つ。ドメインはそのサブドメインも含みます。",
+ "Blocklists saved. They check mail that arrives from now on.": "ブロックリストを保存しました。今後届くメールを照合します。",
+ "The lists cannot act on a read-only mailbox: they move and mark mail.": "読み取り専用のメールボックスではリストは動作できません。リストはメールを移動し、マークするためです。",
+ "{before}; {after}": "{before}、{after}"
 }

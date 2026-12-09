@@ -1066,6 +1066,7 @@ pre.script code {
   font-size: var(--t-sm); color: var(--ink); overflow-wrap: anywhere;
 }
 .field textarea { resize: vertical; min-height: 10rem; line-height: var(--lh); tab-size: 4; }
+.field textarea.short { min-height: 0; }
 .rules-list { margin-top: var(--s6); }
 .rules-form .actions { margin-top: var(--s3); }
 .rules-help { margin: var(--s4) 0; }

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hmac
 import json as jsonlib
 import logging
@@ -81,6 +82,7 @@ from mail_mcp import (
     activity,
     admin,
     assets,
+    blocklists,
     calstats,
     discovery,
     growth,
@@ -1705,7 +1707,11 @@ async def mailbox_filters(request: Request) -> Response:
     ) else ""
     script_notice = tr("Saved {name} on the server.",
                        name=request.query_params.get("name", "")) if saved == "script" else ""
-    view = await _filters_view(connection, box, rules_notice=notice, script_notice=script_notice)
+    lists_notice = tr("Blocklists saved. They check mail that arrives from now on.") if (
+        saved == "blocklists"
+    ) else ""
+    view = await _filters_view(connection, box, rules_notice=notice, script_notice=script_notice,
+                               lists_notice=lists_notice)
     _open_sheet(view, "rules", view["rules"])
     return HTMLResponse(ui.mailbox_filters_page(_email_of(uid), view))
 
@@ -1756,6 +1762,10 @@ async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict
         "rules": box.rules,
         "read_only": box.read_only,
         "watch": _watch_view(box),
+        "blocklists": list(box.blocklists),
+        "blocklist_action": box.blocklist_action,
+        "blocklist_allow": list(box.blocklist_allow),
+        "lists": _lists_view(),
         "enabled": box.sieve,
         "server": f"{box.sieve_host or box.imap_host}:{box.sieve_port}",
         "scripts": [],
@@ -1775,18 +1785,35 @@ async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict
     return view
 
 
+def _lists_view() -> list[dict[str, Any]]:
+    """The blocklists the gateway offers, and where each stands."""
+    keeper = server.BLOCKLISTS
+    out = []
+    for source in blocklists.SOURCES:
+        state = keeper.state(source.key) if keeper is not None else blocklists.ListState()
+        out.append({
+            "key": source.key,
+            "name": source.name,
+            "home": source.home,
+            "licence": source.licence,
+            "what": source.what,
+            "phishing": source.phishing,
+            "count": state.count,
+            "fetched_at": state.fetched_at,
+            "error": state.error,
+        })
+    return out
+
+
 def _watch_view(box: MailAccount) -> dict[str, Any]:
     """How the gateway's watch of a mailbox goes, for its Filters page."""
     watcher = server.WATCHER
     state = watcher.state(box.account_id) if watcher is not None else None
     if state is None:
         return {}
-    return {
-        "mode": state.mode,
-        "poll_seconds": state.pace or watcher.poll_seconds,
-        "checked_at": state.checked_at,
-        "problem": state.problem,
-        "recent": [
+
+    def rows(actions) -> list[dict[str, Any]]:
+        return [
             {
                 "at": action.at,
                 "from": action.sender,
@@ -1794,9 +1821,77 @@ def _watch_view(box: MailAccount) -> dict[str, Any]:
                 "did": action.did,
                 "problem": action.problem,
             }
-            for action in state.recent
-        ],
+            for action in actions
+        ]
+
+    return {
+        "mode": state.mode,
+        "poll_seconds": state.pace or watcher.poll_seconds,
+        "checked_at": state.checked_at,
+        "problem": state.problem,
+        "recent": rows(state.recent),
+        "caught": rows(state.caught),
     }
+
+
+@mcp.custom_route("/mailboxes/blocklists", methods=["POST"])
+async def mailbox_blocklists(request: Request) -> Response:
+    """Choose the blocklists a mailbox's new mail is checked against."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection, box = _owned_mailbox(
+        uid, str(form.get("connection_id", "")), str(form.get("account_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    if box is None:
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
+    chosen = {str(value) for value in form.getlist("list")}
+    keys = [source.key for source in blocklists.SOURCES if source.key in chosen]
+    action = str(form.get("action", "junk"))
+    allow = []
+    for line in str(form.get("allow", "") or "").replace(",", "\n").splitlines():
+        name = line.strip().lstrip("@*.").strip()
+        if "://" in name:  # a link pasted whole: its host
+            name = urlparse(name).hostname or name
+        if name:
+            allow.append(blocklists.host_of(name) or name)
+    allow = list(dict.fromkeys(allow))
+    candidate = dataclasses.replace(
+        box, blocklists=keys, blocklist_action=action, blocklist_allow=allow
+    )
+    problem = ""
+    if box.read_only and keys:
+        problem = tr("The lists cannot act on a read-only mailbox: they move and mark mail.")
+    else:
+        try:
+            candidate.validate()
+        except AccountConfigError as e:
+            problem = str(e)
+    if problem:
+        view = await _filters_view(connection, box, lists_error=problem)
+        view.update(blocklists=keys, blocklist_action=action, blocklist_allow=allow)
+        _open_sheet(view, "rules", view["rules"])
+        return HTMLResponse(ui.mailbox_filters_page(_email_of(uid), view), status_code=400)
+    saved = await _store().set_blocklists(
+        connection.connection_id, box.account_id, keys, action, allow, owner_id=uid
+    )
+    if not saved:
+        return await _dashboard(request, error=tr("That mailbox is no longer there."))
+    logger.info("User %s chose the blocklists of %s: %s", uid, box.address, ", ".join(keys))
+    if server.WATCHER is not None:
+        server.WATCHER.reconcile()
+    if server.BLOCKLISTS is not None and keys:
+        server.BLOCKLISTS.nudge(keys)
+    return RedirectResponse(
+        f"/mailboxes/filters?connection_id={connection.connection_id}"
+        f"&account_id={box.account_id}&saved=blocklists#blocklists",
+        status_code=303,
+    )
 
 
 @mcp.custom_route("/mailboxes/rules", methods=["POST"])
@@ -2087,6 +2182,9 @@ async def mailbox_update(request: Request) -> Response:
     account = _account_from_form(form)
     account.account_id = box.account_id
     account.rules = box.rules  # written on the Filters page, not in this form
+    account.blocklists = list(box.blocklists)  # chosen on the Filters page too
+    account.blocklist_action = box.blocklist_action
+    account.blocklist_allow = list(box.blocklist_allow)
     _keep_secrets(account, box)
     try:
         account.validate()
@@ -4139,6 +4237,12 @@ async def _maintenance() -> None:
             if server.WATCHER is not None:
                 # Mailboxes changed elsewhere (another process, a restored store).
                 server.WATCHER.reconcile()
+            if server.BLOCKLISTS is not None and server.STORE is not None:
+                # The lists in use, downloaded again once a day.
+                server.BLOCKLISTS.nudge(
+                    key for account, _ in _every_mailbox(server.STORE)
+                    if not account.read_only for key in account.blocklists
+                )
             if server.HABITS is not None and server.STORE is not None:
                 server.HABITS.forget_except(
                     {account.account_id for account, _ in _every_mailbox(server.STORE)}
@@ -4184,6 +4288,8 @@ def _with_housekeeping(app) -> None:
                     await task
                 if server.WATCHER is not None:
                     await server.WATCHER.stop()
+                if server.BLOCKLISTS is not None:
+                    await server.BLOCKLISTS.stop()
                 await HEALTH.stop()
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()

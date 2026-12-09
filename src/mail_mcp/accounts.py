@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from mail_mcp.i18n import tr
+from mail_mcp.i18n import num, tr
 
 # Transport security for a mail server socket.
 SECURITY_SSL = "ssl"  # implicit TLS (IMAPS 993 / SMTPS 465)
@@ -127,6 +127,13 @@ class MailAccount:
     # IMAP: for services that offer no filters a client can write.
     rules_on: bool = False
     rules: str = ""
+    # Community lists of fraudulent domains checked on new mail of the inbox
+    # (mail_mcp.blocklists): the keys of the lists turned on, what a hit does
+    # ("junk": moved to Junk; "rules": left for the rules, which see a header),
+    # and domains never caught.
+    blocklists: list[str] = field(default_factory=list)
+    blocklist_action: str = "junk"
+    blocklist_allow: list[str] = field(default_factory=list)
     timeout: float = 30.0
 
     # Optional overrides; empty means "detect via SPECIAL-USE, then by name".
@@ -219,6 +226,23 @@ class MailAccount:
                 tr("The gateway cannot apply rules to a read-only mailbox: rules move and "
                 "flag mail. Choose another access, or turn the rules off.")
             )
+        from mail_mcp import blocklists as lists
+
+        unknown = [key for key in self.blocklists if key not in lists.BY_KEY]
+        if unknown:
+            raise AccountConfigError(tr("Unknown blocklist: {name}.", name=", ".join(unknown)))
+        if self.blocklist_action not in lists.ACTIONS:
+            raise AccountConfigError(
+                tr("What a blocklist does must be one of {choices}.",
+                   choices=", ".join(lists.ACTIONS))
+            )
+        if len(self.blocklist_allow) > lists.MAX_ALLOWED:
+            raise AccountConfigError(
+                tr("At most {count} domains can be exempted.", count=num(lists.MAX_ALLOWED))
+            )
+        wrong = [name for name in self.blocklist_allow if not lists.host_of(name)]
+        if wrong:
+            raise AccountConfigError(tr("Not a domain: {names}.", names=", ".join(wrong[:5])))
         if self.sieve and self.auth != AUTH_PASSWORD:
             raise AccountConfigError(
                 tr("Server-side filters need a mailbox that signs in with a password. "

@@ -742,6 +742,35 @@ class ConnectionStore:
             await self._save()
             return True
 
+    async def set_blocklists(
+        self,
+        connection_id: str,
+        account_id: str,
+        keys: list[str],
+        action: str,
+        allow: list[str],
+        owner_id: str | None = None,
+    ) -> bool:
+        """Replace the blocklists a mailbox's new mail is checked against."""
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return False
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return False
+            box = record.get("accounts", {}).get(account_id)
+            if box is None:
+                return False
+            if keys and not box.get("blocklists") and not box.get("rules_on"):
+                # Turned on, the lists start from the mail that arrives then.
+                self._forget_rules_mark(account_id)
+            box["blocklists"] = list(keys)
+            box["blocklist_action"] = action
+            box["blocklist_allow"] = list(allow)
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return True
+
     # --- mailboxes inside a connection ---
 
     async def add_account(
@@ -798,7 +827,7 @@ class ConnectionStore:
             if account.auth != AUTH_PASSWORD:
                 # No password any more: the calendars using it keep the last one.
                 self._unlink_calendars(record, account.account_id, current)
-            if not account.rules_on:
+            if not account.rules_on and not account.blocklists:
                 # Turned on again later, the rules start from the mail that
                 # arrives then, not from everything that came in between.
                 self._forget_rules_mark(account.account_id)

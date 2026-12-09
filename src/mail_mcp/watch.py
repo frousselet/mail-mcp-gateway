@@ -18,8 +18,13 @@ arrives while the gateway is stopped is sorted when it starts again; rules
 turned off and on again start from the mail that arrives then. A message is
 never sorted twice.
 
+Before the rules, a mailbox may have new mail checked against community
+lists of fraudulent domains (:mod:`mail_mcp.blocklists`): a message caught
+goes to Junk, or stays for the rules, which then see which list caught it.
+
 What the rules did lately stays in memory, for the mailbox's Filters page and
-for ``get_rules``: who sent it, its subject and where it went.
+for ``get_rules``: who sent it, its subject and where it went. What the lists
+caught is kept apart, for the same page.
 """
 
 from __future__ import annotations
@@ -35,6 +40,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from mail_mcp import blocklists as listbook
+from mail_mcp import mutf7
 from mail_mcp import rules as rulebook
 from mail_mcp.accounts import MailAccount
 from mail_mcp.habits import HISTORY_DAYS, Habits
@@ -78,6 +85,7 @@ class WatchState:
     problem_at: float = 0.0
     sorted_count: int = 0  # messages the rules acted on since the gateway started
     recent: deque[Action] = field(default_factory=lambda: deque(maxlen=RECENT))
+    caught: deque[Action] = field(default_factory=lambda: deque(maxlen=RECENT))  # by the lists
 
 
 def _fingerprint(account: MailAccount) -> str:
@@ -110,8 +118,10 @@ class Watcher:
         use_idle: bool = True,
         habits: Habits | None = None,
         on_mail=None,
+        blocklists: listbook.Blocklists | None = None,
     ):
         self._store = store
+        self.blocklists = blocklists
         self.habits = habits
         self._on_mail = on_mail
         self._seeded: dict[str, float] = {}
@@ -132,8 +142,15 @@ class Watcher:
     def rules_apply(account: MailAccount) -> bool:
         return account.rules_on and not account.read_only
 
+    def lists_apply(self, account: MailAccount) -> bool:
+        return bool(account.blocklists) and not account.read_only and self.blocklists is not None
+
+    def sorts(self, account: MailAccount) -> bool:
+        """Whether new mail of the inbox is read as it comes: rules, or lists."""
+        return self.rules_apply(account) or self.lists_apply(account)
+
     def _watches(self, account: MailAccount) -> bool:
-        return self.rules_apply(account) or (account.index and self._on_mail is not None)
+        return self.sorts(account) or (account.index and self._on_mail is not None)
 
     def wanted(self) -> dict[str, tuple[str, MailAccount]]:
         """``{account_id: (connection_id, mailbox)}`` of the mailboxes to watch."""
@@ -226,7 +243,7 @@ class Watcher:
                         waiter = await self._open_waiter(account)
                         if waiter is None:
                             retry_idle_at = time.time() + NO_IDLE_RETRY
-                    rules = self.rules_apply(account)
+                    rules = self.sorts(account)
                     if waiter is not None:
                         state.mode = "idle"
                     else:
@@ -275,7 +292,7 @@ class Watcher:
         An indexed mailbox's history comes from the index, all folders
         included. Read again once a day, or every hour while too short.
         """
-        if self.habits is None or account.index or not self.rules_apply(account):
+        if self.habits is None or account.index or not self.sorts(account):
             return
         now = time.time()
         known = self.habits.known(account.account_id, now)
@@ -313,15 +330,18 @@ class Watcher:
         return compiled
 
     async def check(self, account: MailAccount, client: Any) -> int:
-        """Run the rules on what reached the inbox since the last look.
+        """Run the lists and the rules on what reached the inbox since the last look.
 
         Returns how many messages they acted on. The first look at a mailbox
         (or at an inbox the server renumbered) only notes where it stands.
         """
         try:
-            rules = self._rules(account)
+            rules = self._rules(account) if self.rules_apply(account) else _NO_RULES
         except rulebook.RuleError as e:
             raise rulebook.RuleError(f"The rules cannot run: {e}") from e
+        lists = list(account.blocklists) if self.lists_apply(account) else []
+        if lists:
+            self.blocklists.nudge(lists)
         mark = self._store.rules_mark(account.account_id)
         after = mark[1] if mark is not None else UID_MAX - 1
         validity, following, new = await client.uids_after("INBOX", after)
@@ -338,43 +358,128 @@ class Watcher:
             return 0
         if self.habits is not None and not account.index:
             self.habits.add(account.account_id, [time.time()] * len(new))
-        if rules.empty:
+        if rules.empty and not lists:
             await self._store.set_rules_mark(account.account_id, validity, new[-1])
             return 0
         folders = await client.list_folders()
         names = {folder.name for folder in folders} | {folder.raw_name for folder in folders}
         state = self._states.setdefault(account.account_id, WatchState())
+        junk = await self._junk(client) if lists and account.blocklist_action == "junk" else ""
+        links = any(listbook.BY_KEY[key].links for key in lists)
         acted = 0
         for start in range(0, len(new), BATCH):
             batch = new[start : start + BATCH]
-            items = await client.fetch_for_rules("INBOX", batch)
-            groups: dict[rulebook.Decision, list[tuple[dict[str, Any], rulebook.Message]]] = {}
+            items = await client.fetch_for_rules(
+                "INBOX", batch, body_bytes=listbook.BODY_BYTES if links else 0
+            )
+            groups: dict[rulebook.Decision, list[_Sorted]] = {}
+            caught: list[_Sorted] = []
             for item in items:
-                message = rulebook.Message(item["raw"], item["size"])
-                decision = rulebook.evaluate(rules, message, names)
+                hits = await asyncio.to_thread(
+                    self.blocklists.check, item.get("whole") or item["raw"], lists,
+                    account.blocklist_allow,
+                ) if lists else []
+                message, decision = self._decide(account, item, rules, names, hits, junk)
                 if decision.acts:
-                    groups.setdefault(decision, []).append((item, message))
+                    groups.setdefault(decision, []).append((item, message, hits))
+                elif hits:
+                    caught.append((item, message, hits))
             for decision, group in groups.items():
-                problem, did = await self._apply(client, decision, [item for item, _ in group])
-                for item, message in group:
-                    about = rulebook.summary(message)
-                    state.recent.appendleft(
-                        Action(time.time(), item["uid"], about["from"], about["subject"],
-                               did, problem)
-                    )
+                problem, did = await self._apply(
+                    client, decision, [item for item, _, _ in group],
+                    keywords=any(hits for _, _, hits in group),
+                )
+                for item, message, hits in group:
+                    self._note(state, item, message, hits, did, problem)
                 acted += len(group)
+            for item, message, hits in caught:
+                self._note(state, item, message, hits, "left in the inbox", "")
             await self._store.set_rules_mark(account.account_id, validity, batch[-1])
         if acted:
             state.sorted_count += acted
             logger.info("Rules for %s acted on %d new message(s)", account.address, acted)
         return acted
 
+    def _decide(
+        self,
+        account: MailAccount,
+        item: dict[str, Any],
+        rules: rulebook.Rules,
+        names: set[str],
+        hits: list[listbook.Hit],
+        junk: str,
+    ) -> tuple[rulebook.Message, rulebook.Decision]:
+        """What becomes of one new message: the lists first, then the rules."""
+        if not hits:
+            message = rulebook.Message(item["raw"], item["size"])
+            decision = rulebook.evaluate(rules, message, names) if not rules.empty else _KEEP
+            return message, decision
+        keywords = listbook.flags_for(hits)
+        message = rulebook.Message(listbook.mark_header(item["raw"], hits), item["size"])
+        if account.blocklist_action == "junk":
+            filing = rulebook.Filing(junk, (listbook.JUNK, *keywords), create=True)
+            return message, rulebook.Decision(keep=False, filings=(filing,))
+        decision = rulebook.evaluate(rules, message, names) if not rules.empty else _KEEP
+        return message, _with_flags(decision, keywords)
+
+    @staticmethod
+    def _note(
+        state: WatchState,
+        item: dict[str, Any],
+        message: rulebook.Message,
+        hits: list[listbook.Hit],
+        did: str,
+        problem: str,
+    ) -> None:
+        about = rulebook.summary(message)
+        if hits:
+            state.caught.appendleft(Action(
+                time.time(), item["uid"], about["from"], about["subject"],
+                f"{listbook.describe(hits)}; {did}", problem,
+            ))
+        else:
+            state.recent.appendleft(
+                Action(time.time(), item["uid"], about["from"], about["subject"], did, problem)
+            )
+
+    @staticmethod
+    async def _junk(client: Any) -> str:
+        """The name of the mailbox's Junk folder; "Junk", made if missing, when it has none."""
+        raw = await client.folder_for_role("junk")
+        return mutf7.decode(raw) if raw else "Junk"
+
     # --- carrying out a decision ----------------------------------------------
 
     async def _apply(
+        self,
+        client: Any,
+        decision: rulebook.Decision,
+        items: list[dict[str, Any]],
+        *,
+        keywords: bool = False,
+    ) -> tuple[str, str]:
+        """Carry out one decision on messages of the inbox: ``(problem, what was done)``.
+
+        ``keywords``: the decision carries the lists' keywords ($Junk,
+        $Phishing). A server that refuses them still gets the message moved:
+        the decision is carried out again without them.
+        """
+        if not keywords:
+            return await self._carry_out(client, decision, items)
+        try:
+            return await self._carry_out(client, decision, items)
+        except ImapError as e:
+            bare = _without_flags(decision, (listbook.JUNK, listbook.PHISHING))
+            if bare == decision:
+                raise
+            logger.info("The server refused the blocklists' keywords: %s", e.message)
+            problem, did = await self._carry_out(client, bare, items)
+            refused = "the server refused the keywords"
+            return (f"{problem}; {refused}" if problem else refused), did
+
+    async def _carry_out(
         self, client: Any, decision: rulebook.Decision, items: list[dict[str, Any]]
     ) -> tuple[str, str]:
-        """Carry out one decision on messages of the inbox: ``(problem, what was done)``."""
         uids = [item["uid"] for item in items]
         had = {item["uid"]: {flag.lower() for flag in item["flags"]} for item in items}
         problems: list[str] = []
@@ -476,6 +581,49 @@ class Watcher:
                 }
             )
         return out
+
+
+_NO_RULES = rulebook.compile_rules("")
+_KEEP = rulebook.Decision()
+# A new message, what the rules see of it, and the lists that caught it.
+_Sorted = tuple[dict[str, Any], rulebook.Message, list[listbook.Hit]]
+
+
+def _with_flags(decision: rulebook.Decision, flags: tuple[str, ...]) -> rulebook.Decision:
+    """The same decision, the message given ``flags`` wherever it ends up."""
+    if not flags:
+        return decision
+
+    def more(existing: tuple[str, ...]) -> tuple[str, ...]:
+        out = list(existing)
+        for flag in flags:
+            if flag.lower() not in (f.lower() for f in out):
+                out.append(flag)
+        return tuple(out)
+
+    return rulebook.Decision(
+        keep=decision.keep,
+        keep_flags=more(decision.keep_flags) if decision.keep else decision.keep_flags,
+        filings=tuple(
+            rulebook.Filing(f.folder, more(f.flags), f.copy, f.create) for f in decision.filings
+        ),
+    )
+
+
+def _without_flags(decision: rulebook.Decision, flags: tuple[str, ...]) -> rulebook.Decision:
+    """The same decision without ``flags``."""
+    gone = {flag.lower() for flag in flags}
+
+    def less(existing: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(flag for flag in existing if flag.lower() not in gone)
+
+    return rulebook.Decision(
+        keep=decision.keep,
+        keep_flags=less(decision.keep_flags),
+        filings=tuple(
+            rulebook.Filing(f.folder, less(f.flags), f.copy, f.create) for f in decision.filings
+        ),
+    )
 
 
 async def _closed(thing: Any) -> None:

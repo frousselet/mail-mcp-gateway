@@ -1208,5 +1208,37 @@
  "{count} message in the last year": {
   "other": "過去一年 {count} 封郵件"
  },
- "{day}: {count}": "{day}：{count}"
+ "{day}: {count}": "{day}：{count}",
+ "Unknown blocklist: {name}.": "未知的封鎖清單：{name}。",
+ "What a blocklist does must be one of {choices}.": "封鎖清單的動作必須是以下之一：{choices}。",
+ "At most {count} domains can be exempted.": "最多可以排除 {count} 個網域。",
+ "Not a domain: {names}.": "不是網域：{names}。",
+ "Domains used for phishing and still active, checked by the project.": "用於網路釣魚且仍然活躍的網域，由該專案核實。",
+ "Free for non-commercial use": "非商業用途免費",
+ "Phishing links found in the last days, updated every 12 hours.": "最近幾天發現的釣魚連結，每 12 小時更新一次。",
+ "Throwaway address services: checked against the sender only.": "一次性信箱位址服務：只檢查寄件人。",
+ "Downloaded once a mailbox turns it on, then every day.": "信箱開啟後下載，之後每天更新。",
+ "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "釣魚清單還會給郵件加上 {keyword} 關鍵字。你的規則可以在標頭 {header} 中看到是哪個清單發現了它，例如 {example}。",
+ "the server refused the keywords": "伺服器拒絕了這些關鍵字",
+ "Move it to Junk": "移到垃圾郵件",
+ "Leave it in the inbox for my rules": "留在收件匣，交給我的規則",
+ "Download failed: {error}.": "下載失敗：{error}。",
+ "{count} entry, downloaded {age}.": {
+  "other": "{count} 個項目。上次下載：{age}。"
+ },
+ "Licence: {licence}": "授權：{licence}",
+ "Turn on <strong>Apply rules in the gateway</strong> in the mailbox settings for your rules to see it.": "在信箱設定中開啟<strong>在閘道中應用規則</strong>，你的規則才能看到它。",
+ "Caught lately": "最近發現",
+ "Blocklists": "封鎖清單",
+ "Read only: the lists cannot move or mark the mail of this mailbox. Choose another access in the mailbox settings to use them.": "唯讀：清單無法移動或標記此信箱的郵件。要使用它們，請在信箱設定中選擇其他存取方式。",
+ "Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.": "收件匣的每封新郵件到達時都會被檢查：寄件人的網域和其中連結的網域。清單中的網域也涵蓋其子網域。",
+ "Nothing caught since the gateway started.": "自閘道啟動以來沒有發現任何郵件。",
+ "on {list} ({domains})": "在 {list} 上（{domains}）",
+ "The last copy stays in use.": "繼續使用上一份副本。",
+ "When a message is on a list": "郵件在清單上時",
+ "Never catch these domains": "永不封鎖這些網域",
+ "One a line. A domain covers its subdomains.": "每行一個。網域涵蓋其子網域。",
+ "Blocklists saved. They check mail that arrives from now on.": "封鎖清單已儲存。它們會檢查從現在起到達的郵件。",
+ "The lists cannot act on a read-only mailbox: they move and mark mail.": "清單無法作用於唯讀信箱：它們會移動和標記郵件。",
+ "{before}; {after}": "{before}；{after}"
 }

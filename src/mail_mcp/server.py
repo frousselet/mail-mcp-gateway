@@ -97,6 +97,8 @@ INDEX = None  # type: ignore[assignment]
 INDEXER = None  # type: ignore[assignment]
 # The task that watches each inbox: its own rules, and the index told of new mail.
 WATCHER = None  # type: ignore[assignment]
+# The community lists of fraudulent domains new mail is checked against.
+BLOCKLISTS = None  # type: ignore[assignment]
 # When mail usually arrives in each mailbox, which sets how often the gateway looks.
 HABITS = None  # type: ignore[assignment]
 # The search by meaning: the vectors of the indexed mail, computed in the background.
@@ -502,7 +504,8 @@ def _build_mcp() -> MCPServer:
         public_url = configured_public_url()
 
         global STORE, REGISTRY, OAUTH_PROVIDER, INDEX, INDEXER, WATCHER, HABITS, SEMANTIC
-        global CAL_INDEX, CAL_INDEXER, NAMER
+        global CAL_INDEX, CAL_INDEXER, NAMER, BLOCKLISTS
+        from mail_mcp.blocklists import Blocklists
         from mail_mcp.habits import Habits
         from mail_mcp.watch import Watcher
 
@@ -518,8 +521,13 @@ def _build_mcp() -> MCPServer:
         INDEXER.on_added = SEMANTIC.nudge
         CAL_INDEX, CAL_INDEXER = _build_calendar_index(STORE, SEMANTIC.embedder)
         NAMER = _build_namer()
+        BLOCKLISTS = Blocklists(
+            os.environ.get("MAIL_BLOCKLISTS_DIR", "").strip()
+            or STORE.path.with_name("blocklists")
+        )
         WATCHER = Watcher(
-            STORE, habits=HABITS, on_mail=INDEXER.poke if INDEXER is not None else None
+            STORE, habits=HABITS, on_mail=INDEXER.poke if INDEXER is not None else None,
+            blocklists=BLOCKLISTS,
         )
 
         kwargs["auth_server_provider"] = OAUTH_PROVIDER
