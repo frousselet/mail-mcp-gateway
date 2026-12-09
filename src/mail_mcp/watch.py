@@ -59,6 +59,7 @@ NO_IDLE_RETRY = 6 * 3600  # how long a server without IDLE is polled before aski
 BACKOFF = (30, 60, 120, 300, 900)
 PREVIEW = 20
 UID_MAX = 4294967295
+SCAN_LIMIT = 20000  # the newest messages of the inbox a scan reads
 
 
 @dataclass
@@ -86,6 +87,31 @@ class WatchState:
     sorted_count: int = 0  # messages the rules acted on since the gateway started
     recent: deque[Action] = field(default_factory=lambda: deque(maxlen=RECENT))
     caught: deque[Action] = field(default_factory=lambda: deque(maxlen=RECENT))  # by the lists
+
+
+@dataclass
+class Scan:
+    """A look, with the lists, at the mail already in an inbox.
+
+    Nothing moves during the scan: what it found waits for the person, who
+    moves what they keep ticked (:meth:`Watcher.move_scanned`).
+    """
+
+    started_at: float
+    lists: tuple[str, ...]
+    total: int = 0  # messages to read
+    done: int = 0  # messages read
+    left_out: int = 0  # older messages past SCAN_LIMIT, not read
+    finished_at: float = 0.0
+    error: str = ""
+    validity: int = 0
+    found: list[dict[str, Any]] = field(default_factory=list)  # newest first
+    moved: int = 0
+    problem: str = ""  # of the last move
+
+    @property
+    def running(self) -> bool:
+        return not self.finished_at
 
 
 def _fingerprint(account: MailAccount) -> str:
@@ -135,6 +161,8 @@ class Watcher:
         self._compiled: dict[str, rulebook.Rules] = {}
         self._executor: ThreadPoolExecutor | None = None
         self._running = False
+        self._scans: dict[str, Scan] = {}
+        self._scan_tasks: dict[str, asyncio.Task] = {}
 
     # --- which mailboxes ------------------------------------------------------
 
@@ -210,8 +238,9 @@ class Watcher:
 
     async def stop(self) -> None:
         self._running = False
-        tasks = [task for _, task in self._tasks.values()]
+        tasks = [task for _, task in self._tasks.values()] + list(self._scan_tasks.values())
         self._tasks.clear()
+        self._scan_tasks.clear()
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -581,6 +610,136 @@ class Watcher:
                 }
             )
         return out
+
+
+    # --- scanning the mail already there ------------------------------------
+
+    def scan(self, account_id: str) -> Scan | None:
+        """The last scan of a mailbox's inbox, running or done."""
+        return self._scans.get(account_id)
+
+    def start_scan(self, account: MailAccount) -> bool:
+        """Read the inbox with the mailbox's lists, in the background; False if
+        a scan is already running or the lists cannot act here."""
+        if not self.lists_apply(account):
+            return False
+        running = self._scan_tasks.get(account.account_id)
+        if running is not None and not running.done():
+            return False
+        scan = Scan(time.time(), tuple(account.blocklists))
+        self._scans[account.account_id] = scan
+        self._scan_tasks[account.account_id] = asyncio.create_task(self._scan(account, scan))
+        return True
+
+    async def _scan(self, account: MailAccount, scan: Scan) -> None:
+        client: Any = None
+        try:
+            assert self.blocklists is not None
+            due = self.blocklists.due(scan.lists)
+            if due:
+                await self.blocklists.refresh(due)
+            if all(self.blocklists.entries(key) is None for key in scan.lists):
+                scan.error = "the lists are not downloaded yet"
+                return
+            client = self._client_factory(account)
+            scan.validity, uids = await client.folder_uids("INBOX")
+            newest = sorted(uids, reverse=True)
+            picked = newest[:SCAN_LIMIT]
+            scan.total, scan.left_out = len(picked), len(newest) - len(picked)
+            links = any(listbook.BY_KEY[key].links for key in scan.lists)
+            for start in range(0, len(picked), BATCH):
+                batch = picked[start : start + BATCH]
+                items = await client.fetch_for_rules(
+                    "INBOX", batch, body_bytes=listbook.BODY_BYTES if links else 0
+                )
+                for item in sorted(items, key=lambda i: -i["uid"]):
+                    hits = await asyncio.to_thread(
+                        self.blocklists.check, item.get("whole") or item["raw"], scan.lists,
+                        account.blocklist_allow,
+                    )
+                    if hits:
+                        message = rulebook.Message(item["raw"], item["size"])
+                        about = rulebook.summary(message)
+                        scan.found.append({
+                            "uid": item["uid"],
+                            "date": _date_of(message),
+                            "from": about["from"],
+                            "subject": about["subject"],
+                            "said": listbook.describe(hits),
+                            "flags": listbook.flags_for(hits),
+                        })
+                scan.done += len(batch)
+            logger.info("Scanned %d message(s) of %s with the lists: %d caught",
+                        scan.done, account.address, len(scan.found))
+        except asyncio.CancelledError:
+            scan.error = "stopped"
+            raise
+        except (ImapError, TokenError) as e:
+            scan.error = getattr(e, "message", "") or str(e)
+        except Exception as e:  # shown on the page, rather than a scan that never ends
+            logger.exception("Scanning %s failed", account.address)
+            scan.error = str(e) or type(e).__name__
+        finally:
+            scan.finished_at = time.time()
+            await _closed(client)
+
+    async def move_scanned(self, account: MailAccount, uids: Any) -> int:
+        """Move to Junk the messages of the last scan named by ``uids``, with
+        the keywords of the lists; returns how many moved."""
+        scan = self._scans.get(account.account_id)
+        if scan is None or scan.running or not self.lists_apply(account):
+            return 0
+        chosen = {int(uid) for uid in uids}
+        picked = [found for found in scan.found if found["uid"] in chosen]
+        if not picked:
+            return 0
+        client = self._client_factory(account)
+        try:
+            validity, present = await client.folder_uids("INBOX")
+            if validity and scan.validity and validity != scan.validity:
+                scan.problem = "the inbox was renumbered since the scan: scan it again"
+                return 0
+            there = set(present)
+            gone = [found for found in picked if found["uid"] not in there]
+            picked = [found for found in picked if found["uid"] in there]
+            junk = await self._junk(client)
+            state = self._states.setdefault(account.account_id, WatchState())
+            groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+            for found in picked:
+                groups.setdefault(tuple(found["flags"]), []).append(found)
+            problems: list[str] = []
+            for flags, group in groups.items():
+                decision = rulebook.Decision(keep=False, filings=(
+                    rulebook.Filing(junk, (listbook.JUNK, *flags), create=True),
+                ))
+                items = [{"uid": found["uid"], "flags": []} for found in group]
+                problem, did = await self._apply(client, decision, items, keywords=True)
+                if problem:
+                    problems.append(problem)
+                for found in group:
+                    state.caught.appendleft(Action(
+                        time.time(), found["uid"], found["from"], found["subject"],
+                        f"{found['said']}; {did}", problem,
+                    ))
+            done = {found["uid"] for found in picked} | {found["uid"] for found in gone}
+            scan.found = [found for found in scan.found if found["uid"] not in done]
+            scan.moved += len(picked)
+            scan.problem = "; ".join(dict.fromkeys(problems))
+            logger.info("Moved %d scanned message(s) of %s to %s",
+                        len(picked), account.address, junk)
+            return len(picked)
+        finally:
+            await client.close()
+
+
+def _date_of(message: rulebook.Message) -> float:
+    """When a message was sent, by its Date header; 0 if it says nothing usable."""
+    from email.utils import parsedate_to_datetime
+
+    try:
+        return parsedate_to_datetime(message.first("date")).timestamp()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return 0.0
 
 
 _NO_RULES = rulebook.compile_rules("")

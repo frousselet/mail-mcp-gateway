@@ -1299,5 +1299,44 @@
  "One a line. A domain covers its subdomains.": "Um por linha. Um domínio abrange os seus subdomínios.",
  "Blocklists saved. They check mail that arrives from now on.": "Listas de bloqueio guardadas. Verificam o correio que chegar a partir de agora.",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "As listas não podem agir sobre uma caixa só de leitura: movem e marcam correio.",
- "{before}; {after}": "{before}; {after}"
+ "{before}; {after}": "{before}; {after}",
+ "the lists are not downloaded yet": "as listas ainda não foram transferidas",
+ "the inbox was renumbered since the scan: scan it again": "a caixa de entrada foi renumerada desde a análise: analise-a de novo",
+ "stopped": "interrompida",
+ "Mail already in the inbox": "Correio que já está na caixa de entrada",
+ "Scanned {count} message {age}.": {
+  "one": "{count} mensagem analisada {age}.",
+  "other": "{count} mensagens analisadas {age}."
+ },
+ "Turn a list on and save to scan the inbox.": "Ative uma lista e guarde para analisar a caixa de entrada.",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "one": "A analisar a caixa de entrada: {done} de {count} mensagem lida.",
+  "other": "A analisar a caixa de entrada: {done} de {count} mensagens lidas."
+ },
+ "Scanning the inbox.": "A analisar a caixa de entrada.",
+ "Scan the inbox": "Analisar a caixa de entrada",
+ "Scanning": "A analisar",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "As listas verificam o correio novo à chegada. Analise a caixa de entrada para encontrar o que já lá está: nada é movido até escolher.",
+ "The scan stopped: {error}": "A análise parou: {error}",
+ "The {count} oldest message was left out.": {
+  "one": "A mensagem mais antiga não foi lida.",
+  "other": "As {count} mensagens mais antigas não foram lidas."
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "one": "{count} mensagem apanhada. Desmarque as que quer manter e mova as outras para Spam.",
+  "other": "{count} mensagens apanhadas. Desmarque as que quer manter e mova as outras para Spam."
+ },
+ "Scan again": "Analisar de novo",
+ "Nothing caught.": "Nada apanhado.",
+ "Move": "Mover",
+ "Date": "Data",
+ "Why": "Motivo",
+ "Moving": "A mover",
+ "Move the ticked messages to Junk": "Mover as mensagens marcadas para Spam",
+ "Move this message": "Mover esta mensagem",
+ "{count} message moved to Junk.": {
+  "one": "{count} mensagem movida para Spam.",
+  "other": "{count} mensagens movidas para Spam."
+ },
+ "Nothing was moved: {error}": "Nada foi movido: {error}"
 }

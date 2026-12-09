@@ -1299,5 +1299,44 @@
  "One a line. A domain covers its subdomains.": "हर पंक्ति में एक। डोमेन अपने सबडोमेन भी शामिल करता है।",
  "Blocklists saved. They check mail that arrives from now on.": "ब्लॉकलिस्ट सहेजी गईं। ये अब से आने वाले मेल की जाँच करती हैं।",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "सूचियाँ केवल पढ़ने वाले मेलबॉक्स पर काम नहीं कर सकतीं: वे मेल ले जाती और चिह्नित करती हैं।",
- "{before}; {after}": "{before}; {after}"
+ "{before}; {after}": "{before}; {after}",
+ "the lists are not downloaded yet": "सूचियाँ अभी डाउनलोड नहीं हुई हैं",
+ "the inbox was renumbered since the scan: scan it again": "जाँच के बाद इनबॉक्स की नंबरिंग बदल गई: फिर से जाँचें",
+ "stopped": "रुक गई",
+ "Mail already in the inbox": "इनबॉक्स में पहले से मौजूद मेल",
+ "Scanned {count} message {age}.": {
+  "one": "{count} संदेश जाँचा गया, {age}।",
+  "other": "{count} संदेश जाँचे गए, {age}।"
+ },
+ "Turn a list on and save to scan the inbox.": "इनबॉक्स जाँचने के लिए कोई सूची चालू करें और सहेजें।",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "one": "इनबॉक्स की जाँच: {count} में से {done} संदेश पढ़ा गया।",
+  "other": "इनबॉक्स की जाँच: {count} में से {done} संदेश पढ़े गए।"
+ },
+ "Scanning the inbox.": "इनबॉक्स की जाँच हो रही है।",
+ "Scan the inbox": "इनबॉक्स जाँचें",
+ "Scanning": "जाँच हो रही है",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "सूचियाँ नया मेल आते ही जाँचती हैं। इनबॉक्स में पहले से मौजूद मेल ढूँढने के लिए इनबॉक्स जाँचें: जब तक आप न चुनें, कुछ नहीं हटता।",
+ "The scan stopped: {error}": "जाँच रुक गई: {error}",
+ "The {count} oldest message was left out.": {
+  "one": "सबसे पुराना संदेश नहीं पढ़ा गया।",
+  "other": "सबसे पुराने {count} संदेश नहीं पढ़े गए।"
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "one": "{count} संदेश पकड़ा गया। जिन्हें रखना है उनका निशान हटाएँ, फिर बाक़ी को जंक में ले जाएँ।",
+  "other": "{count} संदेश पकड़े गए। जिन्हें रखना है उनका निशान हटाएँ, फिर बाक़ी को जंक में ले जाएँ।"
+ },
+ "Scan again": "फिर से जाँचें",
+ "Nothing caught.": "कुछ नहीं पकड़ा गया।",
+ "Move": "ले जाएँ",
+ "Date": "तारीख़",
+ "Why": "कारण",
+ "Moving": "ले जाया जा रहा है",
+ "Move the ticked messages to Junk": "निशान लगे संदेश जंक में ले जाएँ",
+ "Move this message": "यह संदेश ले जाएँ",
+ "{count} message moved to Junk.": {
+  "one": "{count} संदेश जंक में ले जाया गया।",
+  "other": "{count} संदेश जंक में ले जाए गए।"
+ },
+ "Nothing was moved: {error}": "कुछ नहीं ले जाया गया: {error}"
 }

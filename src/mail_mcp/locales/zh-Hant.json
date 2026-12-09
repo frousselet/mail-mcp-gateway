@@ -1240,5 +1240,39 @@
  "One a line. A domain covers its subdomains.": "每行一個。網域涵蓋其子網域。",
  "Blocklists saved. They check mail that arrives from now on.": "封鎖清單已儲存。它們會檢查從現在起到達的郵件。",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "清單無法作用於唯讀信箱：它們會移動和標記郵件。",
- "{before}; {after}": "{before}；{after}"
+ "{before}; {after}": "{before}；{after}",
+ "the lists are not downloaded yet": "清單尚未下載",
+ "the inbox was renumbered since the scan: scan it again": "掃描後收件匣已重新編號：請重新掃描",
+ "stopped": "已停止",
+ "Mail already in the inbox": "收件匣中已有的郵件",
+ "Scanned {count} message {age}.": {
+  "other": "已掃描 {count} 封郵件（{age}）。"
+ },
+ "Turn a list on and save to scan the inbox.": "開啟一個清單並儲存，即可掃描收件匣。",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "other": "正在掃描收件匣：已讀取 {count} 封中的 {done} 封。"
+ },
+ "Scanning the inbox.": "正在掃描收件匣。",
+ "Scan the inbox": "掃描收件匣",
+ "Scanning": "正在掃描",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "清單會在新郵件到達時檢查它們。掃描收件匣可以找出已經在裡面的郵件：在你選擇之前不會移動任何郵件。",
+ "The scan stopped: {error}": "掃描已停止：{error}",
+ "The {count} oldest message was left out.": {
+  "other": "最舊的 {count} 封郵件未讀取。"
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "other": "發現 {count} 封郵件。取消勾選要保留的郵件，然後把其餘的移到垃圾郵件。"
+ },
+ "Scan again": "重新掃描",
+ "Nothing caught.": "沒有發現任何郵件。",
+ "Move": "移動",
+ "Date": "日期",
+ "Why": "原因",
+ "Moving": "正在移動",
+ "Move the ticked messages to Junk": "把勾選的郵件移到垃圾郵件",
+ "Move this message": "移動這封郵件",
+ "{count} message moved to Junk.": {
+  "other": "已把 {count} 封郵件移到垃圾郵件。"
+ },
+ "Nothing was moved: {error}": "沒有移動任何郵件：{error}"
 }

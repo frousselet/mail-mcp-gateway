@@ -1299,5 +1299,44 @@
  "One a line. A domain covers its subdomains.": "Uno per riga. Un dominio copre i suoi sottodomini.",
  "Blocklists saved. They check mail that arrives from now on.": "Liste di blocco salvate. Controllano la posta che arriva da adesso.",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "Le liste non possono agire su una casella in sola lettura: spostano e contrassegnano la posta.",
- "{before}; {after}": "{before}; {after}"
+ "{before}; {after}": "{before}; {after}",
+ "the lists are not downloaded yet": "le liste non sono ancora state scaricate",
+ "the inbox was renumbered since the scan: scan it again": "la posta in arrivo è stata rinumerata dopo l'analisi: ripetila",
+ "stopped": "interrotta",
+ "Mail already in the inbox": "Posta già nella posta in arrivo",
+ "Scanned {count} message {age}.": {
+  "one": "{count} messaggio analizzato {age}.",
+  "other": "{count} messaggi analizzati {age}."
+ },
+ "Turn a list on and save to scan the inbox.": "Attiva una lista e salva per analizzare la posta in arrivo.",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "one": "Analisi della posta in arrivo: {done} di {count} messaggio letto.",
+  "other": "Analisi della posta in arrivo: {done} di {count} messaggi letti."
+ },
+ "Scanning the inbox.": "Analisi della posta in arrivo.",
+ "Scan the inbox": "Analizza la posta in arrivo",
+ "Scanning": "Analisi in corso",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "Le liste controllano la posta nuova all'arrivo. Analizza la posta in arrivo per trovare ciò che c'è già: nulla si sposta finché non scegli.",
+ "The scan stopped: {error}": "L'analisi si è interrotta: {error}",
+ "The {count} oldest message was left out.": {
+  "one": "Il messaggio più vecchio non è stato letto.",
+  "other": "I {count} messaggi più vecchi non sono stati letti."
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "one": "{count} messaggio rilevato. Togli la spunta a quelli da tenere, poi sposta gli altri in Indesiderata.",
+  "other": "{count} messaggi rilevati. Togli la spunta a quelli da tenere, poi sposta gli altri in Indesiderata."
+ },
+ "Scan again": "Analizza di nuovo",
+ "Nothing caught.": "Niente rilevato.",
+ "Move": "Sposta",
+ "Date": "Data",
+ "Why": "Motivo",
+ "Moving": "Spostamento",
+ "Move the ticked messages to Junk": "Sposta i messaggi spuntati in Indesiderata",
+ "Move this message": "Sposta questo messaggio",
+ "{count} message moved to Junk.": {
+  "one": "{count} messaggio spostato in Indesiderata.",
+  "other": "{count} messaggi spostati in Indesiderata."
+ },
+ "Nothing was moved: {error}": "Nulla è stato spostato: {error}"
 }

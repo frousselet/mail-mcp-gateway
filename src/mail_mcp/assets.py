@@ -1067,6 +1067,17 @@ pre.script code {
 }
 .field textarea { resize: vertical; min-height: 10rem; line-height: var(--lh); tab-size: 4; }
 .field textarea.short { min-height: 0; }
+.scan { display: grid; gap: var(--s3); margin-top: var(--s5); }
+.scan progress { width: 100%; height: .5rem; accent-color: var(--accent); }
+.scan .table-wrap { position: relative; }
+.scan-found td.tick { width: 2.5rem; }
+/* A row to move or not: a plain tick box, as in a mail client's list. */
+.scan-found td.tick input {
+  appearance: auto; width: 1.15rem; height: 1.15rem; margin: 0; padding: 0;
+  border: 0; background: none; box-shadow: none; accent-color: var(--accent); cursor: pointer;
+}
+.scan-found td.tick input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scan form > .actions { margin-top: var(--s4); }
 .rules-list { margin-top: var(--s6); }
 .rules-form .actions { margin-top: var(--s3); }
 .rules-help { margin: var(--s4) 0; }
@@ -2462,8 +2473,13 @@ function pollCounts() {
 }
 
 // --- admin: the index sections follow the reading -------------------------
+// (and a scan of an inbox: data-every sets how often, 10 s by default)
 function followIndexes() {
   if (!document.querySelector('[data-refresh]')) return;
+  function every() {
+    const node = document.querySelector('[data-refresh]');
+    return Number(node && node.getAttribute('data-every')) || 10000;
+  }
   async function update() {
     const current = document.querySelector('[data-refresh]');
     if (!current) return;
@@ -2482,9 +2498,9 @@ function followIndexes() {
         }
       }
     } catch (error) { /* the next try may get through */ }
-    setTimeout(update, 10000);
+    setTimeout(update, every());
   }
-  setTimeout(update, 10000);
+  setTimeout(update, every());
 }
 
 // A grid wider than the screen opens on its latest end: the right, or the

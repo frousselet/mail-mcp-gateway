@@ -1299,5 +1299,44 @@
  "One a line. A domain covers its subdomains.": "Um por linha. Um domínio cobre seus subdomínios.",
  "Blocklists saved. They check mail that arrives from now on.": "Listas de bloqueio salvas. Elas verificam os e-mails que chegarem a partir de agora.",
  "The lists cannot act on a read-only mailbox: they move and mark mail.": "As listas não podem agir sobre uma caixa somente leitura: elas movem e marcam e-mails.",
- "{before}; {after}": "{before}; {after}"
+ "{before}; {after}": "{before}; {after}",
+ "the lists are not downloaded yet": "as listas ainda não foram baixadas",
+ "the inbox was renumbered since the scan: scan it again": "a caixa de entrada foi renumerada desde a análise: analise de novo",
+ "stopped": "interrompida",
+ "Mail already in the inbox": "E-mails que já estão na caixa de entrada",
+ "Scanned {count} message {age}.": {
+  "one": "{count} mensagem analisada {age}.",
+  "other": "{count} mensagens analisadas {age}."
+ },
+ "Turn a list on and save to scan the inbox.": "Ative uma lista e salve para analisar a caixa de entrada.",
+ "Scanning the inbox: {done} of {count} message read.": {
+  "one": "Analisando a caixa de entrada: {done} de {count} mensagem lida.",
+  "other": "Analisando a caixa de entrada: {done} de {count} mensagens lidas."
+ },
+ "Scanning the inbox.": "Analisando a caixa de entrada.",
+ "Scan the inbox": "Analisar a caixa de entrada",
+ "Scanning": "Analisando",
+ "The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.": "As listas verificam os novos e-mails ao chegarem. Analise a caixa de entrada para encontrar o que já está lá: nada é movido até você escolher.",
+ "The scan stopped: {error}": "A análise parou: {error}",
+ "The {count} oldest message was left out.": {
+  "one": "A mensagem mais antiga não foi lida.",
+  "other": "As {count} mensagens mais antigas não foram lidas."
+ },
+ "{count} message caught. Untick those to keep, then move the others to Junk.": {
+  "one": "{count} mensagem pega. Desmarque as que quer manter e mova as outras para Spam.",
+  "other": "{count} mensagens pegas. Desmarque as que quer manter e mova as outras para Spam."
+ },
+ "Scan again": "Analisar de novo",
+ "Nothing caught.": "Nada pego.",
+ "Move": "Mover",
+ "Date": "Data",
+ "Why": "Motivo",
+ "Moving": "Movendo",
+ "Move the ticked messages to Junk": "Mover as mensagens marcadas para Spam",
+ "Move this message": "Mover esta mensagem",
+ "{count} message moved to Junk.": {
+  "one": "{count} mensagem movida para Spam.",
+  "other": "{count} mensagens movidas para Spam."
+ },
+ "Nothing was moved: {error}": "Nada foi movido: {error}"
 }

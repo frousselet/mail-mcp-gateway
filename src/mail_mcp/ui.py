@@ -666,8 +666,7 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             chips.append(_server_chip("database", tr("Indexed"), box["index"]))
         tools = (
             _icon_link(f"/mailboxes/stats?{query}", "chart-column", tr("Statistics"))
-            + (_icon_link(f"/mailboxes/filters?{query}", "filter", tr("Filters"))
-               if box.get("sieve") or box.get("rules") else "")
+            + _icon_link(f"/mailboxes/filters?{query}", "filter", tr("Filters"))
             + _icon_link(f"/mailboxes/edit?{query}", "pencil", tr("Edit"))
             + _icon_form("/mailboxes/remove", ids, "trash-2", tr("Remove"), cls="danger")
         )
@@ -4165,12 +4164,12 @@ def mailbox_stats_page(
             f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
             f'{icon("settings")}{tr("Edit settings")}</a>'
         )
-        if box.get("sieve") or box.get("rules"):
-            settings = (
-                f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
-                f'connection_id={esc(box["connection_id"])}&amp;account_id='
-                f'{esc(box["account_id"])}">{icon("filter")}{tr("Filters")}</a>{settings}</div>'
-            )
+        # Always: the blocklists live on the Filters page, for any mailbox.
+        settings = (
+            f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
+            f'connection_id={esc(box["connection_id"])}&amp;account_id='
+            f'{esc(box["account_id"])}">{icon("filter")}{tr("Filters")}</a>{settings}</div>'
+        )
     else:
         settings = ""
     count = box["count"]
@@ -4490,12 +4489,113 @@ def _blocklists(view: dict[str, Any]) -> str:
     <button name="do" value="save" data-busy="{tr('Saving')}">{tr('Save')}</button>
   </div>
 </form>""")
+    parts.append(scan_panel(view))
     caught = (view.get("watch") or {}).get("caught") or []
     parts.append(_rules_table(
         "caught", tr("Caught lately"), caught,
         empty=tr("Nothing caught since the gateway started."), when=True,
     ))
     return '<div class="panel">' + "\n".join(parts) + "</div>"
+
+
+_SCAN_PROBLEMS = {
+    "the lists are not downloaded yet": N_("the lists are not downloaded yet"),
+    "the inbox was renumbered since the scan: scan it again":
+        N_("the inbox was renumbered since the scan: scan it again"),
+    "stopped": N_("stopped"),
+    "the server refused the keywords": N_("the server refused the keywords"),
+}
+
+
+def _scan_problem(text: str) -> str:
+    return "; ".join(tr(_SCAN_PROBLEMS[part]) if part in _SCAN_PROBLEMS else part
+                     for part in text.split("; "))
+
+
+def scan_panel(view: dict[str, Any]) -> str:
+    """The mail already in the inbox, checked with the lists on demand: the
+    button, the reading as it goes, then what was caught, ticked, to move."""
+    ids = {"connection_id": view["connection_id"], "account_id": view["account_id"]}
+    hidden = _hidden(ids)
+    scan = view.get("scan")
+    now = view.get("now") or 0
+    heading = f'<h3 class="panel-title">{tr("Mail already in the inbox")}</h3>'
+    attrs = 'class="scan" id="scan" aria-live="polite"'
+    if scan and scan["running"]:
+        attrs += f' data-refresh="/mailboxes/blocklists/scan?{_query(ids)}" data-every="3000"'
+
+    def button(label: str, busy: str, cls: str = "secondary") -> str:
+        return (f'<form method="post" action="/mailboxes/blocklists/scan">{hidden}'
+                f'<button name="do" value="scan" class="{cls}" data-busy="{busy}">'
+                f'{icon("search")}{label}</button></form>')
+
+    parts = [heading]
+    if not view.get("blocklists"):
+        parts.append(f'<p class="hint">{tr("Turn a list on and save to scan the inbox.")}</p>')
+    elif not scan:
+        parts.append(
+            f'<p class="hint">{tr("The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.")}</p>'
+            + button(tr("Scan the inbox"), tr("Scanning"))
+        )
+    elif scan["running"]:
+        total = scan["total"]
+        said = (trn("Scanning the inbox: {done} of {count} message read.",
+                    "Scanning the inbox: {done} of {count} messages read.", total,
+                    done=num(scan["done"])) if total else tr("Scanning the inbox."))
+        parts.append(f'<p class="lead">{esc(said)}</p>'
+                     f'<progress max="{max(total, 1)}" value="{scan["done"]}">{esc(said)}</progress>')
+    else:
+        if scan["error"]:
+            parts.append(_notice(tr("The scan stopped: {error}",
+                                    error=_scan_problem(scan["error"])), "error"))
+        read = trn("Scanned {count} message {age}.", "Scanned {count} messages {age}.",
+                   scan["done"], age=_ago(scan["finished_at"], now))
+        if scan["left_out"]:
+            read += " " + esc(trn("The {count} oldest message was left out.",
+                                  "The {count} oldest messages were left out.",
+                                  scan["left_out"]))
+        found = scan["found"]
+        if found:
+            read += " " + esc(trn(
+                "{count} message caught. Untick those to keep, then move the others to Junk.",
+                "{count} messages caught. Untick those to keep, then move the others to Junk.",
+                len(found)))
+        elif scan["moved"]:
+            read += " " + esc(trn("{count} message moved to Junk.",
+                                  "{count} messages moved to Junk.", scan["moved"]))
+        elif not scan["error"]:
+            read += " " + esc(tr("Nothing caught."))
+        parts.append(f'<p class="lead">{read}</p>')
+        if scan["problem"]:
+            parts.append(_notice(_scan_problem(scan["problem"]), "warn"))
+        if found:
+            rows = []
+            for item in found:
+                when = (f'<span data-ts="{esc(item["date"])}">{esc(_utc(item["date"]))}</span>'
+                        if item["date"] else "")
+                rows.append(
+                    f'<tr><td class="tick"><input type="checkbox" name="uid" value="{item["uid"]}"'
+                    f' checked aria-label="{esc(tr("Move this message"))}"></td>'
+                    f'<td><span class="label">{tr("Date")}</span>{when}</td>'
+                    f'<td><span class="label">{tr("From")}</span>{esc(item["from"] or tr("Unknown"))}</td>'
+                    f'<td><span class="label">{tr("Subject")}</span>{esc(item["subject"] or tr("(no subject)"))}</td>'
+                    f'<td><span class="label">{tr("Why")}</span>{esc(_rule_result(item["said"]))}</td></tr>'
+                )
+            parts.append(
+                f'<form method="post" action="/mailboxes/blocklists/scan">{hidden}'
+                f'<div class="table-wrap"><table class="stack scan-found"><thead><tr>'
+                f'<th scope="col"><span class="sr-only">{tr("Move")}</span></th>'
+                f'<th scope="col">{tr("Date")}</th><th scope="col">{tr("From")}</th>'
+                f'<th scope="col">{tr("Subject")}</th><th scope="col">{tr("Why")}</th>'
+                f'</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+                f'<div class="actions"><button name="do" value="move" data-busy="{tr("Moving")}">'
+                f'{tr("Move the ticked messages to Junk")}</button>'
+                f'<button name="do" value="scan" class="secondary" data-busy="{tr("Scanning")}">'
+                f'{tr("Scan again")}</button></div></form>'
+            )
+        else:
+            parts.append(button(tr("Scan again"), tr("Scanning")))
+    return f"<div {attrs}>" + "".join(parts) + "</div>"
 
 
 def _gateway_rules(view: dict[str, Any]) -> str:
