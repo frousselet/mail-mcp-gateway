@@ -1208,5 +1208,37 @@
  "{count} message in the last year": {
   "other": "过去一年 {count} 封邮件"
  },
- "{day}: {count}": "{day}：{count}"
+ "{day}: {count}": "{day}：{count}",
+ "Unknown blocklist: {name}.": "未知的拦截列表：{name}。",
+ "What a blocklist does must be one of {choices}.": "拦截列表的操作必须是以下之一：{choices}。",
+ "At most {count} domains can be exempted.": "最多可以排除 {count} 个域名。",
+ "Not a domain: {names}.": "不是域名：{names}。",
+ "Domains used for phishing and still active, checked by the project.": "用于网络钓鱼且仍然活跃的域名，由该项目核实。",
+ "Free for non-commercial use": "非商业用途免费",
+ "Phishing links found in the last days, updated every 12 hours.": "最近几天发现的钓鱼链接，每 12 小时更新一次。",
+ "Throwaway address services: checked against the sender only.": "一次性邮箱地址服务：只检查发件人。",
+ "Downloaded once a mailbox turns it on, then every day.": "邮箱开启后下载，之后每天更新。",
+ "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "钓鱼列表还会给邮件加上 {keyword} 关键字。你的规则可以在标头 {header} 中看到是哪个列表发现了它，例如 {example}。",
+ "the server refused the keywords": "服务器拒绝了这些关键字",
+ "Move it to Junk": "移到垃圾邮件",
+ "Leave it in the inbox for my rules": "留在收件箱，交给我的规则",
+ "Download failed: {error}.": "下载失败：{error}。",
+ "{count} entry, downloaded {age}.": {
+  "other": "{count} 个条目。上次下载：{age}。"
+ },
+ "Licence: {licence}": "许可：{licence}",
+ "Turn on <strong>Apply rules in the gateway</strong> in the mailbox settings for your rules to see it.": "在邮箱设置中开启<strong>在网关中应用规则</strong>，你的规则才能看到它。",
+ "Caught lately": "最近发现",
+ "Blocklists": "拦截列表",
+ "Read only: the lists cannot move or mark the mail of this mailbox. Choose another access in the mailbox settings to use them.": "只读：列表无法移动或标记此邮箱的邮件。要使用它们，请在邮箱设置中选择其他访问方式。",
+ "Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.": "收件箱的每封新邮件到达时都会被检查：发件人的域名和其中链接的域名。列表中的域名也涵盖其子域名。",
+ "Nothing caught since the gateway started.": "自网关启动以来没有发现任何邮件。",
+ "on {list} ({domains})": "在 {list} 上（{domains}）",
+ "The last copy stays in use.": "继续使用上一份副本。",
+ "When a message is on a list": "邮件在列表上时",
+ "Never catch these domains": "永不拦截这些域名",
+ "One a line. A domain covers its subdomains.": "每行一个。域名涵盖其子域名。",
+ "Blocklists saved. They check mail that arrives from now on.": "拦截列表已保存。它们会检查从现在起到达的邮件。",
+ "The lists cannot act on a read-only mailbox: they move and mark mail.": "列表无法作用于只读邮箱：它们会移动和标记邮件。",
+ "{before}; {after}": "{before}；{after}"
 }

@@ -532,7 +532,7 @@ class _Handler(socketserver.StreamRequestHandler):
             elif partial:
                 body = raw[: int(partial.group(1))]
                 head = (
-                    f"* {sequence} FETCH (RFC822.SIZE {len(raw)} "
+                    f"* {sequence} FETCH (RFC822.SIZE {len(raw)} FLAGS ({flag_text}) "
                     f'INTERNALDATE "22-Sep-2026 10:00:00 +0000" '
                 )
                 if self.state.uid_after_literal:

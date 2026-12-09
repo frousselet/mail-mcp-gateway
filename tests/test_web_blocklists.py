@@ -1,0 +1,165 @@
+"""Choosing the blocklists of a mailbox on its Filters page."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+from asgi_lifespan import LifespanManager
+from conftest import FormClient
+from test_web_onboarding import _mailbox_form, _new_connector
+
+from mail_mcp import blocklists, i18n, server, smtp_client, ui, web
+
+USER_ID = "usr_blocklists_form"
+
+
+@pytest.fixture
+async def client(monkeypatch):
+    monkeypatch.setattr(web, "_uid", lambda request: USER_ID)
+    async with LifespanManager(web.build_app()) as manager, FormClient(
+        transport=httpx.ASGITransport(app=manager.app),
+        base_url="https://gateway.test",
+        follow_redirects=False,
+    ) as http:
+        yield http
+
+
+@pytest.fixture(autouse=True)
+def keeper(monkeypatch, tmp_path):
+    """Lists of their own for each test, none downloaded yet."""
+    fresh = blocklists.Blocklists(tmp_path / "lists")
+    monkeypatch.setattr(server, "BLOCKLISTS", fresh)
+    return fresh
+
+
+@pytest.fixture(autouse=True)
+def smtp_ok(monkeypatch):
+    async def fake_check(account):
+        return {"ok": True, "host": f"{account.smtp_host}:{account.smtp_port}"}
+
+    monkeypatch.setattr(smtp_client, "check", fake_check)
+
+
+async def _mailbox(client, imap_server, **extra) -> dict[str, str]:
+    connection_id = await _new_connector(client, "Lists")
+    form = {**_mailbox_form(imap_server), **extra}
+    response = await client.post(f"/connections/{connection_id}/mailboxes", data=form)
+    assert response.status_code == 303, response.text
+    box = server.STORE.get_connection(connection_id).accounts[0]
+    return {"connection_id": connection_id, "account_id": box.account_id}
+
+
+def _box(ids):
+    return server.STORE.get_connection(ids["connection_id"]).accounts[0]
+
+
+async def test_the_filters_page_offers_the_lists_off(client, imap_server):
+    ids = await _mailbox(client, imap_server)
+    page = await client.get(
+        f"/mailboxes/filters?connection_id={ids['connection_id']}&account_id={ids['account_id']}"
+    )
+    assert page.status_code == 200
+    assert 'action="/mailboxes/blocklists"' in page.text
+    for key in ("phishing-database", "openphish", "disposable"):
+        assert f'name="list" value="{key}">' in page.text  # none checked
+    assert "Licence: MIT" in page.text and "Licence: CC0" in page.text
+    assert "Free for non-commercial use" in page.text
+    assert "Downloaded once a mailbox turns it on, then every day." in page.text
+    assert "Nothing caught since the gateway started." in page.text
+    # The lists come first on the page.
+    assert page.text.index('id="blocklists"') < page.text.index('id="gateway"')
+
+
+async def test_lists_are_saved_with_their_action_and_exemptions(client, imap_server, keeper):
+    ids = await _mailbox(client, imap_server)
+    form = {
+        **ids,
+        "list": ["phishing-database", "disposable", "not-a-list"],
+        "action": "rules",
+        "allow": "@Example.com\n*.partner.example, https://docs.example.org/x\n\nexample.com",
+    }
+    saved = await client.post("/mailboxes/blocklists", data=form)
+    assert saved.status_code == 303, saved.text
+    box = _box(ids)
+    assert box.blocklists == ["phishing-database", "disposable"]
+    assert box.blocklist_action == "rules"
+    assert box.blocklist_allow == ["example.com", "partner.example", "docs.example.org"]
+
+    assert keeper._task is not None  # the download starts at once
+    await keeper._task
+    page = await client.get(saved.headers["location"])
+    assert "Blocklists saved." in page.text
+    assert 'name="list" value="phishing-database" checked>' in page.text
+    assert 'name="list" value="openphish">' in page.text
+    assert '<option value="rules" selected>' in page.text
+    # The rules are off: the page says how to let them see the list.
+    assert "Turn on <strong>Apply rules in the gateway</strong>" in page.text
+    # No download in the tests: the failure shows, and the page still works.
+    assert "Download failed: no downloads in the tests." in page.text
+
+    # Editing the mailbox keeps the lists.
+    response = await client.post(
+        "/mailboxes/update", data={**{k: v for k, v in _mailbox_form(imap_server).items()
+                                      if k != "secret"}, **ids}
+    )
+    assert response.status_code == 303, response.text
+    assert _box(ids).blocklists == ["phishing-database", "disposable"]
+    assert _box(ids).blocklist_allow == ["example.com", "partner.example", "docs.example.org"]
+
+    # Turning them all off.
+    off = await client.post("/mailboxes/blocklists", data={**ids, "action": "junk"})
+    assert off.status_code == 303
+    assert _box(ids).blocklists == []
+
+
+async def test_a_wrong_exemption_is_not_saved(client, imap_server):
+    ids = await _mailbox(client, imap_server)
+    response = await client.post(
+        "/mailboxes/blocklists",
+        data={**ids, "list": "openphish", "action": "junk", "allow": "not a domain"},
+    )
+    assert response.status_code == 400
+    assert "Not a domain: not a domain." in response.text
+    # What was chosen stays on the page.
+    assert 'name="list" value="openphish" checked>' in response.text
+    assert _box(ids).blocklists == []
+
+
+async def test_a_read_only_mailbox_cannot_use_the_lists(client, imap_server):
+    ids = await _mailbox(client, imap_server, access="read")
+    assert _box(ids).read_only
+    page = await client.get(
+        f"/mailboxes/filters?connection_id={ids['connection_id']}&account_id={ids['account_id']}"
+    )
+    assert "Read only: the lists cannot move or mark the mail of this mailbox." in page.text
+    assert 'action="/mailboxes/blocklists"' not in page.text
+    response = await client.post(
+        "/mailboxes/blocklists", data={**ids, "list": "openphish", "action": "junk"}
+    )
+    assert response.status_code == 400
+    assert "The lists cannot act on a read-only mailbox" in response.text
+    assert _box(ids).blocklists == []
+
+
+async def test_the_lists_are_for_the_owner_only(client, imap_server, monkeypatch):
+    ids = await _mailbox(client, imap_server)
+    monkeypatch.setattr(web, "_uid", lambda request: "usr_someone_else")
+    response = await client.post(
+        "/mailboxes/blocklists", data={**ids, "list": "openphish", "action": "junk"}
+    )
+    assert "That connector no longer exists." in response.text
+    assert _box(ids).blocklists == []
+
+
+def test_what_a_list_did_reads_in_the_language_of_the_page():
+    token = i18n.LANGUAGE.set("fr")
+    try:
+        said = ui._rule_result(
+            "on Phishing.Database (evil.example); moved to Junk (tagged $Junk, tagged $Phishing)"
+        )
+    finally:
+        i18n.LANGUAGE.reset(token)
+    assert said == (
+        "présent sur Phishing.Database (evil.example)\u202f; "
+        "déplacé dans Junk (étiqueté $Junk, étiqueté $Phishing)"
+    )

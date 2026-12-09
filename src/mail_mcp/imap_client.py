@@ -1142,10 +1142,17 @@ class ImapClient:
 
         return await self._call(_new)
 
-    async def fetch_for_rules(self, raw: str, uids: list[int]) -> list[dict[str, Any]]:
-        """The header, size and flags of each message. Nothing is marked read."""
+    async def fetch_for_rules(
+        self, raw: str, uids: list[int], *, body_bytes: int = 0
+    ) -> list[dict[str, Any]]:
+        """The header, size and flags of each message. Nothing is marked read.
+
+        With ``body_bytes``, the start of each whole message too, under
+        ``"whole"``: the blocklists read its links there.
+        """
         if not uids:
             return []
+        part = f"BODY.PEEK[]<0.{int(body_bytes)}>" if body_bytes > 0 else "BODY.PEEK[HEADER]"
 
         def _fetch(conn: imaplib.IMAP4):
             status, data = conn.select(quote(raw), readonly=True)
@@ -1154,9 +1161,7 @@ class ImapClient:
                     f"Could not open folder {mutf7.decode(raw)!r}.", detail=_first(data)
                 )
             self._selected = (raw, True)
-            return conn.uid(
-                "FETCH", _uid_set(uids), "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])"
-            )
+            return conn.uid("FETCH", _uid_set(uids), f"(UID FLAGS RFC822.SIZE {part})")
 
         status, data = await self._call(_fetch)
         if status != "OK":
@@ -1164,6 +1169,8 @@ class ImapClient:
         items = _parse_index_items(data)
         for item in items:
             head = item["raw"]
+            if body_bytes > 0:
+                item["whole"] = head
             # A server that sent the whole message: keep the header only.
             for end in (b"\r\n\r\n", b"\n\n"):
                 if end in head:

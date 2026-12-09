@@ -1208,5 +1208,37 @@
  "{count} message in the last year": {
   "other": "지난 1년간 메시지 {count}개"
  },
- "{day}: {count}": "{day}: {count}"
+ "{day}: {count}": "{day}: {count}",
+ "Unknown blocklist: {name}.": "알 수 없는 차단 목록: {name}.",
+ "What a blocklist does must be one of {choices}.": "차단 목록의 동작은 다음 중 하나여야 합니다: {choices}.",
+ "At most {count} domains can be exempted.": "제외할 수 있는 도메인은 최대 {count}개입니다.",
+ "Not a domain: {names}.": "도메인이 아닙니다: {names}.",
+ "Domains used for phishing and still active, checked by the project.": "피싱에 쓰이며 아직 활성인 도메인. 프로젝트가 확인합니다.",
+ "Free for non-commercial use": "비상업적 용도에 한해 무료",
+ "Phishing links found in the last days, updated every 12 hours.": "최근 며칠 동안 발견된 피싱 링크. 12시간마다 갱신됩니다.",
+ "Throwaway address services: checked against the sender only.": "일회용 주소 서비스. 보낸 사람만 확인합니다.",
+ "Downloaded once a mailbox turns it on, then every day.": "메일함에서 켜면 내려받고, 그 뒤로 매일 갱신합니다.",
+ "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "피싱 목록은 메시지에 {keyword} 키워드도 붙입니다. 어떤 목록이 잡았는지는 규칙에서 헤더 {header}로 확인할 수 있습니다. 예: {example}.",
+ "the server refused the keywords": "서버가 키워드를 거부했습니다",
+ "Move it to Junk": "스팸함으로 이동",
+ "Leave it in the inbox for my rules": "내 규칙을 위해 받은편지함에 두기",
+ "Download failed: {error}.": "내려받기 실패: {error}.",
+ "{count} entry, downloaded {age}.": {
+  "other": "항목 {count}개. 마지막 내려받기 {age}."
+ },
+ "Licence: {licence}": "라이선스: {licence}",
+ "Turn on <strong>Apply rules in the gateway</strong> in the mailbox settings for your rules to see it.": "규칙에서 확인하려면 메일함 설정에서 <strong>게이트웨이에서 규칙 적용</strong>을 켜세요.",
+ "Caught lately": "최근에 잡힌 메일",
+ "Blocklists": "차단 목록",
+ "Read only: the lists cannot move or mark the mail of this mailbox. Choose another access in the mailbox settings to use them.": "읽기 전용: 목록이 이 메일함의 메일을 옮기거나 표시할 수 없습니다. 사용하려면 메일함 설정에서 다른 접근 방식을 선택하세요.",
+ "Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.": "받은편지함의 새 메시지는 도착할 때 확인됩니다. 보낸 사람의 도메인과 링크의 도메인이 대상입니다. 목록에 있는 도메인은 하위 도메인도 포함합니다.",
+ "Nothing caught since the gateway started.": "게이트웨이가 시작된 뒤 잡힌 것이 없습니다.",
+ "on {list} ({domains})": "{list}에 등록됨 ({domains})",
+ "The last copy stays in use.": "마지막 사본을 계속 사용합니다.",
+ "When a message is on a list": "메시지가 목록에 있을 때",
+ "Never catch these domains": "이 도메인은 잡지 않기",
+ "One a line. A domain covers its subdomains.": "한 줄에 하나씩. 도메인은 하위 도메인도 포함합니다.",
+ "Blocklists saved. They check mail that arrives from now on.": "차단 목록이 저장되었습니다. 지금부터 도착하는 메일을 확인합니다.",
+ "The lists cannot act on a read-only mailbox: they move and mark mail.": "읽기 전용 메일함에서는 목록이 동작할 수 없습니다. 목록은 메일을 옮기고 표시합니다.",
+ "{before}; {after}": "{before}; {after}"
 }

@@ -109,6 +109,17 @@ class FormClient(httpx.AsyncClient):
 
 
 @pytest.fixture(autouse=True)
+def _no_list_downloads(monkeypatch):
+    """The blocklists are never downloaded from the Internet in a test."""
+    from mail_mcp import blocklists
+
+    async def offline(url, etag):
+        raise OSError("no downloads in the tests")
+
+    monkeypatch.setattr(blocklists, "_download", offline)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_probe_budget():
     """Each test starts with a full allowance of connection tests."""
     web = sys.modules.get("mail_mcp.web")

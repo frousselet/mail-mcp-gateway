@@ -4335,6 +4335,7 @@ def mailbox_filters_page(email: str, view: dict[str, Any]) -> str:
     settings = f'<a class="btn secondary" href="/mailboxes/edit?{query}">{tr("Edit settings")}</a>'
     body = f"""
 {_header(tr("Filters"), settings, trail=trail)}
+{_block("blocklists", tr("Blocklists"), _blocklists(view))}
 {_block("gateway", tr("Rules in the gateway"), _gateway_rules(view))}
 {_block("server", tr("Filters on the mail server"), _server_filters(view))}
 """
@@ -4419,6 +4420,84 @@ def mailbox_script_page(email: str, view: dict[str, Any]) -> str:
     return page(body, title=title, email=email, current="connectors")
 
 
+_LIST_ACTIONS = (
+    ("junk", N_("Move it to Junk")),
+    ("rules", N_("Leave it in the inbox for my rules")),
+)
+
+
+def _list_status(item: dict[str, Any], now: float) -> str:
+    """Where one list stands, as HTML: its size and age, or why it could not be
+    downloaded."""
+    if item.get("error"):
+        failed = esc(tr("Download failed: {error}.", error=item["error"]))
+        return failed + (" " + esc(tr("The last copy stays in use.")) if item.get("count") else "")
+    if item.get("fetched_at"):
+        return trn("{count} entry, downloaded {age}.", "{count} entries, downloaded {age}.",
+                   item["count"], age=_ago(item["fetched_at"], now))
+    return esc(tr("Downloaded once a mailbox turns it on, then every day."))
+
+
+def _blocklists(view: dict[str, Any]) -> str:
+    """The community lists of fraudulent domains a mailbox's new mail is checked against."""
+    if view.get("read_only"):
+        return (
+            '<div class="panel">' + _notice(view.get("lists_error", ""), "error")
+            + '<p class="panel-empty">'
+            + tr("Read only: the lists cannot move or mark the mail of this mailbox. Choose "
+                 "another access in the mailbox settings to use them.")
+            + "</p></div>"
+        )
+    now = view.get("now") or 0
+    chosen = set(view.get("blocklists") or [])
+    parts = [f'<p class="lead">{tr("Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.")}</p>']
+    if view.get("lists_notice"):
+        parts.append(_notice(view["lists_notice"], "ok"))
+    if view.get("lists_error"):
+        parts.append(_notice(view["lists_error"], "error"))
+    choices = []
+    for item in view.get("lists") or []:
+        licence = tr("Licence: {licence}", licence=tr(item["licence"]))
+        choices.append(
+            '<div class="list-choice">'
+            + _switch(f"list-{item['key']}", esc(item["name"]), name="list", value=item["key"],
+                      checked=" checked" if item["key"] in chosen else "")
+            + f'<p class="hint">{esc(tr(item["what"]))} '
+            f'<a href="{esc(item["home"])}" rel="noopener noreferrer" target="_blank">'
+            f'{esc(licence)}</a>. {_list_status(item, now)}</p></div>'
+        )
+    action = view.get("blocklist_action") or "junk"
+    note = tr("The phishing lists also give the message the {keyword} keyword. Your rules see "
+              "which list caught it in the header {header}, for example {example}.",
+              keyword="<code>$Phishing</code>", header="<code>X-Gateway-Blocklist</code>",
+              example='<code dir="ltr">header :is "X-Gateway-Blocklist" "openphish"</code>')
+    if action == "rules" and not view.get("rules_on"):
+        note += " " + tr("Turn on <strong>Apply rules in the gateway</strong> in the mailbox "
+                         "settings for your rules to see it.")
+    hidden = _hidden({"connection_id": view["connection_id"], "account_id": view["account_id"]})
+    allow = "\n".join(view.get("blocklist_allow") or [])
+    parts.append(f"""<form method="post" action="/mailboxes/blocklists" class="lists-form">
+  {hidden}
+  <fieldset class="list-choices"><legend class="sr-only">{tr("Blocklists")}</legend>{"".join(choices)}</fieldset>
+  <label class="field" for="list-action">{_named(tr("When a message is on a list"))}
+    <select id="list-action" name="action">{_choices([(key, tr(label)) for key, label in _LIST_ACTIONS], action)}</select>
+  </label>
+  <p class="hint">{note}</p>
+  <label class="field" for="list-allow">{_named(tr("Never catch these domains"), tr("One a line. A domain covers its subdomains."))}
+    <textarea id="list-allow" class="short" name="allow" rows="3" dir="ltr" spellcheck="false" autocomplete="off" placeholder="example.com">{esc(allow)}</textarea>
+  </label>
+  <div class="actions">
+    <button name="do" value="save" data-busy="{tr('Saving')}">{tr('Save')}</button>
+  </div>
+</form>""")
+    caught = (view.get("watch") or {}).get("caught") or []
+    parts.append(_rules_table(
+        "caught", tr("Caught lately"), caught,
+        empty=tr("Nothing caught since the gateway started."), when=True,
+    ))
+    return '<div class="panel">' + "\n".join(parts) + "</div>"
+
+
 def _gateway_rules(view: dict[str, Any]) -> str:
     if not view.get("rules_on"):
         return (
@@ -4483,6 +4562,9 @@ def _gateway_rules(view: dict[str, Any]) -> str:
     return '<div class="panel">' + "\n".join(parts) + "</div>"
 
 
+_RULE_PROBLEMS = {
+    "the server refused the keywords": N_("the server refused the keywords"),
+}
 _RULE_FLAGS = {
     "marked read": N_("marked read"),
     "marked answered": N_("marked answered"),
@@ -4509,6 +4591,11 @@ def _rule_result(text: str) -> str:
 
     parts = []
     for part in text.split("; "):
+        listed = re.fullmatch(r"on (.+?) \((.+)\)", part)
+        if listed:
+            parts.append(tr("on {list} ({domains})", list=listed.group(1),
+                            domains=listed.group(2)))
+            continue
         found = re.fullmatch(r"(copied to|moved to|kept in the inbox) ?(.*?)"
                              r"( \((?:[^()]*)\))?", part)
         if part == "left in the inbox":
@@ -4523,7 +4610,10 @@ def _rule_result(text: str) -> str:
             missing = re.fullmatch(r"the folder (.+) does not exist", part)
             parts.append(tr("the folder {folder} does not exist", folder=missing.group(1))
                          if missing else part)
-    return "; ".join(parts)
+    out = parts[0] if parts else ""
+    for part in parts[1:]:
+        out = tr("{before}; {after}", before=out, after=part)
+    return out
 
 
 def _rules_table(ident: str, title: str, rows: list[dict[str, Any]], *, empty: str,
@@ -4538,7 +4628,8 @@ def _rules_table(ident: str, title: str, rows: list[dict[str, Any]], *, empty: s
             result += " " + tr("(no folder {names}: it would stay in the inbox)",
                                names=", ".join(row["missing"]))
         if row.get("problem"):
-            result += f" ({row['problem']})"
+            problem = "; ".join(tr(_RULE_PROBLEMS.get(p, p)) for p in row["problem"].split("; "))
+            result += f" ({problem})"
         cells = ""
         if when:
             cells += (f'<td><span class="label">{tr("When")}</span><span data-ts="{esc(row["at"])}">'

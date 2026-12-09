@@ -360,6 +360,46 @@ cards, and can still be changed there. Comments are kept; a rule's name is
 written as Roundcube writes it, `# rule:[Name]`, so both read the same names.
 **Edit as Sieve text** and **Open in the form** switch between the two.
 
+### Blocklists
+
+The **Blocklists** part of a mailbox's Filters page checks each new message of
+the inbox against community lists of fraudulent domains, much as a DNS filter
+does for web pages. Each list is turned on per mailbox:
+
+| List | What it holds | Checked against | Licence |
+| ---- | ------------- | --------------- | ------- |
+| [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | Domains used for phishing, still active (about 390,000) | sender and links | MIT |
+| [OpenPhish](https://openphish.com/) community feed | Phishing links of the last days, updated every 12 hours | sender and links | free for non-commercial use |
+| [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) | Throwaway address services (about 10,000) | sender only | CC0 |
+
+- **What is checked**: the domains of `From`, `Sender` and `Reply-To`, and
+  those of the links in the text and HTML parts (the first 512 KiB of the
+  message, 500 links at most). A domain on a list also catches its
+  subdomains. Hosts that anyone can publish on (`docs.google.com`,
+  `firebasestorage.googleapis.com`, `pastebin.com`, IPFS gateways...) are
+  never caught by their domain alone; a link list still catches the exact
+  link on them. **Never catch these domains** exempts domains of your own.
+- **What it does**: by default the message moves to Junk, with the
+  `$Junk` keyword, and `$Phishing` (the IANA keyword for likely phishing)
+  when a phishing list caught it. With **Leave it in the inbox for my rules**,
+  the rules in the gateway decide: they read which list caught the message
+  in an added header, `X-Gateway-Blocklist: phishing-database`, for example
+  `if header :is "X-Gateway-Blocklist" "openphish" { fileinto "Suspect"; }`.
+  A header of that name already in the message is dropped first, so a sender
+  cannot forge it. The mail server never sees that header: it exists only
+  while the gateway's rules run. The Filters page lists what was caught lately.
+- **Downloads**: a list is downloaded the first time a mailbox turns it on,
+  then once a day (with `If-None-Match`, so an unchanged list costs one
+  request). A failed download keeps the last copy in use and says so on the
+  page. The lists live in `blocklists/` beside the store (`/data/blocklists`
+  in the compose file, or `MAIL_BLOCKLISTS_DIR`), and in memory once a mailbox
+  uses them (about 100 MB for Phishing.Database).
+- **Limits**: like the rules, the lists see the inbox only, a few moments
+  after a message arrives, and a mailbox connected *Read only* cannot use
+  them. The lists are written by their projects, not by the gateway: a
+  legitimate domain can appear on one, and Junk is the place to look for a
+  message that went missing.
+
 ### Full-text index
 
 `search_messages` asks the mail server, one folder at a time, and IMAP SEARCH is
