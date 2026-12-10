@@ -22,6 +22,7 @@ import html
 import json
 import re
 import zlib
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
@@ -38,6 +39,11 @@ CSRF_TOKEN: contextvars.ContextVar[str] = contextvars.ContextVar("csrf_token", d
 # Whether the signed-in user owns the gateway, set by the web app: the
 # masthead links to the admin pages for them only.
 IS_ADMIN: contextvars.ContextVar[bool] = contextvars.ContextVar("is_admin", default=False)
+# The signed-in user's connectors and what each holds, set by the web app as
+# a function: only the pages that draw the tree of the Connectors pages call it.
+TREE: contextvars.ContextVar[Callable[[], list[dict[str, Any]]] | None] = (
+    contextvars.ContextVar("tree", default=None)
+)
 _POST_FORM_RE = re.compile(r'(<form\b[^>]*\bmethod="post"[^>]*>)', re.IGNORECASE)
 
 
@@ -380,10 +386,134 @@ def _crumbs(trail: list[tuple[str, str]], here: str) -> str:
     )
 
 
-def _to_connector(connection_id: str, label: str) -> list[tuple[str, str]]:
-    """Connectors, then the card of one connector."""
-    return [(tr("Connectors"), "/connectors"),
-            (label or tr("Connector"), f"/connectors#c-{connection_id}")]
+_CURRENT = ' aria-current="page"'
+# What a connector holds, by kind: its icon, and where it opens.
+_KIND_ICONS = {"mail": "mail", "calendar": "calendar", "contacts": "book-user"}
+
+
+def _object_href(kind: str, connection_id: str, object_id: str, page: str = "") -> str:
+    """Where one thing a connector holds opens: its summary, or its setup for
+    an address book, which has nothing else to show. ``page`` picks a tab."""
+    if kind == "mail":
+        base, key = "/mailboxes", "account_id"
+    elif kind == "calendar":
+        base, key = "/calendars", "calendar_id"
+    else:
+        base, key = "/contacts", "contacts_id"
+    if not page:
+        page = "edit" if kind == "contacts" else "stats"
+    return f"{base}/{page}?{urlencode({'connection_id': connection_id, key: object_id})}"
+
+
+def _tree(selected: str) -> str:
+    """The connectors and what each holds, the open one marked: ``selected``
+    is the id of a connector, a mailbox, a calendar or an address book."""
+    provider = TREE.get()
+    groups = []
+    for connector in provider() if provider else []:
+        cid = connector["connection_id"]
+        name = connector["label"] or tr("Connector")
+        kids = "".join(
+            f'<li><a class="tree-node child" href="{esc(_object_href(kind, cid, oid))}"'
+            f'{_CURRENT if oid == selected else ""}>{_ico(_KIND_ICONS[kind], "", "sm")}'
+            f'<span class="tree-label">{esc(address)}</span>{icon("chevron-right")}</a></li>'
+            for kind, oid, address, _default in connector["items"]
+        )
+        groups.append(
+            f'<li class="tree-group"><a class="tree-node" href="/connectors/{esc(cid)}"'
+            f'{_CURRENT if cid == selected else ""}>{_avatar(name)}'
+            f'<span class="tree-label">{esc(name)}</span></a>'
+            f'{f"<ul>{kids}</ul>" if kids else ""}</li>'
+        )
+    return (
+        f'<nav class="tree" aria-label="{tr("Connectors")}"><div class="tree-head">'
+        f'<h2>{tr("Connectors")}</h2>'
+        f'{_icon_link("/connectors/new", "plus", tr("New connector"))}</div>'
+        f'<ul class="tree-list">{"".join(groups)}</ul></nav>'
+    )
+
+
+def _workspace(body: str, selected: str, *, index: bool = False) -> str:
+    """A page of the Connectors section: the tree beside what is open.
+
+    ``index`` is the page of the connectors themselves: on a small screen it
+    shows the tree alone, as a list; every other page shows what is open
+    alone, with a link back up.
+    """
+    # What is open comes first in the page, the tree after it: the stylesheet
+    # puts the tree on the left.
+    return (
+        f'<div class="ws{" ws-index" if index else ""}"><div class="ws-main">{body}</div>'
+        f'{_tree(selected)}</div>'
+    )
+
+
+def _object_head(
+    connection_id: str, connector: str, title: str, *, chips: str = "",
+    tabs: list[tuple[str, str, str]] | None = None, current: str = "", aside: str = "",
+) -> str:
+    """The head of a mailbox, a calendar or an address book: its connector
+    (the way back up), its name, what the agent may do with it, its tabs."""
+    up = (
+        f'<a class="ws-up" href="/connectors/{esc(connection_id)}">{icon("chevron-left")}'
+        f'<span>{esc(connector or tr("Connector"))}</span></a>'
+    )
+    nav = ""
+    if tabs:
+        links = "".join(
+            f'<a href="{esc(href)}"{_CURRENT if key == current else ""}>{esc(label)}</a>'
+            for key, label, href in tabs
+        )
+        nav = f'<nav class="tabs obj-tabs" aria-label="{esc(title)}">{links}</nav>'
+    chips_row = f'<div class="chips page-chips">{chips}</div>' if chips else ""
+    return f'{up}<div class="page-head obj-head"><h1>{esc(title)}</h1>{aside}</div>{chips_row}{nav}'
+
+
+def _object_tabs(kind: str, connection_id: str, object_id: str) -> list[tuple[str, str, str]]:
+    """The tabs of one thing a connector holds."""
+    def tab(key: str, label: str, page: str) -> tuple[str, str, str]:
+        return key, label, _object_href(kind, connection_id, object_id, page)
+
+    tabs = [] if kind == "contacts" else [tab("summary", tr("Summary"), "stats")]
+    if kind == "mail":
+        tabs.append(tab("filters", tr("Filters"), "filters"))
+    tabs += [tab("setup", tr("Setup"), "edit"), tab("calls", tr("Calls"), "calls")]
+    return tabs
+
+
+def _held_default(object_id: str) -> bool | None:
+    """Whether one thing a connector holds is its default, or None when the
+    connector has nothing else of that kind to choose between."""
+    provider = TREE.get()
+    for connector in provider() if provider else []:
+        for _kind, oid, _address, default in connector["items"]:
+            if oid == object_id:
+                return default
+    return None
+
+
+def _object_menu(kind: str, connection_id: str, object_id: str) -> str:
+    """The rest of what can be done with one thing a connector holds: make it
+    the default when there is a choice, take it off the connector."""
+    default = _held_default(object_id)
+    key = {"mail": "account_id", "calendar": "calendar_id", "contacts": "contacts_id"}[kind]
+    ids = {"connection_id": connection_id, key: object_id}
+    base = {"mail": "/mailboxes", "calendar": "/calendars", "contacts": "/contacts"}[kind]
+    items = ""
+    if default is False:
+        items += (
+            f'<form method="post" action="{base}/default">{_hidden(ids)}'
+            f'<button class="menu-item plain" data-busy="{tr("Setting")}">{icon("circle-check")}'
+            f'{tr("Set as default")}</button></form>'
+        )
+    items += (
+        f'<form method="get" action="{base}/remove">{_hidden(ids)}'
+        f'<button class="menu-item">{icon("trash-2")}{tr("Remove")}</button></form>'
+    )
+    return _pop(
+        f'{icon("ellipsis")}<span class="sr-only">{tr("More")}</span>', "icon-btn", items,
+        label=tr("More"), end=True,
+    )
 
 
 def _jump(links: list[tuple[str, str]]) -> str:
@@ -645,25 +775,27 @@ def _server_chip(name: str, value: str, title: str) -> str:
     return f'<span class="mini" title="{esc(title)}">{icon(name)}{esc(value)}</span>' if value else ""
 
 
+def _held_row(kind: str, connection_id: str, object_id: str, title: str, badges: str,
+              chips: list[str]) -> str:
+    """One thing a connector holds: the whole row opens it."""
+    return (
+        f'<li>{_ico(_KIND_ICONS[kind], "", "sm")}<div class="row-main"><div class="row-line">'
+        f'<a class="row-title" href="{esc(_object_href(kind, connection_id, object_id))}">'
+        f'{esc(title)}</a></div><span class="row-sub minis">{badges}{"".join(chips)}</span></div>'
+        f'<div class="row-end">{icon("chevron-right")}</div></li>'
+    )
+
+
 def _mailbox_rows(connection: dict[str, Any]) -> str:
     rows = []
     cid = connection["connection_id"]
     for box in connection["accounts"]:
-        ids = {"connection_id": cid, "account_id": box["account_id"]}
-        query = f'connection_id={esc(cid)}&amp;account_id={esc(box["account_id"])}'
         sends_as = box.get("sends_as") or [box["address"]]
         extra = [a for a in sends_as if a != box["address"]]
         # "Default" means something only beside another mailbox.
         default = (
-            ""
-            if len(connection["accounts"]) < 2
-            else _badge(tr("Default"), "default")
-            if box["is_default"]
-            else (
-                '<form method="post" action="/mailboxes/default">'
-                f"{_hidden(ids)}"
-                f'<button class="small secondary quiet" data-busy="{tr("Setting")}">{tr("Set as default")}</button></form>'
-            )
+            _badge(tr("Default"), "default")
+            if len(connection["accounts"]) > 1 and box["is_default"] else ""
         )
         # The incoming server says which service it is; the outgoing one and
         # the way it signs in are in its tooltip.
@@ -681,28 +813,16 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
             chips.append(_server_chip("list-filter", tr("Rules"), tr("Rules in the gateway")))
         if box.get("index"):
             chips.append(_server_chip("database", tr("Indexed"), box["index"]))
-        tools = (
-            _icon_link(f"/mailboxes/stats?{query}", "chart-column", tr("Statistics"))
-            + _icon_link(f"/mailboxes/filters?{query}", "filter", tr("Filters"))
-            + _icon_link(f"/mailboxes/edit?{query}", "pencil", tr("Edit"))
-            + _icon_form("/mailboxes/remove", ids, "trash-2", tr("Remove"), cls="danger")
-        )
-        rows.append(
-            f"""<li>{_ico("mail", "", "sm")}
-  <div class="row-main"><div class="row-line"><a class="row-title" href="/mailboxes/stats?{query}">{esc(box["address"])}</a>{default}</div>
-  <span class="row-sub minis">{access_badge(box["read_only"], box.get("drafts_only", False))}{"".join(chips)}</span></div>
-  <div class="row-end"><span class="tools">{tools}</span></div>
-</li>"""
-        )
+        badges = default + access_badge(box["read_only"], box.get("drafts_only", False))
+        rows.append(_held_row("mail", cid, box["account_id"], box["address"], badges, chips))
     return "".join(rows)
 
 
 def _calendar_rows(connection: dict[str, Any]) -> str:
     cid = connection["connection_id"]
+    calendars = connection.get("calendars", [])
     rows = []
-    for calendar in connection.get("calendars", []):
-        ids = {"connection_id": cid, "calendar_id": calendar["account_id"]}
-        query = f'connection_id={esc(cid)}&amp;calendar_id={esc(calendar["account_id"])}'
+    for calendar in calendars:
         host = re.sub(r"^https?://", "", calendar["url"] or "").split("/")[0]
         chips = [
             _server_chip("globe", host, f"CalDAV {calendar['url']}"),
@@ -710,18 +830,13 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         ]
         if calendar.get("index"):
             chips.append(_server_chip("database", tr("Indexed"), calendar["index"]))
-        tools = (
-            _icon_link(f"/calendars/stats?{query}", "chart-column", tr("Statistics"))
-            + _icon_link(f"/calendars/edit?{query}", "pencil", tr("Edit"))
-            + _icon_form("/calendars/remove", ids, "trash-2", tr("Remove"), cls="danger")
+        default = (
+            _badge(tr("Default"), "default")
+            if len(calendars) > 1 and calendar.get("is_default") else ""
         )
-        rows.append(
-            f"""<li>{_ico("calendar", "", "sm")}
-  <div class="row-main"><a class="row-title" href="/calendars/stats?{query}">{esc(calendar["address"])}</a>
-  <span class="row-sub minis">{calendar_badge(calendar["read_only"])}{"".join(chips)}</span></div>
-  <div class="row-end"><span class="tools">{tools}</span></div>
-</li>"""
-        )
+        badges = default + calendar_badge(calendar["read_only"])
+        rows.append(_held_row("calendar", cid, calendar["account_id"], calendar["address"],
+                              badges, chips))
     return "".join(rows)
 
 
@@ -729,63 +844,47 @@ def _contacts_rows(connection: dict[str, Any]) -> str:
     cid = connection["connection_id"]
     rows = []
     for book in connection.get("contacts", []):
-        ids = {"connection_id": cid, "contacts_id": book["account_id"]}
         host = re.sub(r"^https?://", "", book["url"] or "").split("/")[0]
-        tools = (
-            _icon_link(f'/contacts/edit?connection_id={esc(cid)}&amp;contacts_id='
-                       f'{esc(book["account_id"])}', "pencil", tr("Edit"))
-            + _icon_form("/contacts/remove", ids, "trash-2", tr("Remove"), cls="danger")
-        )
-        rows.append(
-            f"""<li>{_ico("book-user", "", "sm")}
-  <div class="row-main"><span class="row-title">{esc(book["address"])}</span>
-  <span class="row-sub minis">{_badge(tr("Read only"), "read")}{_server_chip("globe", host, f"CardDAV {book['url']}")}</span></div>
-  <div class="row-end"><span class="tools">{tools}</span></div>
-</li>"""
-        )
+        rows.append(_held_row(
+            "contacts", cid, book["account_id"], book["address"], _badge(tr("Read only"), "read"),
+            [_server_chip("globe", host, f"CardDAV {book['url']}")],
+        ))
     return "".join(rows)
 
 
-def _connector_card(connection: dict[str, Any]) -> str:
+def _connector_pane(connection: dict[str, Any]) -> str:
+    """One connector: what it holds, whether its agent uses it, and what can
+    be done with it."""
     activity = connection.get("activity") or {}
     series = activity.get("series") or []
-    spark = charts.sparkline(
-        series,
-        label=tr("{calls} calls over the last {days} days, {failed} of them failed or refused this week",
-                 calls=num(sum(series)), days=num(len(series)),
-                 failed=num(activity.get("errors_7d", 0))),
-    )
-    if activity.get("last_used"):
-        used = (f'<span class="mini" title="{esc(tr("Last used {when}", when=activity["last_used"]))}">'
-                f'{icon("clock")}{esc(activity["last_used"])}</span>')
-    else:
-        used = _badge(tr("Never used"), "idle")
-    rows = _mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
     connection_id = esc(connection["connection_id"])
+    name = connection["label"] or tr("Connector")
     adds = (
         (f"/connections/{connection_id}", "mail", tr("Add a mailbox"), tr("Mailbox")),
         (f"/connections/{connection_id}/calendar", "calendar", tr("Add a calendar"), tr("Calendar")),
         (f"/connections/{connection_id}/contacts", "book-user", tr("Add an address book"),
          tr("Address book")),
     )
+    rows = _mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
     if rows:
-        body = f'<ul class="rows attached-rows">{rows}</ul>'
-    else:
-        picks = "".join(
-            f'<a class="pick" href="{href}">{_ico(name, "", "sm")}<span>{word}</span></a>'
-            for href, name, _label, word in adds
+        add_menu = _pop(
+            f'{icon("plus")}{tr("Add")}{icon("chevron-down")}', "btn small secondary",
+            "".join(f'<a href="{href}">{icon(ico)}{label}</a>' for href, ico, label, _ in adds),
+            label=tr("Add to this connector"), end=True,
         )
-        body = (
+        held = f'<ul class="rows held-rows">{rows}</ul>'
+    else:
+        add_menu = ""
+        picks = "".join(
+            f'<a class="pick" href="{href}">{_ico(ico, "", "sm")}<span>{word}</span></a>'
+            for href, ico, _label, word in adds
+        )
+        held = (
             f'<div class="empty-note">{_ico("unplug", "warn", "sm")}<span>'
             f'{tr("Nothing attached yet: an agent can do nothing with it.")}</span></div>'
             f'<div class="picks">{picks}</div>'
         )
     can_send = connection.get("can_send", True)
-    add_menu = _pop(
-        f'{icon("plus")}{tr("Add")}{icon("chevron-down")}', "btn small secondary",
-        "".join(f'<a href="{href}">{icon(name)}{label}</a>' for href, name, label, _ in adds),
-        label=tr("Add to this connector"),
-    )
     more_menu = _pop(
         f'{icon("ellipsis")}<span class="sr-only">{tr("More")}</span>', "icon-btn",
         f'<a href="/connections/{connection_id}/rename">{icon("pencil")}{tr("Rename")}</a>'
@@ -796,37 +895,54 @@ def _connector_card(connection: dict[str, Any]) -> str:
             f'{tr("Stop sending")}</button></form>'
             if can_send else ""
         )
-        +         f'<form method="get" action="/connections/remove">'
+        + f'<form method="get" action="/connections/remove">'
         f'{_hidden({"connection_id": connection["connection_id"]})}'
         f'<button class="menu-item">{icon("trash-2")}{tr("Delete connector")}</button></form>',
         label=tr("More"), end=True,
     )
-    # Off, sending is one click away on the card itself: the mailbox's own
-    # access choice does not turn it on.
-    allow_sending = "" if can_send else (
-        f'<form method="post" action="/connections/{connection_id}/sending" class="inline">'
-        f'{_hidden({"allow": "1"})}'
-        f'<button class="small secondary" data-busy="{tr("Saving")}">{icon("send")}{tr("Allow sending")}'
-        f"</button></form>"
+    # The agent's calls: whether it uses this connector at all.
+    spark = charts.sparkline(
+        series,
+        label=tr("{calls} calls over the last {days} days, {failed} of them failed or refused this week",
+                 calls=num(sum(series)), days=num(len(series)),
+                 failed=num(activity.get("errors_7d", 0))),
     )
-    name = connection["label"] or tr("Connector")
+    if activity.get("last_used"):
+        used = esc(tr("Last used {when}", when=activity["last_used"]))
+    elif rows:
+        used = esc(tr("Never used")) + ". " + esc(tr("Paste its connection details into Claude."))
+    else:
+        used = esc(tr("Never used"))
+    calls = (
+        f'<section class="tile" aria-labelledby="calls-{connection_id}"><div class="tile-head">'
+        f'<h2 id="calls-{connection_id}">'
+        f'{esc(trn("Calls, last {count} day", "Calls, last {count} days", len(series)))}</h2>'
+        f'<div class="tile-actions"><a class="more-link" href="/logs?connection_id={connection_id}">'
+        f'{tr("Activity")}{icon("chevron-right")}</a></div></div>'
+        f'<div class="big-spark">{spark}</div><p class="tile-note">{used}</p></section>'
+    )
+    # Sending is said only when it is off: then it is one click away.
+    sending = "" if can_send else (
+        f'<section class="tile send-off" aria-labelledby="send-{connection_id}">'
+        f'<div class="tile-head">{_ico("ban", "warn", "sm")}'
+        f'<h2 id="send-{connection_id}">{tr("Sending is off for this connector.")}</h2></div>'
+        f'<p class="tile-note">{tr("None of its mailboxes sends, whatever its own setting.")}</p>'
+        f'<form method="post" action="/connections/{connection_id}/sending">'
+        f'{_hidden({"allow": "1"})}'
+        f'<button class="small secondary" data-busy="{tr("Saving")}">{icon("send")}'
+        f'{tr("Allow sending")}</button></form></section>'
+    )
     return f"""
-<section class="tile connector" aria-labelledby="c-{connection_id}">
-  <div class="connector-head">
-    {_avatar(name)}
-    <h2 id="c-{connection_id}">{esc(name)}</h2>
-    <div class="vitals">{spark}{used}</div>
-  </div>
-  {body}
-  <div class="connector-foot">
-    {add_menu if rows else ""}
-    <div class="actions manage">
-      {allow_sending}
-      <a class="btn small secondary quiet" href="/connections/{connection_id}/credentials">{icon("key-round")}{tr("Connection details")}</a>
-      {more_menu}
-    </div>
-  </div>
-</section>"""
+<a class="ws-up ws-up-list" href="/connectors">{icon("chevron-left")}<span>{tr("Connectors")}</span></a>
+<div class="page-head"><h1>{_avatar(name, "lg")}{esc(name)}</h1>
+  <div class="actions"><a class="btn" href="/connections/{connection_id}/credentials">{icon("key-round")}{tr("Connection details")}</a>{more_menu}</div></div>
+<div class="ws-cols">
+  <section class="tile" aria-labelledby="held-{connection_id}">
+    <div class="tile-head"><h2 id="held-{connection_id}">{tr("Contents")}</h2><div class="tile-actions">{add_menu}</div></div>
+    {held}
+  </section>
+  <div class="ws-side">{sending}{calls}</div>
+</div>"""
 
 
 def _pop(face: str, cls: str, items: str, *, label: str, end: bool = False) -> str:
@@ -911,27 +1027,25 @@ def connectors_page(
     notice: str = "",
     *,
     open_registration: bool = False,
+    selected: str = "",
 ) -> str:
-    cards = (
-        "".join(_connector_card(connection) for connection in connections)
-        if connections
-        else _tile(_empty("plug", tr("No connector yet. Create one for each agent.")))
-    )
-    new = (
-        ""
-        if connections
-        else f'<a class="tile add-tile" href="/connectors/new">{_ico("plus")}'
-        f"<span>{tr('New connector')}</span></a>"
-    )
-    body = f"""
+    """The connectors and what each holds, one of them open: ``selected``,
+    else the newest (``index``, where a small screen shows the list alone)."""
+    notices = _notice(error, "error") + _notice(notice, "ok")
+    if not connections:
+        body = f"""
 <div class="hero">
   <div><h1>{tr('Connectors')}</h1></div>
   <a class="btn" href="/connectors/new">{icon("plus")}{tr("New connector")}</a>
 </div>
-{_notice(error, "error")}{_notice(notice, "ok")}
-<div class="cards">{cards}{new}</div>
+{notices}
+<div class="cards">{_tile(_empty("plug", tr("No connector yet. Create one for each agent.")))}<a class="tile add-tile" href="/connectors/new">{_ico("plus")}<span>{tr('New connector')}</span></a></div>
 """
-    return page(body, title=tr("Connectors"), wide=True, email=email, current="connectors")
+        return page(body, title=tr("Connectors"), wide=True, email=email, current="connectors")
+    shown = next((c for c in connections if c["connection_id"] == selected), connections[0])
+    title = shown["label"] or tr("Connector") if selected else tr("Connectors")
+    body = notices + _workspace(_connector_pane(shown), shown["connection_id"], index=not selected)
+    return page(body, title=title, wide=True, email=email, current="connectors")
 
 
 # ---------------------------------------------------------------------------
@@ -1734,14 +1848,17 @@ def credentials_page(
   <p class="path">{path}</p>
 </div>"""
         foot = (
-            f'<a class="btn" href="/connectors">{icon("check")}{tr("Done")}</a>'
+            f'<a class="btn" href="/connectors/{connection_id}">{icon("check")}{tr("Done")}</a>'
             + ("" if attached else
                f'<a class="btn secondary" href="/connections/{connection_id}">{icon("plus")}'
                f'{tr("Add a mailbox")}</a>')
         )
     else:
-        head = _header(connection["label"] or tr("Connector"), trail=[(tr("Connectors"), "/connectors")],
-                       name="key-round") + f'<p class="path">{path}</p>'
+        head = (
+            _object_head(connection["connection_id"], connection["label"],
+                         tr("Connection details"))
+            + f'<p class="path">{path}</p>'
+        )
         foot = (
             f'<form method="get" action="/connections/rotate">'
             f'{_hidden({"connection_id": connection["connection_id"]})}'
@@ -1758,9 +1875,10 @@ def credentials_page(
   {_tip(tr("Authorized redirect URLs: {urls}.", urls=redirects))}</div></div>
 """
     return page(
-        body,
+        body if fresh else _workspace(body, connection["connection_id"]),
         title=tr("{name} details", name=connection["label"] or tr("Connector")),
         email=connection.get("email", ""),
+        wide=not fresh,
         current="connectors",
     )
 
@@ -2121,19 +2239,26 @@ def mailbox_form_page(
             f'<summary>{_ico(name, "", "sm")}<span>{esc(title)}</span></summary>{inner}</details>'
         )
 
-    head = (
-        _stepper(2) + _header(title, name="mail")
-        if wizard
-        else _header(title, trail=_to_connector(connection["connection_id"], connection["label"]),
-                     name="mail")
-    )
+    cid = connection["connection_id"]
+    if wizard:
+        head = _stepper(2) + _header(title, name="mail")
+    elif editing:
+        head = _object_head(
+            cid, connection["label"], str((values or {}).get("address") or title),
+            chips=access_badge(bool(_checked(values, "read_only")),
+                               bool(_checked(values, "drafts_only"))),
+            tabs=_object_tabs("mail", cid, editing), current="setup",
+            aside=_object_menu("mail", cid, editing),
+        )
+    else:
+        head = _object_head(cid, connection["label"], title)
     skip = (
         f'<a class="btn secondary quiet" href="/connections/{esc(connection["connection_id"])}'
         f'/credentials?fresh=1">{tr("Skip")}{icon("arrow-right")}</a>'
         if wizard
         else ""
     )
-    cancel = (f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>'
+    cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
               if editing else "")
     actions = (
         f'<button type="submit" data-busy="{tr("Checking and saving")}">{submit}</button>'
@@ -2163,7 +2288,10 @@ def mailbox_form_page(
   ], actions)}
 </form>
 """
-    return page(body, title=title, email=connection.get("email", ""), current="connectors")
+    if not wizard:
+        body = _workspace(body, editing or cid)
+    return page(body, title=title, email=connection.get("email", ""), wide=not wizard,
+                current="connectors")
 
 
 def _password_lender(
@@ -2323,7 +2451,8 @@ def _dav_form(
                  "get_contact. It cannot add, change or delete a contact.") + "</span></div>",
             title=tr("What the agent may do"), name="shield", span="span-12",
         ))
-    cancel = (f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>'
+    cid = connection["connection_id"]
+    cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
               if editing else "")
     test = "test-calendar" if calendar else "test-contacts"
     actions = (
@@ -2331,8 +2460,19 @@ def _dav_form(
         f'<button type="button" class="secondary" data-action="{test}">{icon("zap")}'
         f'{tr("Test connection")}</button>{cancel}{_tip(saved_note)}'
     )
+    kind_key = "calendar" if calendar else "contacts"
+    if editing:
+        head = _object_head(
+            cid, connection["label"], str((values or {}).get("address") or title),
+            chips=calendar_badge(bool(_checked(values, "read_only"))) if calendar
+            else _badge(tr("Read only"), "read"),
+            tabs=_object_tabs(kind_key, cid, editing), current="setup",
+            aside=_object_menu(kind_key, cid, editing),
+        )
+    else:
+        head = _object_head(cid, connection["label"], title)
     body = f"""
-{_header(title, trail=_to_connector(connection["connection_id"], connection["label"]), name="calendar" if calendar else "book-user")}
+{head}
 {_notice(error, "error")}{lost_password}
 <form method="post" action="{esc(action)}" class="tiles-form side-form">
   {ids}
@@ -2340,7 +2480,8 @@ def _dav_form(
   {_form_side([], actions)}
 </form>
 """
-    return page(body, title=title, email=connection.get("email", ""), current="connectors")
+    return page(_workspace(body, editing or cid), title=title, email=connection.get("email", ""),
+                wide=True, current="connectors")
 
 
 def calendar_form_page(
@@ -2536,6 +2677,45 @@ def call_rows(entries: list[dict[str, Any]]) -> str:
     return "".join(_call_row(entry) for entry in entries)
 
 
+def _call_drawer() -> str:
+    """The side panel a call opens in (the script fills it)."""
+    return (
+        '<dialog id="call-panel" class="drawer" aria-labelledby="call-panel-title">'
+        f'<div class="drawer-head"><h2 id="call-panel-title">{tr("Call")}</h2>'
+        f'<button type="button" class="icon-btn" data-close title="{tr("Close")}">{icon("x")}'
+        f'<span class="sr-only">{tr("Close")}</span></button></div>'
+        '<div class="drawer-body"></div></dialog>'
+    )
+
+
+def object_calls_page(
+    email: str, view: dict[str, Any], entries: list[dict[str, Any]], *, kind: str, more: bool,
+) -> str:
+    """The latest calls an agent made on one mailbox, calendar or address book,
+    newest first; the Activity page has them all, with its filters."""
+    cid, oid = view["connection_id"], view["object_id"]
+    head = _object_head(
+        cid, view["connector"], view["address"], tabs=_object_tabs(kind, cid, oid),
+        current="calls", aside=_object_menu(kind, cid, oid),
+    )
+    everything = f"/logs?{urlencode({'connection_id': cid, 'account': view['address']})}"
+    more_link = (
+        f'<div class="live-foot"><a class="btn secondary small" href="{esc(everything)}">'
+        f'{icon("chevrons-down")}{tr("Older calls")}</a></div>'
+        if more else ""
+    )
+    calls = (
+        f'<ul class="rows calls obj-calls">{call_rows(entries)}</ul>{more_link}'
+        if entries
+        else _empty("radio", tr("No call yet."))
+    )
+    body = f"""{head}
+<section class="tile live-tile" aria-label="{tr('Calls')}">{calls}</section>
+{_call_drawer()}"""
+    return page(_workspace(body, oid), title=view["address"], wide=True, email=email,
+                current="connectors")
+
+
 def live_log_page(
     email: str,
     entries: list[dict[str, Any]],
@@ -2599,13 +2779,7 @@ def live_log_page(
     privacy = _tip(tr("The log keeps each call and the first {count} characters of its "
                       "response, encrypted. It never keeps attachments or passwords.",
                       count=num(RESPONSE_CHARS)))
-    drawer = (
-        '<dialog id="call-panel" class="drawer" aria-labelledby="call-panel-title">'
-        f'<div class="drawer-head"><h2 id="call-panel-title">{tr("Call")}</h2>'
-        f'<button type="button" class="icon-btn" data-close title="{tr("Close")}">{icon("x")}'
-        f'<span class="sr-only">{tr("Close")}</span></button></div>'
-        '<div class="drawer-body"></div></dialog>'
-    )
+    drawer = _call_drawer()
     body = f"""
 {_activity_head("live", trn("{count} call in 24 hours", "{count} calls in 24 hours", last_24h))}
 <section class="tile live-tile" aria-labelledby="live-title">
@@ -4364,21 +4538,7 @@ def mailbox_stats_page(
     trail: list[tuple[str, str]] | None = None, current: str = "connectors",
 ) -> str:
     """One mailbox in detail: how it grew, what arrives, who sends it."""
-    if trail is None:
-        trail = _to_connector(box["connection_id"], box["connector"])
-        settings = (
-            f'<a class="btn secondary" href="/mailboxes/edit?connection_id='
-            f'{esc(box["connection_id"])}&amp;account_id={esc(box["account_id"])}">'
-            f'{icon("settings")}{tr("Edit settings")}</a>'
-        )
-        # Always: the blocklists live on the Filters page, for any mailbox.
-        settings = (
-            f'<div class="actions"><a class="btn secondary" href="/mailboxes/filters?'
-            f'connection_id={esc(box["connection_id"])}&amp;account_id='
-            f'{esc(box["account_id"])}">{icon("filter")}{tr("Filters")}</a>{settings}</div>'
-        )
-    else:
-        settings = ""
+    own = trail is None  # the mailbox's user, in the Connectors section
     count = box["count"]
     good = count is not None and not count.error
     recent = count.recent if good else None
@@ -4467,19 +4627,41 @@ def mailbox_stats_page(
         if box["counting"] and recent is None
         else ""
     )
-    jump = _jump([(label, ident) for ident, label, _ in blocks]) if len(blocks) > 2 else ""
-    body = f"""
-{_header(box["address"], settings, trail=trail, face=box["address"])}
-<div class="chips page-chips">{access_badge(box["read_only"], box.get("drafts_only", False))}
-  {_chip(esc(box["connector"]), "plug", title=tr("Connector"))}
-  {_chip(f'<span class="mono">{esc(box["imap_host"])}</span>', "server", title=tr("Mail server"))}</div>
+    # Under the tabs of a mailbox, a second row of links would be one too many.
+    jump = (_jump([(label, ident) for ident, label, _ in blocks])
+            if len(blocks) > 2 and not own else "")
+    server_chip = _chip(f'<span class="mono">{esc(box["imap_host"])}</span>', "server",
+                        title=tr("Mail server"))
+    content = f"""
 {poll}
 <dl class="figures" aria-label="{tr('Key figures')}">{"".join(kpis)}</dl>
 {jump}
 {_parts(blocks)}
 {index_note}
 """
+    if own:
+        head = _mailbox_head(box, "summary",
+                             chips=access_badge(box["read_only"], box.get("drafts_only", False))
+                             + server_chip)
+        body = _workspace(head + content, box["account_id"])
+    else:
+        body = f"""
+{_header(box["address"], trail=trail, face=box["address"])}
+<div class="chips page-chips">{access_badge(box["read_only"], box.get("drafts_only", False))}
+  {_chip(esc(box["connector"]), "plug", title=tr("Connector"))}
+  {server_chip}</div>
+{content}"""
     return page(body, title=box["address"], wide=True, email=email, current=current)
+
+
+def _mailbox_head(view: dict[str, Any], tab: str, *, chips: str = "") -> str:
+    """The head of every page of one mailbox: its connector, its address, its tabs."""
+    cid, aid = view["connection_id"], view["account_id"]
+    return _object_head(
+        cid, view["connector"], view["address"], chips=chips,
+        tabs=_object_tabs("mail", cid, aid), current=tab,
+        aside=_object_menu("mail", cid, aid),
+    )
 
 
 def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
@@ -4497,29 +4679,31 @@ def calendar_stats_page(email: str, view: dict[str, Any], *, now: float) -> str:
         if stats is None and view["counting"]
         else ""
     )
-    settings = (
-        f'<a class="btn secondary" href="/calendars/edit?connection_id='
-        f'{esc(view["connection_id"])}&amp;calendar_id={esc(view["calendar_id"])}">'
-        f'{icon("settings")}{tr("Edit settings")}</a>'
-        if view.get("calendar_id") else ""
-    )
-    trail = _to_connector(view.get("connection_id", ""), view["connector"])
     content = (
         f'<dl class="figures" aria-label="{tr("Key figures")}">{calendar_figures(stats)}</dl>'
         + calendar_panels(stats, now=now)
         if stats is not None
         else _empty("calendar", state)
     )
-    body = f"""
-{_header(view["address"], settings, trail=trail, face=view["address"])}
-<div class="chips page-chips">{calendar_badge(view["read_only"])}
-  {_chip(esc(view["connector"]), "plug", title=tr("Connector"))}
-  {_chip(f'<span class="mono">{esc(view["url"])}</span>', "server", title=tr("Calendar server"))}
-  {_chip(esc(view["timezone"]), "globe", title=tr("Time zone"))}</div>
-{poll}
-{content}
-"""
+    chips = (
+        calendar_badge(view["read_only"])
+        + _chip(f'<span class="mono">{esc(view["url"])}</span>', "server",
+                title=tr("Calendar server"))
+        + _chip(esc(view["timezone"]), "globe", title=tr("Time zone"))
+    )
+    head = _calendar_head(view, "summary", chips=chips)
+    body = _workspace(f"{head}{poll}{content}", view.get("calendar_id", ""))
     return page(body, title=view["address"], wide=True, email=email, current="connectors")
+
+
+def _calendar_head(view: dict[str, Any], tab: str, *, chips: str = "") -> str:
+    """The head of every page of one calendar account."""
+    cid, oid = view["connection_id"], view.get("calendar_id", "")
+    return _object_head(
+        cid, view["connector"], view["address"], chips=chips,
+        tabs=_object_tabs("calendar", cid, oid), current=tab,
+        aside=_object_menu("calendar", cid, oid),
+    )
 
 
 RULES_EXAMPLE = """require ["fileinto", "imap4flags"];
@@ -4532,21 +4716,15 @@ if header :contains "list-id" "newsletter.example.com" {
 
 def mailbox_filters_page(email: str, view: dict[str, Any]) -> str:
     """A mailbox's rules: those the gateway runs, and the scripts on its server."""
-    query = (f'connection_id={esc(view["connection_id"])}'
-             f'&amp;account_id={esc(view["account_id"])}')
-    trail = [
-        *_to_connector(view["connection_id"], view["connector"]),
-        (view["address"], f"/mailboxes/stats?{query.replace('&amp;', '&')}"),
-    ]
-    settings = f'<a class="btn secondary" href="/mailboxes/edit?{query}">{tr("Edit settings")}</a>'
     body = f"""
-{_header(tr("Filters"), settings, trail=trail)}
+{_mailbox_head(view, "filters")}
 {_block("blocklists", tr("Blocklists"), _blocklists(view), aside=_tip(tr("Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.")))}
 {_block("gateway", tr("Rules in the gateway"), _gateway_rules(view))}
 {_block("server", tr("Filters on the mail server"), _server_filters(view))}
 """
-    return page(body, title=tr("Filters of {address}", address=view["address"]), email=email,
-                current="connectors")
+    return page(_workspace(body, view["account_id"]),
+                title=tr("Filters of {address}", address=view["address"]), email=email,
+                wide=True, current="connectors")
 
 
 def _rules_editor(view: dict[str, Any], name: str, form_mode: bool, *, scope: str) -> str:
@@ -4573,11 +4751,6 @@ def mailbox_script_page(email: str, view: dict[str, Any]) -> str:
     """One filter script of the mail server, to change in the form or as text."""
     ids = {"connection_id": view["connection_id"], "account_id": view["account_id"]}
     back = f"/mailboxes/filters?{_query(ids)}"
-    trail = [
-        *_to_connector(view["connection_id"], view["connector"]),
-        (view["address"], f"/mailboxes/stats?{urlencode(ids)}"),
-        (tr("Filters"), f"/mailboxes/filters?{urlencode(ids)}"),
-    ]
     new = bool(view.get("new"))
     title = tr("New filter script") if new else tr("Filter script {name}", name=view["name"])
     parts = []
@@ -4620,10 +4793,12 @@ def mailbox_script_page(email: str, view: dict[str, Any]) -> str:
         parts.append(f'<p class="muted">{tr("Extensions this server knows:")} '
                      f'<span class="mono">{esc(view["extensions"])}</span></p>')
     body = f"""
-{_header(title, trail=trail)}
+{_mailbox_head(view, "filters")}
+<h2 class="sub-title">{esc(title)}</h2>
 <div class="panel">{"".join(parts)}</div>
 """
-    return page(body, title=title, email=email, current="connectors")
+    return page(_workspace(body, view["account_id"]), title=title, email=email, wide=True,
+                current="connectors")
 
 
 _LIST_ACTIONS = (

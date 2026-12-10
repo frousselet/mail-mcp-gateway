@@ -452,6 +452,17 @@
  "Call": "Galv",
  "Close": "Serriñ",
  "Calls": "Galvoù",
+ "Contents": "Danvez",
+ "None of its mailboxes sends, whatever its own setting.": "Boestl ebet anezhañ ne gas, petra bennak e arventenn.",
+ "Setup": "Arventennoù",
+ "Summary": "Berradenn",
+ "Calls, last {count} day": {
+  "one": "Galvoù, an {count} devezh diwezhañ",
+  "two": "Galvoù, an {count} devezh diwezhañ",
+  "few": "Galvoù, an {count} devezh diwezhañ",
+  "many": "Galvoù, an {count} devezh diwezhañ",
+  "other": "Galvoù, an {count} devezh diwezhañ"
+ },
  "Kept for {period}": "Miret e-pad {period}",
  "Every call kept": "Pep galv miret",
  ", since {date}": ", abaoe {date}",

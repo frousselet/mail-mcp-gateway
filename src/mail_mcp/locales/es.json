@@ -416,6 +416,14 @@
  "Call": "Llamada",
  "Close": "Cerrar",
  "Calls": "Llamadas",
+ "Contents": "Contenido",
+ "None of its mailboxes sends, whatever its own setting.": "Ninguno de sus buzones envía, sea cual sea su propio ajuste.",
+ "Setup": "Ajustes",
+ "Summary": "Resumen",
+ "Calls, last {count} day": {
+  "one": "Llamadas, último {count} día",
+  "other": "Llamadas, últimos {count} días"
+ },
  "Kept for {period}": "Se conservan {period}",
  "Every call kept": "Se conservan todas las llamadas",
  ", since {date}": ", desde el {date}",

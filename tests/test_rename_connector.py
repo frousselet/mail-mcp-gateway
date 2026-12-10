@@ -45,7 +45,7 @@ async def test_a_new_name_changes_the_name_and_nothing_else(client):
     )
 
     assert response.status_code == 303, response.text
-    assert response.headers["location"] == "/connectors?notice=connector_renamed"
+    assert response.headers["location"] == f"/connectors/{connection_id}?notice=connector_renamed"
     after = server.STORE.get_connection(connection_id)
     assert after.label == "Claude on the lab"
     assert (after.client_id, after.client_secret) == (before.client_id, before.client_secret)

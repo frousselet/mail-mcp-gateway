@@ -343,6 +343,9 @@ class BrowserGuard:
                 token = session["csrf"] = secrets.token_urlsafe(24)
             ui.CSRF_TOKEN.set(token)
         ui.IS_ADMIN.set(False)  # until _uid says otherwise for this request
+        # The Connectors pages draw the signed-in user's connectors beside
+        # what is open: read only by the pages that show them.
+        ui.TREE.set(lambda: _tree_of(_uid(Request(scope)) or ""))
         path = scope.get("path", "")
         machine = path.startswith(_MACHINE_PATHS)
         # The browser's language until _uid finds the person's own setting.
@@ -424,6 +427,30 @@ def _uid(request: Request) -> str | None:
         if user.get("language") in i18n.LANGUAGES:
             i18n.LANGUAGE.set(user["language"])
     return uid
+
+
+def _tree_of(uid: str) -> list[dict[str, Any]]:
+    """A user's connectors and what each holds, for the tree of the Connectors
+    pages: ``(kind, id, address, default)`` for each, ``default`` being None
+    when the connector has nothing else of that kind to choose between."""
+    store = _store()
+    tree = []
+    for connection in store.list_connections(owner_id=uid) if store and uid else []:
+        mailboxes, calendars = connection.accounts, connection.calendars
+        items = [
+            ("mail", box.account_id, box.address,
+             box.account_id == connection.default_account_id if len(mailboxes) > 1 else None)
+            for box in mailboxes
+        ] + [
+            ("calendar", calendar.account_id, calendar.address,
+             calendar.account_id == connection.default_calendar_id
+             if len(calendars) > 1 else None)
+            for calendar in calendars
+        ] + [("contacts", book.account_id, book.address, None)
+             for book in connection.address_books]
+        tree.append({"connection_id": connection.connection_id, "label": connection.label,
+                     "items": items})
+    return tree
 
 
 def _json_options(options) -> dict:
@@ -539,8 +566,11 @@ async def _views(request: Request):
     return email, connections, overview
 
 
-async def _dashboard(request: Request, error: str = "", notice: str = "") -> HTMLResponse:
-    """The connectors page (named for what it used to be: the home page)."""
+async def _dashboard(
+    request: Request, error: str = "", notice: str = "", *, selected: str = "",
+) -> HTMLResponse:
+    """The connectors page (named for what it used to be: the home page),
+    ``selected`` open, else the newest connector."""
     email, connections, _ = await _views(request)
     if not notice:
         notice = _notice_text(request.query_params.get("notice", ""))
@@ -551,9 +581,15 @@ async def _dashboard(request: Request, error: str = "", notice: str = "") -> HTM
             error=error,
             notice=notice,
             open_registration=_signup_open_to_anyone(_store()),
+            selected=selected,
         ),
         status_code=400 if error else 200,
     )
+
+
+def _connector_path(connection_id: str) -> str:
+    """The page of one connector, open beside the others."""
+    return f"/connectors/{quote(connection_id, safe='')}"
 
 
 def _redirect(path: str, notice: str = "") -> RedirectResponse:
@@ -1173,6 +1209,20 @@ async def connector_new_form(request: Request) -> Response:
     return HTMLResponse(ui.new_connector_page(request.session.get("email", "")))
 
 
+@mcp.custom_route("/connectors/{connection_id}", methods=["GET"])
+async def connector_open(request: Request) -> Response:
+    """One connector open beside the others."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    connection_id = request.path_params["connection_id"]
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    return await _dashboard(request, selected=connection_id)
+
+
 @mcp.custom_route("/connections/new", methods=["POST"])
 async def connection_new(request: Request) -> Response:
     uid = _uid(request)
@@ -1248,7 +1298,7 @@ async def connection_rename(request: Request) -> Response:
     if not await _store().rename_connection(connection.connection_id, label, owner_id=uid):
         return await _dashboard(request, error=tr("That connector no longer exists."))
     logger.info("User %s renamed connector %s to %r", uid, connection.connection_id, label)
-    return _redirect("/connectors", "connector_renamed")
+    return _redirect(_connector_path(connection.connection_id), "connector_renamed")
 
 
 # The client secret is shown once, right after it is made (a new connector, a
@@ -1594,7 +1644,7 @@ async def mailbox_add(request: Request) -> Response:
     if wizard:
         return RedirectResponse(f"/connections/{connection_id}/credentials?fresh=1",
                                 status_code=303)
-    return _redirect("/connectors", "mailbox_added")
+    return _redirect(_connector_path(connection_id), "mailbox_added")
 
 
 async def _allow_sending_from_form(form: Any, connection, uid: str) -> None:
@@ -1688,6 +1738,56 @@ async def mailbox_stats(request: Request) -> Response:
             zone=time.strftime("%Z") or tr("the server's time zone"),
         )
     )
+
+
+# Calls shown on the Calls tab of a mailbox, a calendar or an address book.
+OBJECT_CALLS = 100
+
+
+async def _object_calls(request: Request, kind: str) -> Response:
+    """The latest calls on one thing a connector holds (its Calls tab)."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    params = request.query_params
+    connection_id = params.get("connection_id", "")
+    if kind == "mail":
+        connection, held = _owned_mailbox(uid, connection_id, params.get("account_id", ""))
+        gone = tr("That mailbox is no longer there.")
+    elif kind == "calendar":
+        connection, held = _owned_calendar(uid, connection_id, params.get("calendar_id", ""))
+        gone = tr("That calendar is no longer there.")
+    else:
+        connection, held = _owned_contacts(uid, connection_id, params.get("contacts_id", ""))
+        gone = tr("That address book is no longer there.")
+    if connection is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    if held is None:
+        return await _dashboard(request, error=gone)
+    everything, _cursor = await asyncio.to_thread(server.ACTIVITY.snapshot, owner_id=uid)
+    shown = activity.select(everything, connection_id=connection.connection_id,
+                            account=held.address, limit=OBJECT_CALLS + 1)
+    view = {"connection_id": connection.connection_id, "connector": connection.label,
+            "object_id": held.account_id, "address": held.address}
+    return HTMLResponse(ui.object_calls_page(
+        _email_of(uid), view, [_entry_view(entry) for entry in shown[:OBJECT_CALLS]],
+        kind=kind, more=len(shown) > OBJECT_CALLS,
+    ))
+
+
+@mcp.custom_route("/mailboxes/calls", methods=["GET"])
+async def mailbox_calls(request: Request) -> Response:
+    return await _object_calls(request, "mail")
+
+
+@mcp.custom_route("/calendars/calls", methods=["GET"])
+async def calendar_calls(request: Request) -> Response:
+    return await _object_calls(request, "calendar")
+
+
+@mcp.custom_route("/contacts/calls", methods=["GET"])
+async def contacts_calls(request: Request) -> Response:
+    return await _object_calls(request, "contacts")
 
 
 @mcp.custom_route("/mailboxes/filters", methods=["GET"])
@@ -2317,7 +2417,7 @@ async def mailbox_update(request: Request) -> Response:
     await _allow_sending_from_form(form, connection, uid)
     _reindex()
     HEALTH.forget(account.account_id)
-    return _redirect("/connectors", "mailbox_updated")
+    return _redirect(_connector_path(connection.connection_id), "mailbox_updated")
 
 
 @mcp.custom_route("/mailboxes/remove", methods=["GET"])
@@ -2367,7 +2467,7 @@ async def mailbox_delete(request: Request) -> Response:
     if store and connection_id and account_id:
         await store.remove_account(connection_id, account_id, owner_id=uid)
         _reindex()
-    return _redirect("/connectors", "mailbox_removed")
+    return _redirect(_connector_path(connection_id), "mailbox_removed")
 
 
 @mcp.custom_route("/mailboxes/default", methods=["POST"])
@@ -2383,7 +2483,7 @@ async def mailbox_default(request: Request) -> Response:
     account_id = str(form.get("account_id", ""))
     if store and connection_id and account_id:
         await store.set_default_account(connection_id, account_id, owner_id=uid)
-    return _redirect("/connectors", "default_changed")
+    return _redirect(_connector_path(connection_id), "default_changed")
 
 
 @mcp.custom_route("/connections/{connection_id}/sending", methods=["POST"])
@@ -2406,7 +2506,8 @@ async def connection_sending(request: Request) -> Response:
         "allowed" if allowed else "stopped",
         connection_id,
     )
-    return _redirect("/connectors", "sending_allowed" if allowed else "sending_stopped")
+    return _redirect(_connector_path(connection_id),
+                     "sending_allowed" if allowed else "sending_stopped")
 
 
 @mcp.custom_route("/calendars/default", methods=["POST"])
@@ -2422,7 +2523,7 @@ async def calendar_default(request: Request) -> Response:
     calendar_id = str(form.get("calendar_id", ""))
     if store and connection_id and calendar_id:
         await store.set_default_calendar(connection_id, calendar_id, owner_id=uid)
-    return _redirect("/connectors", "default_changed")
+    return _redirect(_connector_path(connection_id), "default_changed")
 
 
 # ---------------------------------------------------------------------------
@@ -2565,7 +2666,7 @@ async def calendar_add(request: Request) -> Response:
         return await _dashboard(request, error=tr("Could not attach that calendar."))
     logger.info("User %s attached calendar %s to %s", uid, calendar.address, connection_id)
     _recalendar()
-    return _redirect("/connectors", "calendar_added")
+    return _redirect(_connector_path(connection_id), "calendar_added")
 
 
 def _owned_calendar(uid: str, connection_id: str, calendar_id: str):
@@ -2714,7 +2815,7 @@ async def calendar_update(request: Request) -> Response:
     )
     HEALTH.forget(calendar.account_id)
     _recalendar()
-    return _redirect("/connectors", "calendar_updated")
+    return _redirect(_connector_path(connection.connection_id), "calendar_updated")
 
 
 @mcp.custom_route("/calendars/remove", methods=["GET"])
@@ -2766,7 +2867,7 @@ async def calendar_delete(request: Request) -> Response:
     if store and connection_id and calendar_id:
         await store.remove_calendar(connection_id, calendar_id, owner_id=uid)
         _recalendar()
-    return _redirect("/connectors", "calendar_removed")
+    return _redirect(_connector_path(connection_id), "calendar_removed")
 
 
 # ---------------------------------------------------------------------------
@@ -2890,7 +2991,7 @@ async def contacts_add(request: Request) -> Response:
     if await store.add_contacts(connection_id, book, owner_id=uid) is None:
         return await _dashboard(request, error=tr("Could not attach that address book."))
     logger.info("User %s attached address book %s to %s", uid, book.address, connection_id)
-    return _redirect("/connectors", "contacts_added")
+    return _redirect(_connector_path(connection_id), "contacts_added")
 
 
 @mcp.custom_route("/contacts/edit", methods=["GET"])
@@ -2947,7 +3048,7 @@ async def contacts_update(request: Request) -> Response:
         return await _dashboard(request, error=tr("That address book is no longer there."))
     logger.info("User %s updated address book %s", uid, book.address)
     HEALTH.forget(book.account_id)
-    return _redirect("/connectors", "contacts_updated")
+    return _redirect(_connector_path(connection.connection_id), "contacts_updated")
 
 
 @mcp.custom_route("/contacts/remove", methods=["GET"])
@@ -2994,7 +3095,7 @@ async def contacts_delete(request: Request) -> Response:
     contacts_id = str(form.get("contacts_id", ""))
     if store and connection_id and contacts_id:
         await store.remove_contacts(connection_id, contacts_id, owner_id=uid)
-    return _redirect("/connectors", "contacts_removed")
+    return _redirect(_connector_path(connection_id), "contacts_removed")
 
 
 PROBES_PER_MINUTE = 10

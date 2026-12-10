@@ -55,10 +55,9 @@ def _box(ids):
 
 async def test_the_filters_page_offers_the_lists_off(client, imap_server):
     ids = await _mailbox(client, imap_server)
-    # Reached from the connector and from the mailbox, with no rules nor Sieve on.
+    # A tab of the mailbox, with no rules nor Sieve on.
     link = (f'href="/mailboxes/filters?connection_id={ids["connection_id"]}'
             f'&amp;account_id={ids["account_id"]}"')
-    assert link in (await client.get("/connectors")).text
     stats = await client.get(
         f"/mailboxes/stats?connection_id={ids['connection_id']}&account_id={ids['account_id']}"
     )

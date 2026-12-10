@@ -398,6 +398,13 @@
  "Call": "호출",
  "Close": "닫기",
  "Calls": "호출",
+ "Contents": "내용",
+ "None of its mailboxes sends, whatever its own setting.": "각 메일함의 설정과 관계없이 어느 메일함도 보내지 않습니다.",
+ "Setup": "설정",
+ "Summary": "요약",
+ "Calls, last {count} day": {
+  "other": "호출, 최근 {count}일"
+ },
  "Kept for {period}": "{period} 동안 보관",
  "Every call kept": "모든 호출 보관",
  ", since {date}": ", {date}부터",

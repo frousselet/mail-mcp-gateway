@@ -488,6 +488,18 @@
  "Call": "استدعاء",
  "Close": "إغلاق",
  "Calls": "الاستدعاءات",
+ "Contents": "المحتوى",
+ "None of its mailboxes sends, whatever its own setting.": "لا يرسل أي من صناديق بريده، مهما كان إعداده الخاص.",
+ "Setup": "الإعدادات",
+ "Summary": "ملخص",
+ "Calls, last {count} day": {
+  "zero": "الاستدعاءات، آخر {count} يوم",
+  "one": "الاستدعاءات، آخر يوم",
+  "two": "الاستدعاءات، آخر يومين",
+  "few": "الاستدعاءات، آخر {count} أيام",
+  "many": "الاستدعاءات، آخر {count} يومًا",
+  "other": "الاستدعاءات، آخر {count} يوم"
+ },
  "Kept for {period}": "محفوظة لمدة {period}",
  "Every call kept": "كل الاستدعاءات محفوظة",
  ", since {date}": "، منذ {date}",

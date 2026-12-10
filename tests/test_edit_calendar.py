@@ -59,10 +59,12 @@ def _edit_form(caldav_server, connection_id, calendar_id, **changes) -> dict[str
 async def test_the_connectors_page_offers_to_edit_each_calendar(client, caldav_server):
     connection_id, calendar_id = await _attached(client, caldav_server)
     page = await client.get("/connectors")
-    assert (
-        f"/calendars/edit?connection_id={connection_id}&amp;calendar_id={calendar_id}"
-        in page.text
+    query = f"connection_id={connection_id}&amp;calendar_id={calendar_id}"
+    assert f'<a class="row-title" href="/calendars/stats?{query}">' in page.text
+    summary = await client.get(
+        "/calendars/stats", params={"connection_id": connection_id, "calendar_id": calendar_id}
     )
+    assert f'<a href="/calendars/edit?{query}">Setup</a>' in summary.text
 
 
 async def test_the_edit_form_starts_from_the_current_settings_without_the_password(
@@ -98,7 +100,7 @@ async def test_settings_change_and_an_empty_password_keeps_the_stored_one(
     )
 
     assert response.status_code == 303, response.text
-    assert response.headers["location"] == "/connectors?notice=calendar_updated"
+    assert response.headers["location"] == f"/connectors/{connection_id}?notice=calendar_updated"
     after = server.STORE.get_connection(connection_id)
     calendar = after.calendars[0]
     assert (calendar.account_id, calendar.timezone, calendar.default_calendar) == (

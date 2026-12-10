@@ -398,6 +398,13 @@
  "Call": "呼び出し",
  "Close": "閉じる",
  "Calls": "呼び出し",
+ "Contents": "内容",
+ "None of its mailboxes sends, whatever its own setting.": "各メールボックスの設定にかかわらず、どのメールボックスからも送信しません。",
+ "Setup": "設定",
+ "Summary": "概要",
+ "Calls, last {count} day": {
+  "other": "呼び出し、過去 {count} 日間"
+ },
  "Kept for {period}": "{period}保持",
  "Every call kept": "すべての呼び出しを保持",
  ", since {date}": "、{date} 以降",

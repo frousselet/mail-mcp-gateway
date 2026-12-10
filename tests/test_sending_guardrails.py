@@ -181,16 +181,16 @@ def test_the_connector_card_says_whether_it_sends():
         "activity": {},
         "can_send": False,
     }
-    html = ui._connector_card(view)
+    html = ui._connector_pane(view)
     assert 'action="/connections/con_1/sending"' in html
     assert 'name="allow" value="1"' in html
-    # One click on the card itself, not in the menu.
+    # One click on the connector itself, not in the menu, beside what it holds.
     assert html.count("Allow sending") == 1
-    manage = html.split('class="actions manage"', 1)[1]
-    assert manage.index("Allow sending") < manage.index('class="pop')
-    html = ui._connector_card({**view, "can_send": True})
-    assert "Stop sending" in html  # no badge for the normal state
-    assert "Allow sending" not in html
+    side = html.split('class="ws-side"', 1)[1]
+    assert "Sending is off for this connector." in side and "Allow sending" in side
+    html = ui._connector_pane({**view, "can_send": True})
+    assert "Stop sending" in html  # in the menu: nothing said for the normal state
+    assert "Allow sending" not in html and "Sending is off" not in html
 
 
 def test_the_mailbox_form_says_when_the_connector_does_not_send():

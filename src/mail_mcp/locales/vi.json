@@ -398,6 +398,13 @@
  "Call": "Lệnh gọi",
  "Close": "Đóng",
  "Calls": "Lệnh gọi",
+ "Contents": "Nội dung",
+ "None of its mailboxes sends, whatever its own setting.": "Không hộp thư nào của nó gửi thư, bất kể cài đặt riêng của từng hộp.",
+ "Setup": "Cài đặt",
+ "Summary": "Tóm tắt",
+ "Calls, last {count} day": {
+  "other": "Lệnh gọi, {count} ngày qua"
+ },
  "Kept for {period}": "Giữ trong {period}",
  "Every call kept": "Giữ mọi lệnh gọi",
  ", since {date}": ", từ {date}",

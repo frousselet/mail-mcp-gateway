@@ -98,7 +98,7 @@ async def test_attach_a_mailbox_and_see_it_listed(client, imap_server, smtp_ok):
         f"/connections/{connection_id}/mailboxes", data=_mailbox_form(imap_server)
     )
     assert response.status_code == 303, response.text
-    assert response.headers["location"] == "/connectors?notice=mailbox_added"
+    assert response.headers["location"] == f"/connectors/{connection_id}?notice=mailbox_added"
     dashboard = await client.get(response.headers["location"])
     assert "Mailbox added" in dashboard.text
     assert imap_server.state.username in dashboard.text

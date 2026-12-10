@@ -416,6 +416,14 @@
  "Call": "Chamada",
  "Close": "Fechar",
  "Calls": "Chamadas",
+ "Contents": "Conteúdo",
+ "None of its mailboxes sends, whatever its own setting.": "Nenhuma das suas caixas de correio envia, seja qual for a definição de cada uma.",
+ "Setup": "Definições",
+ "Summary": "Resumo",
+ "Calls, last {count} day": {
+  "one": "Chamadas, último {count} dia",
+  "other": "Chamadas, últimos {count} dias"
+ },
  "Kept for {period}": "Mantidas por {period}",
  "Every call kept": "Todas as chamadas mantidas",
  ", since {date}": ", desde {date}",

@@ -68,7 +68,7 @@ async def test_a_mailbox_with_filters_is_checked_then_saved(client, imap_server)
         f"/mailboxes/edit?connection_id={connection_id}&account_id={box.account_id}"
     )
     assert 'id="sieve" name="sieve" value="1" checked>' in page.text
-    connectors = await client.get("/connectors")
+    connectors = await client.get(f"/connectors/{connection_id}")
     assert f"{sieve_server.host}:{sieve_server.port} (starttls)" in connectors.text
 
 
@@ -116,7 +116,7 @@ async def test_the_filters_page_shows_every_script(client, imap_server):
         page = await client.get(f"/mailboxes/filters?{query}")
     assert page.status_code == 200
     html = page.text
-    assert "<h1>Filters</h1>" in html
+    assert 'aria-current="page">Filters</a>' in html
     assert f"{sieve_server.host}:{sieve_server.port}" in html and "Fake Pigeonhole" in html
     # The active script first, each with its state, the text escaped.
     assert html.index(">main</h3>") < html.index(">old</h3>")
@@ -125,12 +125,10 @@ async def test_the_filters_page_shows_every_script(client, imap_server):
     assert "fileinto imap4flags vacation" in html
     assert not any(c.startswith(("PUTSCRIPT", "SETACTIVE", "DELETESCRIPT")) for c in state.commands)
 
-    connectors = await client.get("/connectors")
-    assert f'href="/mailboxes/filters?connection_id={connection_id}&amp;account_id={account_id}"' in (
-        connectors.text
-    )
+    connectors = await client.get(f"/connectors/{connection_id}")
+    assert 'title="Filters: ' in connectors.text
     stats = await client.get(f"/mailboxes/stats?{query}")
-    assert "/mailboxes/filters?" in stats.text
+    assert f'href="/mailboxes/filters?{query.replace("&", "&amp;")}"' in stats.text
 
 
 async def test_the_filters_page_when_off_or_unreachable(client, imap_server):
@@ -144,9 +142,7 @@ async def test_the_filters_page_when_off_or_unreachable(client, imap_server):
     page = await client.get(f"/mailboxes/filters?{query}")
     server_part = page.text.split('id="server"')[1]
     assert "Off. Turn on <strong>Let the agent read and change the filters" in server_part
-    assert "/mailboxes/filters?" not in (await client.get("/connectors")).text.split(
-        f"c-{connection_id}"
-    )[1].split("</article>")[0]
+    assert 'title="Filters: ' not in (await client.get(f"/connectors/{connection_id}")).text
 
     # Filters turned on, then the server went away.
     box.sieve, box.sieve_host, box.sieve_port = True, "127.0.0.1", closed_port()
@@ -165,7 +161,7 @@ async def test_the_filters_page_is_for_the_owner_only(client, imap_server, monke
         f"/mailboxes/filters?connection_id={connection_id}&account_id={box.account_id}"
     )
     assert "That connector no longer exists." in page.text
-    assert "<h1>Filters</h1>" not in page.text
+    assert 'aria-current="page">Filters</a>' not in page.text
 
 
 # ---------------------------------------------------------------------------
@@ -195,10 +191,8 @@ async def _with_rules(client, imap_server) -> tuple[str, str]:
 async def test_rules_are_written_on_the_filters_page(client, imap_server):
     connection_id, account_id = await _with_rules(client, imap_server)
     query = f"connection_id={connection_id}&account_id={account_id}"
-    connectors = await client.get("/connectors")
-    assert f'href="/mailboxes/filters?connection_id={connection_id}&amp;account_id={account_id}"' in (
-        connectors.text
-    )
+    connectors = await client.get(f"/connectors/{connection_id}")
+    assert 'title="Rules in the gateway"' in connectors.text
     page = await client.get(f"/mailboxes/filters?{query}")
     assert 'action="/mailboxes/rules"' in page.text
     assert "Nothing sorted since the gateway started." in page.text
@@ -415,7 +409,7 @@ async def test_a_filter_script_is_changed_in_the_form(client, imap_server):
         )
         page = await client.get(f"/mailboxes/filters/script?{query}&name=main")
         assert page.status_code == 200
-        assert "<h1>Filter script main</h1>" in page.text
+        assert '<h2 class="sub-title">Filter script main</h2>' in page.text
         assert "It is the active script" in page.text
         assert "vacation &quot;Away until Monday&quot;;" in page.text  # kept as written
 
@@ -458,7 +452,7 @@ async def test_a_new_filter_script_is_created_and_turned_on(client, imap_server)
         filters = await client.get(f"/mailboxes/filters?{query}")
         assert "Create a script" in filters.text
         page = await client.get(f"/mailboxes/filters/script?{query}&new=1")
-        assert "<h1>New filter script</h1>" in page.text
+        assert '<h2 class="sub-title">New filter script</h2>' in page.text
         assert 'name="activate" checked' in page.text
         ids = {"connection_id": connection_id, "account_id": account_id}
         bad = await client.post("/mailboxes/filters/script", data={
