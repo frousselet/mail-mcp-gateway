@@ -103,6 +103,29 @@ def test_reply_threads_and_quotes(sender_account):
     assert "> Please pay invoice 42." in body
 
 
+def test_reply_quotes_the_whole_original(sender_account):
+    from email.message import EmailMessage
+
+    message = EmailMessage()
+    message["Subject"] = "Long thread"
+    message["From"] = "billing@acme.test"
+    message["To"] = "ada@example.test"
+    message.set_content("\n".join(f"Line {n} of a long message." for n in range(2000)) + "\nThe end.")
+    outgoing = build_reply(sender_account, parse_message(message.as_bytes()), body="ok")
+    body = parse_message(outgoing.as_bytes()).body
+    assert "> Line 1999 of a long message." in body and "> The end." in body
+    assert "[" not in body  # no cut, no mark of one
+
+
+def test_attachments_have_no_ceiling_of_the_gateways_own(sender_account):
+    big = base64.b64encode(b"x" * (26 * 1024 * 1024)).decode()  # above the old 25 MB
+    outgoing = build_message(
+        sender_account, to="bob@example.test", subject="x", body="y",
+        attachments=[{"filename": "big.bin", "content_base64": big}],
+    )
+    assert len(outgoing.as_bytes()) > 26 * 1024 * 1024  # the SMTP server decides
+
+
 def test_reply_all_copies_the_others_but_not_me(sender_account):
     outgoing = build_reply(sender_account, _original(), body="ok", reply_all=True)
     assert "carol@example.test" in outgoing.recipients

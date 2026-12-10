@@ -67,7 +67,6 @@ LISTED_SHARE = 0.5  # of a group's messages that must lean to a listed theme for
 SAME_GROUP = 0.92  # a group this close to one named before keeps its name
 SHOWN_SUBJECTS = 12  # subjects of a group the language model reads, the closest to its middle
 OFFERED = 3  # names of the list offered to the language model for a group, the closest
-MAX_LISTED = 60  # themes in a list
 NAME_CHARS = 40  # of a theme's name
 NAME_WORDS = 5  # a longer answer of the language model is no name
 # The themes offered first: see src/mail_mcp/data/themes.txt.
@@ -142,8 +141,6 @@ def parse_list(text: str | None) -> list[Listed]:
         seen.add(fold_name(name))
         parts = tuple(" ".join(part.split()) for part in words.split(";") if part.strip())
         out.append(Listed(name, (name, *parts)))
-        if len(out) >= MAX_LISTED:
-            break
     return out
 
 

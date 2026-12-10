@@ -975,8 +975,6 @@ def format_subscriptions(
     limit: int,
     messages: int,
     folders: int,
-    capped: bool = False,
-    skipped: int = 0,
 ) -> str:
     """The lists that send the most, from :func:`unsubscribe.rank`."""
     total = sum(sender.count for sender in senders)
@@ -1019,11 +1017,4 @@ def format_subscriptions(
             "with the user first). \"web page only\" lists need the person to open "
             "the link.",
         ]
-    if capped:
-        lines.append(
-            "Some folders received more than the newest 3000 messages read in each: "
-            "the counts are a floor."
-        )
-    if skipped:
-        lines.append(f"{skipped} folder(s) beyond the first 40 were not read.")
     return "\n".join(lines)

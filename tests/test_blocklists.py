@@ -256,7 +256,6 @@ def test_the_settings_are_checked(account):
         ({"blocklists": ["urlhaus"]}, "Unknown blocklist"),
         ({"blocklist_action": "delete"}, "must be one of junk, rules"),
         ({"blocklist_allow": ["not a domain"]}, "Not a domain"),
-        ({"blocklist_allow": [f"d{i}.example" for i in range(bl.MAX_ALLOWED + 1)]}, "At most"),
     ):
         changed = SimpleNamespace(**{**account.__dict__})
         bad = type(account)(**{k: v for k, v in changed.__dict__.items()

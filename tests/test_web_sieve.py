@@ -206,9 +206,16 @@ async def test_rules_are_written_on_the_filters_page(client, imap_server):
     ids = {"connection_id": connection_id, "account_id": account_id}
     tried = await client.post("/mailboxes/rules", data={**ids, "rules": RULES, "do": "preview"})
     assert tried.status_code == 200
-    assert "Result of the try" in tried.text
-    assert "moved to Bills" in tried.text and "no folder Bills" in tried.text
+    assert "Result of the try" in tried.text  # it runs in the background, on the whole inbox
+    assert "Try on the whole inbox</button>" in tried.text
+    await server.WATCHER._trial_tasks[account_id]
+    part = await client.get(f"/mailboxes/rules/trial?{query}")
+    assert part.status_code == 200 and "data-refresh" not in part.text  # done
+    assert "Tried on 3 messages" in part.text and "The rules would act on 2 of them." in part.text
+    assert "moved to Bills" in part.text and "no folder Bills" in part.text
     assert server.STORE.get_connection(connection_id).accounts[0].rules == ""
+    elsewhere = await client.get(f"/mailboxes/rules/trial?connection_id={connection_id}&account_id=nope")
+    assert elsewhere.status_code == 404
 
     saved = await client.post("/mailboxes/rules", data={**ids, "rules": RULES, "do": "save"})
     assert saved.status_code == 303

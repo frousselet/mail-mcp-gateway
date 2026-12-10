@@ -156,7 +156,7 @@ def test_the_list_is_read_a_line_a_theme():
     assert listed[0].texts == ("Banque", "virement", "transfer")
     assert listed[1].texts == ("Jardin",)
     many = "\n".join(f"Thème {i}" for i in range(100))
-    assert len(themes.parse_list(many)) == themes.MAX_LISTED
+    assert len(themes.parse_list(many)) == 100  # no ceiling on a list
     assert themes.parse_list("") == []
     assert themes.fold_name("Sécurité  des Comptes") == themes.fold_name("securite des comptes")
 

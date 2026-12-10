@@ -57,7 +57,6 @@ RECENT = 50  # actions remembered per mailbox
 MAX_WAITING = 64  # mailboxes waiting with IDLE at once; the others are polled
 NO_IDLE_RETRY = 6 * 3600  # how long a server without IDLE is polled before asking again
 BACKOFF = (30, 60, 120, 300, 900)
-PREVIEW = 20
 UID_MAX = 4294967295
 
 
@@ -106,6 +105,23 @@ class Scan:
     found: list[dict[str, Any]] = field(default_factory=list)  # newest first
     moved: int = 0
     problem: str = ""  # of the last move
+
+    @property
+    def running(self) -> bool:
+        return not self.finished_at
+
+
+@dataclass
+class Trial:
+    """Rules tried on every message of an inbox. Nothing changes: the trial
+    says what the rules would do (:meth:`Watcher.try_rules`)."""
+
+    started_at: float
+    total: int = 0  # messages to read
+    done: int = 0  # messages read
+    finished_at: float = 0.0
+    error: str = ""
+    found: list[dict[str, Any]] = field(default_factory=list)  # acted on, newest first
 
     @property
     def running(self) -> bool:
@@ -161,6 +177,8 @@ class Watcher:
         self._running = False
         self._scans: dict[str, Scan] = {}
         self._scan_tasks: dict[str, asyncio.Task] = {}
+        self._trials: dict[str, Trial] = {}
+        self._trial_tasks: dict[str, asyncio.Task] = {}
 
     # --- which mailboxes ------------------------------------------------------
 
@@ -237,8 +255,10 @@ class Watcher:
     async def stop(self) -> None:
         self._running = False
         tasks = [task for _, task in self._tasks.values()] + list(self._scan_tasks.values())
+        tasks += list(self._trial_tasks.values())
         self._tasks.clear()
         self._scan_tasks.clear()
+        self._trial_tasks.clear()
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -573,42 +593,90 @@ class Watcher:
 
     # --- trying rules out -----------------------------------------------------
 
-    async def preview(
-        self, rules: rulebook.Rules, client: Any, count: int = PREVIEW
-    ) -> list[dict[str, Any]]:
-        """What ``rules`` would do to the newest messages of the inbox; nothing changes."""
+    async def try_rules(
+        self, rules: rulebook.Rules, client: Any, trial: Trial | None = None
+    ) -> Trial:
+        """What ``rules`` would do to every message of the inbox, newest first;
+        nothing changes. ``trial.found`` keeps the messages they act on."""
+        trial = trial if trial is not None else Trial(time.time())
         _, uids = await client.folder_uids("INBOX")
-        newest = uids[-max(0, count):] if count else []
-        if not newest:
-            return []
-        folders = await client.list_folders()
-        names = {folder.name for folder in folders} | {folder.raw_name for folder in folders}
-        out: list[dict[str, Any]] = []
-        for item in sorted(
-            await client.fetch_for_rules("INBOX", newest), key=lambda i: -i["uid"]
-        ):
-            message = rulebook.Message(item["raw"], item["size"])
-            decision = rulebook.evaluate(rules, message, names)
-            missing = [
-                filing.folder
-                for filing in decision.filings
-                if not filing.create
-                and filing.folder not in names
-                and (await client.resolve_folder(filing.folder)) not in names
-            ]
-            about = rulebook.summary(message)
-            out.append(
-                {
-                    "uid": item["uid"],
-                    "from": about["from"],
-                    "subject": about["subject"],
-                    "did": decision.describe(),
-                    "acts": decision.acts,
-                    "missing": missing,
-                }
-            )
-        return out
+        newest = sorted(uids, reverse=True)
+        trial.total = len(newest)
+        if newest:
+            folders = await client.list_folders()
+            names = {folder.name for folder in folders} | {folder.raw_name for folder in folders}
+            absent: dict[str, bool] = {}
+            for start in range(0, len(newest), BATCH):
+                batch = newest[start : start + BATCH]
+                items = await client.fetch_for_rules("INBOX", batch)
+                for item in sorted(items, key=lambda i: -i["uid"]):
+                    message = rulebook.Message(item["raw"], item["size"])
+                    decision = rulebook.evaluate(rules, message, names)
+                    if not decision.acts:
+                        continue
+                    missing = []
+                    for filing in decision.filings:
+                        if filing.create or filing.folder in names:
+                            continue
+                        if filing.folder not in absent:
+                            absent[filing.folder] = (
+                                await client.resolve_folder(filing.folder)
+                            ) not in names
+                        if absent[filing.folder]:
+                            missing.append(filing.folder)
+                    about = rulebook.summary(message)
+                    trial.found.append(
+                        {
+                            "uid": item["uid"],
+                            "from": about["from"],
+                            "subject": about["subject"],
+                            "did": decision.describe(),
+                            "acts": decision.acts,
+                            "missing": missing,
+                        }
+                    )
+                trial.done += len(batch)
+        if not trial.finished_at:
+            trial.finished_at = time.time()
+        return trial
 
+    def trial(self, account_id: str) -> Trial | None:
+        """The last trial of rules on a mailbox's inbox, running or done."""
+        return self._trials.get(account_id)
+
+    def start_trial(self, account: MailAccount, rules: rulebook.Rules) -> Trial:
+        """Try ``rules`` on the whole inbox in the background; a trial still
+        running for this mailbox is stopped, the new rules replace it."""
+        running = self._trial_tasks.pop(account.account_id, None)
+        if running is not None and not running.done():
+            running.cancel()
+            # A task cancelled before it starts never runs its own ending.
+            previous = self._trials.get(account.account_id)
+            if previous is not None and previous.running:
+                previous.error, previous.finished_at = "stopped", time.time()
+        trial = Trial(time.time())
+        self._trials[account.account_id] = trial
+        self._trial_tasks[account.account_id] = asyncio.create_task(
+            self._trial(account, rules, trial)
+        )
+        return trial
+
+    async def _trial(self, account: MailAccount, rules: rulebook.Rules, trial: Trial) -> None:
+        client: Any = None
+        try:
+            client = self._client_factory(account)
+            await self.try_rules(rules, client, trial)
+        except asyncio.CancelledError:
+            trial.error = "stopped"
+            raise
+        except (ImapError, TokenError) as e:
+            trial.error = getattr(e, "message", "") or str(e)
+        except Exception as e:  # shown on the page, rather than a trial that never ends
+            logger.exception("Trying rules on %s failed", account.address)
+            trial.error = str(e) or type(e).__name__
+        finally:
+            trial.finished_at = trial.finished_at or time.time()
+            await _closed(client)
 
     # --- scanning the mail already there ------------------------------------
 

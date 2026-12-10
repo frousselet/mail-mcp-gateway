@@ -180,7 +180,9 @@ async def test_list_subscriptions_ranks_the_lists(tools):
     assert "Unsubscribe: one click | Latest: UID `6` in INBOX" in out
     assert "Unsubscribe: web page only" in out and "Unsubscribe: by email" in out
     assert "Invoice" not in out and "bob@example.test" not in out
-    assert "between 1 and 180" in await tools.list_subscriptions(days=400)
+    assert "1 or more" in await tools.list_subscriptions(days=0)
+    # No ceiling on how far back: 400 days reads the same folders, further back.
+    assert "over the last 400 day(s): 3 list(s)" in await tools.list_subscriptions(days=400)
 
 
 async def test_one_click(tools, requests, imap_server):

@@ -35,7 +35,11 @@ from mail_mcp.i18n import tr
 from mail_mcp.imap_client import ssl_context
 
 DEFAULT_PORT = 4190
-MAX_SCRIPT_BYTES = 256 * 1024
+# The size of a script is the server's to limit: it answers PUTSCRIPT with
+# NO (QUOTA/MAXSIZE) past its own limit (RFC 5804), 1 MiB by default in
+# Dovecot. This only bounds what one answer may announce, against a server
+# that would send without end.
+LITERAL_LIMIT = 64 * 1024 * 1024
 # Actions that send mail, hand it to a program or destroy it: never in a rule
 # the agent writes. pipe, filter and execute are Dovecot's external programs;
 # report is its abuse report extension.
@@ -281,7 +285,7 @@ class _Reader:
             literal = re.search(rb"\{(\d+)\+?\}$", line)
             if literal:
                 size = int(literal.group(1))
-                if size > MAX_SCRIPT_BYTES * 2:
+                if size > LITERAL_LIMIT:
                     raise SieveError(tr("The ManageSieve server sent more than a script can hold."))
                 body = self.file.read(size)
                 head = line[: literal.start()].strip()

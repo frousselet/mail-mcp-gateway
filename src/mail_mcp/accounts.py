@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from mail_mcp.i18n import num, tr
+from mail_mcp.i18n import tr
 
 # Transport security for a mail server socket.
 SECURITY_SSL = "ssl"  # implicit TLS (IMAPS 993 / SMTPS 465)
@@ -235,10 +235,6 @@ class MailAccount:
             raise AccountConfigError(
                 tr("What a blocklist does must be one of {choices}.",
                    choices=", ".join(lists.ACTIONS))
-            )
-        if len(self.blocklist_allow) > lists.MAX_ALLOWED:
-            raise AccountConfigError(
-                tr("At most {count} domains can be exempted.", count=num(lists.MAX_ALLOWED))
             )
         wrong = [name for name in self.blocklist_allow if not lists.host_of(name)]
         if wrong:

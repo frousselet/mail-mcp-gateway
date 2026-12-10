@@ -288,18 +288,52 @@ async def test_preview_changes_nothing(box, imap_server):
     inbox.add(PERSONAL)
     client = ImapClient(box.account)
     try:
-        found = await Watcher(box.store).preview(compile_rules(RULES), client)
+        trial = await Watcher(box.store).try_rules(compile_rules(RULES), client)
     finally:
         await client.close()
-    assert [entry["did"] for entry in found[:2]] == [
+    assert trial.total == trial.done == 5 and not trial.running and not trial.error
+    found = trial.found  # only the messages the rules act on, newest first
+    assert [entry["did"] for entry in found] == [
         "copied to People/Bob; kept in the inbox (flagged)",
         "moved to Newsletters (marked read)",
+        "copied to People/Bob; kept in the inbox (flagged)",  # Bob's earlier message
     ]
     assert found[1]["missing"] == ["Newsletters"]
     assert found[0]["missing"] == []  # :create makes it
-    assert len(found) == 5 and not found[-1]["acts"]
     assert len(inbox.messages) == 5 and "People/Bob" not in imap_server.state.folders
     assert all(not flags for _, flags in list(inbox.messages.values())[1:])
+
+
+async def test_a_try_reads_the_whole_inbox(box, imap_server):
+    inbox = _folder(imap_server, "INBOX")
+    for _ in range(120):  # more than the old 20, and more than one batch
+        inbox.add(NEWSLETTER)
+    client = ImapClient(box.account)
+    try:
+        trial = await Watcher(box.store).try_rules(compile_rules(RULES), client)
+    finally:
+        await client.close()
+    assert trial.total == trial.done == 123
+    moved = [entry for entry in trial.found if entry["did"].startswith("moved to Newsletters")]
+    assert len(moved) == 120
+    uids = [entry["uid"] for entry in trial.found]
+    assert uids == sorted(uids, reverse=True)  # newest first
+    assert len(inbox.messages) == 123  # nothing moved
+
+
+async def test_a_trial_runs_in_the_background_and_a_new_one_replaces_it(box, imap_server):
+    _folder(imap_server, "INBOX").add(NEWSLETTER)
+    watcher = Watcher(box.store)
+    try:
+        first = watcher.start_trial(box.account, compile_rules(RULES))
+        second = watcher.start_trial(box.account, compile_rules(RULES))
+        await asyncio.gather(*watcher._trial_tasks.values(), return_exceptions=True)
+        assert first.error == "stopped" and not first.running
+        assert watcher.trial(box.account.account_id) is second
+        assert not second.running and not second.error and second.done == 4
+        assert any(entry["did"].startswith("moved to Newsletters") for entry in second.found)
+    finally:
+        await watcher.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +361,7 @@ async def test_set_rules_tries_then_saves(tools, imap_server):
     _folder(imap_server, "INBOX").add(NEWSLETTER)
     out = await server.set_rules(RULES, dry_run=True)
     assert out.startswith("Dry run: nothing was saved. The rules are valid.")
-    assert "these rules would act on 2:" in out
+    assert "On the 4 messages of the inbox, these rules would act on 2, newest first" in out
     assert "'Today' -> moved to Newsletters (marked read)" in out
     assert "no folder Newsletters" in out
     assert server.STORE.get_connection(tools.connection.connection_id).accounts[0].rules == ""

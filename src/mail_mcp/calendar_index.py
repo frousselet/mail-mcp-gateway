@@ -51,7 +51,7 @@ KINDS = ("event", "task")
 # bm25 weights, in column order: title, place and categories, people, notes.
 WEIGHTS = (5.0, 2.0, 2.0, 1.0)
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
-FUSED = 100  # candidates taken from each ranking
+FUSED = 100  # candidates taken from each ranking, at least; twice the results asked for
 
 _SCHEMA = """
 CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -515,7 +515,8 @@ class CalendarIndex:
         if not account_ids or limit <= 0:
             return []
         clause, params = self._filters(account_ids, kind, since, before)
-        by_meaning = self._nearest(vector, clause, params, FUSED)
+        candidates = max(FUSED, 2 * limit)
+        by_meaning = self._nearest(vector, clause, params, candidates)
         by_words: list[int] = []
         snippets: dict[int, str] = {}
         try:
@@ -529,7 +530,7 @@ class CalendarIndex:
                     "SELECT i.id, snippet(fts, 3, '**', '**', '…', 24) "
                     "FROM fts CROSS JOIN items i ON i.id = fts.rowid "
                     f"WHERE fts MATCH ? AND {clause} ORDER BY bm25(fts, {weights}) LIMIT ?",
-                    [expression, *params, FUSED],
+                    [expression, *params, candidates],
                 ):
                     by_words.append(int(item_id))
                     snippets[int(item_id)] = text or ""

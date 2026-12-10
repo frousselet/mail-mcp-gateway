@@ -71,7 +71,6 @@ from mail_mcp.message import parse_headers, parse_message, truncate
 from mail_mcp.search import SearchError, build_criteria, describe, parse_day
 from mail_mcp.sieve import (
     ACTION_MEANINGS,
-    MAX_SCRIPT_BYTES,
     SieveClient,
     SieveError,
     check_name,
@@ -1137,7 +1136,7 @@ def _search_index(
         scope=scope,
         since=_day_start(since),
         before=_day_start(before),
-        limit=min(_limit(limit), 100),
+        limit=_limit(limit),
         newest_first=newest_first,
     )
     return formatting.format_index_hits(
@@ -1182,7 +1181,7 @@ async def search_fulltext(
             'yesterday', or an age such as '7d', '2w', '6m').
         before: Only messages before this date, same formats.
         newest_first: Sort by date instead of relevance.
-        limit: How many results to return (default 20, at most 100).
+        limit: How many results to return (default 20).
         account: One mailbox (address, label or id). Default: every indexed
             mailbox of this connection.
     """
@@ -1225,7 +1224,7 @@ async def search_semantic(
         since: Only messages on or after this date (YYYY-MM-DD, 'today',
             'yesterday', or an age such as '7d', '2w', '6m').
         before: Only messages before this date, same formats.
-        limit: How many results to return (default 10, at most 50), best first.
+        limit: How many results to return (default 10), best first.
         account: One mailbox (address, label or id). Default: every mailbox
             of this connection searched by meaning.
     """
@@ -1284,7 +1283,7 @@ async def _search_meaning(
         folder=folder,
         since=_day_start(since),
         before=_day_start(before),
-        limit=max(1, min(int(limit or 10), 50)),
+        limit=max(1, int(limit or 10)),
     )
     return formatting.format_meaning_hits(
         hits,
@@ -1323,7 +1322,7 @@ async def search_spam(
         before: Only messages before this date, same formats.
         newest_first: Sort by date instead of relevance (always by date
             without a query).
-        limit: How many results to return (default 20, at most 100).
+        limit: How many results to return (default 20).
         account: One mailbox (address, label or id). Default: every indexed
             mailbox of this connection.
     """
@@ -1361,7 +1360,7 @@ async def search_trash(
         before: Only messages before this date, same formats.
         newest_first: Sort by date instead of relevance (always by date
             without a query).
-        limit: How many results to return (default 20, at most 100).
+        limit: How many results to return (default 20).
         account: One mailbox (address, label or id). Default: every indexed
             mailbox of this connection.
     """
@@ -1494,11 +1493,10 @@ async def get_thread(
 # The most an attachment tool result may carry, whatever the agent asks for:
 # base64 grows it by a third, and every byte of it lands in the conversation.
 DEFAULT_ATTACHMENT_BYTES = 10_000_000
-MAX_ATTACHMENT_TEXT = 100_000
 
 
 def _attachment_ceiling() -> int:
-    """``MAIL_ATTACHMENT_MAX_BYTES``: the largest binary attachment returned."""
+    """``MAIL_ATTACHMENT_MAX_BYTES``: the largest attachment returned (characters for text)."""
     value = os.environ.get("MAIL_ATTACHMENT_MAX_BYTES", "").strip()
     if not value:
         return DEFAULT_ATTACHMENT_BYTES
@@ -1532,9 +1530,10 @@ async def get_attachment(
         uid: The UID of the message carrying the attachment.
         part_id: The part id shown in get_message's attachment list.
         folder: The folder that UID belongs to.
-        max_bytes: Refuse binary attachments larger than this. It can only
-            lower the gateway's own ceiling (MAIL_ATTACHMENT_MAX_BYTES, 10 MB
-            unless the administrator set another), not raise it.
+        max_bytes: Refuse binary attachments larger than this, and cut text
+            ones at as many characters. It can only lower the gateway's own
+            ceiling (MAIL_ATTACHMENT_MAX_BYTES, 10 MB unless the administrator
+            set another), not raise it.
         account: Which mailbox to read (address, label or id).
     """
     try:
@@ -1565,10 +1564,12 @@ async def get_attachment(
                 text = payload.decode(charset, errors="replace")
             except LookupError:
                 text = payload.decode("utf-8", errors="replace")
-            text, cut = truncate(text, MAX_ATTACHMENT_TEXT)
+            cut = len(text) > ceiling
+            if cut:
+                text = truncate(text, ceiling)[0] if ceiling > 0 else ""
             note = (
-                f"\n\n[Cut at {MAX_ATTACHMENT_TEXT} characters, the most the "
-                "gateway returns.]"
+                f"\n\n[Cut at {ceiling} characters, the same ceiling as for binary "
+                "attachments (MAIL_ATTACHMENT_MAX_BYTES, or a lower max_bytes).]"
                 if cut
                 else ""
             )
@@ -1987,8 +1988,7 @@ def _send_preview(
     if attachments:
         lines.append(f"Attachments: {attachments}")
     if body:
-        text, cut = truncate(body, 2000)
-        lines += ["", text + ("\n[...]" if cut else "")]
+        lines += ["", body]
     lines += ["", "Call the tool again without dry_run to send it."]
     return "\n".join(lines)
 
@@ -2528,26 +2528,21 @@ async def list_subscriptions(
     shown to `unsubscribe` to leave a list.
 
     Args:
-        days: How far back to look, 1 to 180 days.
+        days: How far back to look, in days (1 or more).
         limit: How many lists to show.
         account: Which mailbox to look at (address, label or id).
     """
     try:
-        if not 1 <= days <= 180:
-            raise ToolError(f"days must be between 1 and 180, not {days}.")
+        if days < 1:
+            raise ToolError(f"days must be 1 or more, not {days}.")
         limit = _limit(limit)
         mail_account, client = _resolve(account)
         folders = await client.list_folders()
         received = mailstats._received_folders(folders)
-        skipped = max(0, len(received) - mailstats.MAX_FOLDERS)
         first = date.today() - timedelta(days=days - 1)
         entries: list[tuple[str, dict[str, Any]]] = []
-        capped = False
-        for folder in received[: mailstats.MAX_FOLDERS]:
-            messages, total = await client.headers_since(
-                folder.raw_name, first, lists.LIST_FIELDS, limit=mailstats.FOLDER_LIMIT
-            )
-            capped = capped or total > len(messages)
+        for folder in received:
+            messages, _ = await client.headers_since(folder.raw_name, first, lists.LIST_FIELDS)
             entries.extend((folder.name, message) for message in messages)
         return formatting.format_subscriptions(
             lists.rank(entries),
@@ -2555,9 +2550,7 @@ async def list_subscriptions(
             days=days,
             limit=limit,
             messages=len(entries),
-            folders=min(len(received), mailstats.MAX_FOLDERS),
-            capped=capped,
-            skipped=skipped,
+            folders=len(received),
         )
     except Exception as e:
         return _handle(e)
@@ -2880,11 +2873,6 @@ async def set_filter(
         wanted = check_name(name)
         if not script.strip():
             raise ToolError("The script is empty. To remove a script, use delete_filter.")
-        if len(script.encode("utf-8")) > MAX_SCRIPT_BYTES:
-            raise ToolError(
-                f"The script is longer than {MAX_SCRIPT_BYTES // 1024} KB, which this "
-                "gateway does not send."
-            )
 
         def work(client: SieveClient) -> tuple[str, bool, str, bool]:
             scripts = client.list_scripts()
@@ -3013,13 +3001,16 @@ def _rules_mailbox(selector: str | None) -> tuple[MailAccount, ImapClient, str]:
     return mailbox, client, connection.connection_id
 
 
-def _preview_lines(found: list[dict[str, Any]]) -> list[str]:
-    if not found:
+def _preview_lines(trial: Any) -> list[str]:
+    """What a trial of rules on the whole inbox found (:meth:`Watcher.try_rules`)."""
+    if not trial.total:
         return ["The inbox is empty: nothing to try the rules on."]
-    acting = [entry for entry in found if entry["acts"]]
+    found = trial.found
+    if not found:
+        return [f"On the {trial.total} messages of the inbox, these rules would act on none."]
     lines = [
-        f"On the {len(found)} newest messages of the inbox, these rules would act on "
-        f"{len(acting)}:"
+        f"On the {trial.total} messages of the inbox, these rules would act on "
+        f"{len(found)}, newest first (the others stay in the inbox as they are):"
     ]
     for entry in found:
         line = f"- uid {entry['uid']}, {entry['from'] or 'unknown sender'}: " + (
@@ -3104,8 +3095,8 @@ async def set_rules(script: str, dry_run: bool = False, account: str | None = No
 
     Args:
         script: The complete rules.
-        dry_run: Check the rules and show what they would do to the 20 newest
-            messages of the inbox, and save nothing. Show this to the user first.
+        dry_run: Check the rules and show what they would do to every message
+            of the inbox, and save nothing. Show this to the user first.
         account: Which mailbox to act on (address, label or id).
     """
     try:
@@ -3117,9 +3108,9 @@ async def set_rules(script: str, dry_run: bool = False, account: str | None = No
             raise ToolError(f"Nothing was saved: {e}") from e
         previous = mailbox.rules
         if dry_run:
-            found = await WATCHER.preview(compiled, client) if WATCHER is not None else []
             lines = ["Dry run: nothing was saved. The rules are valid.", ""]
-            lines += _preview_lines(found)
+            if WATCHER is not None:
+                lines += _preview_lines(await WATCHER.try_rules(compiled, client))
             lines += ["", "Changes:", _script_diff(previous, script)]
             return "\n".join(lines)
         saved = await STORE.set_rules(connection_id, mailbox.account_id, script)
@@ -3292,7 +3283,7 @@ async def search_calendars(
         since: Only events ending, or tasks due, on or after this (YYYY-MM-DD,
             'today', '-30d'...).
         before: Only events starting, or tasks due, before this, same formats.
-        limit: How many results to return (default 10, at most 50), best first.
+        limit: How many results to return (default 10), best first.
         account: One calendar account (address, label or id). Default: every
             indexed calendar account of this connection.
     """
@@ -3341,7 +3332,7 @@ async def _search_calendars(
         "since": parse_when(since, tz).timestamp() if since else None,
         "before": parse_when(before, tz).timestamp() if before else None,
     }
-    count = max(1, min(int(limit or 10), 50))
+    count = max(1, int(limit or 10))
     ids = [calendar.account_id for calendar in covered]
     by_meaning = [calendar for calendar in covered if calendar.index_semantic]
     embedder = SEMANTIC.embedder if SEMANTIC is not None else None
@@ -4158,7 +4149,7 @@ async def search_contacts(
         query: Words to find, all of them: a name, part of an email address,
             a company, a city, or a phone number. "A phrase" in double quotes
             stays whole.
-        limit: How many people to return (default 20, at most 100).
+        limit: How many people to return (default 20).
         account: One address book account (address, label or id). Default:
             all of them.
     """
@@ -4175,7 +4166,7 @@ async def search_contacts(
                     hits.append((book, person))
         hits.sort(key=lambda hit: (hit[1].name.casefold(), hit[1].uid))
         return formatting.format_contact_hits(
-            hits[: min(_limit(limit), 100)], total=total, query=query
+            hits[: _limit(limit)], total=total, query=query
         )
     except Exception as e:
         return _handle(e)

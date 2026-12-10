@@ -1448,7 +1448,7 @@ def themes_page(email: str, text: str, *, custom: bool, notice: str = "") -> str
         else ""
     )
     body = f"""
-{_header(tr("Themes"), _chip(f"{count} / {themes.MAX_LISTED}", "tag", title=tr("Themes listed, and the most allowed")), trail=[(tr("Home"), "/")], name="tag")}
+{_header(tr("Themes"), _chip(num(count), "tag", title=tr("Themes listed")), trail=[(tr("Home"), "/")], name="tag")}
 {_notice(notice, "ok")}
 <form method="post" action="/themes">
   <div class="sheet">
@@ -3590,9 +3590,13 @@ ROLE_NAMES = {
 
 
 def _month_points(months: list[tuple[str, int]]) -> tuple[str, list[Any]]:
-    """Mail received per month, or per year past three years of it."""
+    """Mail received (or events) per month, or per year past three years of it."""
 
-    if len(months) > 36:
+    def index(key: str) -> int:
+        year, month = (int(part) for part in key.split("-"))
+        return year * 12 + month
+
+    if months and index(months[-1][0]) - index(months[0][0]) >= 36:
         years: dict[str, int] = {}
         for month, count in months:
             years[month[:4]] = years.get(month[:4], 0) + count
@@ -3862,13 +3866,6 @@ def mail_blocks(
             empty=tr("No indexed mail."), icons={tr(name): mark for name, mark in ROLE_ICONS.items()},
         )))
     if recent is not None:
-        notes = []
-        if recent.capped:
-            notes.append(tr("A folder received more than {limit} messages in 30 days: only its "
-                            "newest {limit} were read.", limit=num(mailstats.FOLDER_LIMIT)))
-        if recent.folders_skipped:
-            notes.append(tr("Only the first {count} folders of a mailbox are read.",
-                            count=num(mailstats.MAX_FOLDERS)))
         got = recent.total_received
         lead = _strip(
             "" if counted_above else _fact(_ico("inbox"), _number(got), tr("received, 30 days")),
@@ -3877,7 +3874,6 @@ def mail_blocks(
             if got else "",
             _fact(_ico("send"), _number(recent.total_sent), tr("sent"))
             if recent.has_sent and not counted_above else "",
-            tip=" ".join(notes),
         )
     else:
         lead = ""
@@ -4060,25 +4056,20 @@ def calendar_figures(stats: Any) -> str:
 
 
 def calendar_panels(stats: Any, *, now: float, people: bool = True) -> str:
-    """Events of one calendar account or of several: the past year, the next 90 days."""
+    """Events of one calendar account or of several: every past one, the next 90 days."""
     import datetime as _dt
 
     from mail_mcp import mailstats
 
     today = _dt.date.fromtimestamp(now)
-    # Twelve months back, this one, three ahead.
-    months = []
+    # Every month since the first event, this one and three ahead (per year
+    # past three years of them), as on the mailbox page.
+    counts = dict(stats.months)
     year, month = today.year, today.month
-    for _ in range(12):
-        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
-    for _ in range(16):
-        key = f"{year:04d}-{month:02d}"
-        # A label each quarter, with the year at January, as on the mailbox page.
-        label = str(year) if month == 1 else (
-            i18n.short_month(month) if month in (4, 7, 10) else ""
-        )
-        months.append(charts.Point(label, key, stats.months.get(key, 0)))
+    for _ in range(4):
+        counts.setdefault(f"{year:04d}-{month:02d}", 0)
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    column, months = _month_points(sorted(counts.items()))
     monday = today - _dt.timedelta(days=today.weekday())
     weeks = []
     for offset in range(-11, 5):
@@ -4087,27 +4078,28 @@ def calendar_panels(stats: Any, *, now: float, people: bool = True) -> str:
             i18n.day_month(start.day, start.month), tr("Week of {date}", date=start.isoformat()),
             round(stats.weeks.get(start.isoformat(), 0.0)),
         ))
-    span = tr("Past year and next 3 months")
+    span = tr("Since the first event, and the next 3 months")
+    title = tr("Events per month") if column == "Month" else tr("Events per year")
     per_month = charts.column_chart(
-        months, title=tr("Events per month"), value_name="Events", unit="events", column="Month",
-        label_every=1, sub=span,
-    ) or _empty_chart(tr("Events per month"), tr("No event in this period."), span)
+        months, title=title, value_name="Events", unit="events", column=column,
+        label_every=1 if column == "Month" else None, sub=span,
+    ) or _empty_chart(title, tr("No event in this period."), span)
     per_week = charts.column_chart(
         weeks, title=tr("Hours booked per week"), value_name="Hours", unit="hours",
         column="Week", label_every=2, sub=tr("Past 12 weeks and next 4"),
     )
     heat = charts.week_heatmap(
         stats.grid, title=tr("When your events start"), unit="events", zone=stats.zone,
-        sub=tr("Past year, hours in {zone}", zone=stats.zone),
+        sub=tr("All past events, hours in {zone}", zone=stats.zone),
     )
     by_calendar = _ranked(
         mailstats.top(stats.by_calendar), title=tr("Events by calendar"), unit="events",
-        sub=tr("Past year"), empty=tr("No event in the past year."),
+        sub=span, empty=tr("No event in this period."),
         icons={name: "calendar" for name, _ in stats.by_calendar.items()},
     )
     met = _ranked(
         mailstats.top(stats.people, 8), title=tr("People you meet most"), unit="events",
-        sub=tr("Past year"), empty=tr("No event with other people in the past year."), faces=True,
+        sub=tr("All past events"), empty=tr("No event with other people yet."), faces=True,
     ) if people else ""
     unreadable = (
         _notice(tr("Could not be read: {names}.", names=", ".join(stats.unreadable)), "warn")
@@ -4634,7 +4626,7 @@ def _gateway_rules(view: dict[str, Any]) -> str:
   <p class="hint">{tr('They apply to mail that arrives after you save, never to mail already in the inbox.')}</p>
   <div class="actions">
     <button name="do" value="save" data-busy="{tr('Saving')}">{tr('Save')}</button>
-    <button name="do" value="preview" class="secondary" data-busy="{tr('Trying')}">{tr('Try on the 20 newest messages')}</button>
+    <button name="do" value="preview" class="secondary" data-busy="{tr('Trying')}">{tr('Try on the whole inbox')}</button>
     {_mode_switch(form_mode)}
   </div>
 </form>""")
@@ -4644,12 +4636,8 @@ def _gateway_rules(view: dict[str, Any]) -> str:
   <p>{tr("Rules use Sieve (RFC 5228), with what IMAP allows. Actions: <code>fileinto</code> (with <code>:copy</code> to keep the message in the inbox too, <code>:create</code> to make the folder, <code>:flags</code>), <code>keep</code>, <code>stop</code>, <code>addflag</code>, <code>setflag</code>, <code>removeflag</code>. Tests: <code>header</code>, <code>address</code>, <code>exists</code>, <code>size</code>, <code>allof</code>, <code>anyof</code>, <code>not</code>. Rules cannot forward, answer, bounce or delete mail: file it into Trash instead.")}</p>
   <pre class="script" dir="ltr"><code>{esc(RULES_EXAMPLE)}</code></pre>
 </details>""")
-    preview = view.get("preview")
-    if preview is not None:
-        parts.append(_rules_table(
-            "preview", tr("Result of the try"), preview,
-            empty=tr("The inbox is empty: nothing to try the rules on."), when=False,
-        ))
+    if view.get("trial") is not None:
+        parts.append(trial_panel(view))
     recent = watch.get("recent") or []
     parts.append(_rules_table(
         "recent", tr("Sorted lately"), recent,
@@ -4712,11 +4700,55 @@ def _rule_result(text: str) -> str:
     return out
 
 
+def trial_panel(view: dict[str, Any]) -> str:
+    """The rules tried on the whole inbox: the reading as it goes, then what
+    they would do to each message they act on. Nothing changes."""
+    ids = {"connection_id": view["connection_id"], "account_id": view["account_id"]}
+    trial = view.get("trial")
+    now = view.get("now") or 0
+    attrs = 'class="rules-list" id="preview" aria-live="polite"'
+    if not trial:
+        return f"<div {attrs}></div>"
+    if trial["running"]:
+        attrs += f' data-refresh="/mailboxes/rules/trial?{_query(ids)}" data-every="3000"'
+    parts = [f'<h3 class="panel-title">{tr("Result of the try")}</h3>']
+    if trial["running"]:
+        total = trial["total"]
+        said = (trn("Trying the rules: {done} of {count} message read.",
+                    "Trying the rules: {done} of {count} messages read.", total,
+                    done=num(trial["done"])) if total else tr("Trying the rules on the inbox."))
+        parts.append(f'<p class="lead">{esc(said)}</p>'
+                     f'<progress max="{max(total, 1)}" value="{trial["done"]}">{esc(said)}</progress>')
+    else:
+        if trial["error"]:
+            parts.append(_notice(tr("The try stopped: {error}",
+                                    error=_scan_problem(trial["error"])), "error"))
+        found = trial["found"]
+        if not trial["total"] and not trial["error"]:
+            parts.append(f'<p class="panel-empty">'
+                         f'{esc(tr("The inbox is empty: nothing to try the rules on."))}</p>')
+        elif trial["done"]:
+            read = trn("Tried on {count} message {age}.", "Tried on {count} messages {age}.",
+                       trial["done"], age=_ago(trial["finished_at"], now))
+            read += " " + esc(trn("The rules would act on {count} of them.",
+                                  "The rules would act on {count} of them.", len(found))
+                              if found else tr("The rules would act on none of them."))
+            parts.append(f'<p class="lead">{read}</p>')
+        if found:
+            parts.append(_rules_rows(found, when=False))
+    return f"<div {attrs}>" + "".join(parts) + "</div>"
+
+
 def _rules_table(ident: str, title: str, rows: list[dict[str, Any]], *, empty: str,
                  when: bool) -> str:
     heading = f'<h3 class="panel-title" id="{esc(ident)}">{esc(title)}</h3>'
     if not rows:
         return f'<div class="rules-list">{heading}<p class="panel-empty">{esc(empty)}</p></div>'
+    return f'<div class="rules-list">{heading}{_rules_rows(rows, when=when)}</div>'
+
+
+def _rules_rows(rows: list[dict[str, Any]], *, when: bool) -> str:
+    """What the rules did, or would do, to each message: a table."""
     lines = []
     for row in rows:
         result = _rule_result(row["did"])
@@ -4740,8 +4772,8 @@ def _rules_table(ident: str, title: str, rows: list[dict[str, Any]], *, empty: s
         f'<th scope="col">{tr("From")}</th><th scope="col">{tr("Subject")}</th><th scope="col">{tr("Result")}</th>'
     )
     return (
-        f'<div class="rules-list">{heading}<div class="table-wrap"><table class="stack">'
-        f'<thead><tr>{head}</tr></thead><tbody>{"".join(lines)}</tbody></table></div></div>'
+        f'<div class="table-wrap"><table class="stack">'
+        f'<thead><tr>{head}</tr></thead><tbody>{"".join(lines)}</tbody></table></div>'
     )
 
 

@@ -2473,7 +2473,7 @@ function pollCounts() {
 }
 
 // --- admin: the index sections follow the reading -------------------------
-// (and a scan of an inbox: data-every sets how often, 10 s by default)
+// (and a scan of an inbox, a trial of rules: data-every sets how often, 10 s by default)
 function followIndexes() {
   if (!document.querySelector('[data-refresh]')) return;
   function every() {
@@ -2494,7 +2494,8 @@ function followIndexes() {
         if (fresh) {
           current.replaceWith(fresh);
           localiseTimestamps();
-          if (!fresh.hasAttribute('data-refresh')) return;  // done reading
+          // Done reading, unless another part of the page still reads.
+          if (!document.querySelector('[data-refresh]')) return;
         }
       }
     } catch (error) { /* the next try may get through */ }
