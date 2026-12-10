@@ -317,6 +317,55 @@ def test_events_are_counted_in_the_account_time_zone():
     assert stats.busiest_day is not None
 
 
+def test_the_next_events_and_the_open_tasks_are_kept_for_the_dashboard():
+    from zoneinfo import ZoneInfo
+
+    from mail_mcp import sealed
+    from mail_mcp.tasks import TaskRecord
+
+    tz = ZoneInfo(PARIS)
+    now = datetime.datetime(2026, 12, 7, 15, 0, tzinfo=tz)
+    me = {"ada@example.test"}
+    invited = datetime.datetime(2026, 12, 9, 14, 0, tzinfo=tz)
+    first = datetime.datetime(2026, 12, 8, 9, 0, tzinfo=tz)
+    records = [
+        _event(invited, invited + datetime.timedelta(hours=2), summary="Board",
+               attendees=[Attendee("ada@example.test", status="NEEDS-ACTION")]),
+        _event(first, first + datetime.timedelta(hours=1), summary="Dentist"),
+        _event(datetime.datetime(2026, 12, 1, 9, 0, tzinfo=tz), summary="Past"),
+        _event(datetime.datetime(2026, 12, 10, 9, 0, tzinfo=tz), summary="Off",
+               status="CANCELLED"),
+    ] + [_event(datetime.datetime(2026, 12, 20, hour, 0, tzinfo=tz), summary=f"At {hour}")
+         for hour in range(8, 18)]
+    stats = calstats.CalendarStats(zone=PARIS)
+    calstats.add_records(stats, records, own=me, now=now)
+    # The soonest occurrences only, the past and the cancelled left out.
+    assert len(stats.coming) == calstats.COMING_KEPT
+    assert [item.summary for item in stats.coming[:3]] == ["Dentist", "Board", "At 8"]
+    assert stats.coming[0].start == first.timestamp() and not stats.coming[0].invitation
+    assert stats.coming[1].invitation and stats.coming[1].calendar == "Work"
+
+    calstats.add_tasks(stats, [
+        TaskRecord(summary="Someday"),
+        TaskRecord(summary="Done", due=datetime.date(2026, 12, 1), status="COMPLETED"),
+        TaskRecord(summary="Soon", due=datetime.datetime(2026, 12, 8, 12, 0, tzinfo=tz)),
+        TaskRecord(summary="Late", due=datetime.date(2026, 12, 5)),
+    ], tz=tz)
+    # Open tasks, the soonest due first, those without a date last.
+    assert [task.summary for task in stats.todo] == ["Late", "Soon", "Someday"]
+    assert stats.todo[0].due_day == "2026-12-05" and stats.todo[1].due_day == ""
+
+    both = calstats.combine([stats, stats])
+    assert len(both.coming) == calstats.COMING_KEPT and len(both.todo) == 6
+    assert both.coming[0].summary == both.coming[1].summary == "Dentist"
+
+    # Counts kept before these lists existed are read with none.
+    plain = sealed.to_plain(stats)
+    del plain["coming"], plain["todo"]
+    assert sealed.from_plain(calstats.CalendarStats, plain).coming == []
+    assert sealed.from_plain(calstats.CalendarStats, sealed.to_plain(stats)) == stats
+
+
 def _ics(uid: str, start: str, end: str, extra: str = "") -> bytes:
     return (
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\n"

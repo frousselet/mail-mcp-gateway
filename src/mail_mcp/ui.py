@@ -1061,37 +1061,6 @@ SERVICE_KINDS = {
 }
 
 
-def _service_dot(row: dict[str, Any]) -> str:
-    kind = tr(SERVICE_KINDS.get(row["kind"], (N_("Server"), "server"))[0])
-    if row["ok"]:
-        words = tr("{host}, {kind} of {address}: answers", host=row["host"], kind=kind,
-                   address=row["address"])
-    elif row["ok"] is False:
-        words = tr("{host}, {kind} of {address}: does not answer", host=row["host"], kind=kind,
-                   address=row["address"])
-    else:
-        words = tr("{host}, {kind} of {address}: not checked yet", host=row["host"], kind=kind,
-                   address=row["address"])
-    tone = "good" if row["ok"] else "bad" if row["ok"] is False else "idle"
-    return f'<span class="dot tone-{tone}" title="{esc(words)}"></span>'
-
-
-def _servers_tile(servers: list[dict[str, Any]], enabled: bool) -> str:
-    """How many of the user's servers answer, as a figure and a dot each."""
-    if not enabled:
-        return _stat("server", tr("Servers"), tr("Not checked"),
-                     _tip(tr("MAIL_HEALTH_INTERVAL is 0: the gateway does not check them.")))
-    if not servers:
-        return _stat("server", tr("Servers"), tr("None"))
-    checked = [row for row in servers if row["ok"] is not None]
-    answering = sum(1 for row in checked if row["ok"])
-    dots = f'<span class="dots">{"".join(_service_dot(row) for row in servers)}</span>'
-    if not checked:
-        return _stat("server", tr("Servers"), tr("Checking"), dots)
-    return _stat("server", tr("Servers"), f"{answering}/{len(checked)}",
-                 f'<span class="split-label">{tr("answering")}</span>{dots}')
-
-
 def _outage_tile(down: list[dict[str, Any]], now: float) -> str:
     """The servers that do not answer: which, for whom, why, since when."""
     rows = "".join(
@@ -1185,97 +1154,19 @@ def home_page(
         body = f"{poll}{_calendar_view(figures, now=now, tabs=tabs)}"
         return page(body, title=tr("Your calendars"), wide=True, email=email, current="home")
 
-    # --- the one-line answer: a server that does not answer, then a connector
-    # left half made. Failed calls stay out of it: they are in the log.
+    # --- what does not work, and only that: a server that does not answer,
+    # a connector left half made, sign-up open to anyone. When all is well
+    # the page says nothing about it. Failed calls are in the activity log.
     servers = (services or {}).get("services") or []
     down = [row for row in servers if row["ok"] is False]
-    unfinished = [item for item in troubled if item[1] == tr("Not finished")]
-    if down:
-        verdict, tone, mark = trn(
-            "A server is not answering.", "{count} servers are not answering.", len(down)
-        ), "bad", "server-off"
-    elif unfinished:
-        verdict, tone, mark = trn(
-            "{count} connector needs your attention.", "{count} connectors need your attention.",
-            len(unfinished),
-        ), "warn", "triangle-alert"
-    else:
-        verdict, tone, mark = tr("Everything is working."), "good", "check"
-    # The calls of the last 24 hours are the first tile: no line under the title.
-    headline = f"""<div class="hero">
-  <span class="orb tone-{tone}">{icon(mark)}</span>
-  <div><h1>{esc(verdict)}</h1></div>
-  {tabs}
-</div>"""
-
-    # --- key figures, as tiles
-    active = sum(1 for c in connections if (c.get("activity") or {}).get("calls_7d"))
-    day_totals = [d["ok"] + d["failed"] for d in o.days]
-    change = o.last_24h - o.previous_24h
-    delta = (
-        f'<span class="delta {"up" if change > 0 else "down" if change < 0 else ""}">'
-        f'{icon("trending-up" if change >= 0 else "trending-down")}{"+" if change > 0 else ""}{num(change)}</span>'
-        f"<span>{tr('vs day before')}</span>"
-    )
-    calls_tile = _stat(
-        "activity", tr("Calls, 24 hours"), _number(o.last_24h),
-        delta + charts.sparkline(day_totals, label=tr("Calls over the last {days} days",
-                                                      days=num(len(day_totals)))),
-    )
-    rate_tile = _servers_tile(servers, (services or {}).get("enabled", True))
-    speed_tile = _stat(
-        "timer", tr("Response time"),
-        f'{num(o.median_ms)}<small>{tr("ms")}</small>' if o.median_ms else esc(tr("No calls")),
-        tr("median") if o.median_ms else "", raw=True,
-    )
-    dots = "".join(
-        f'<span class="dot tone-{_TONES.get(kind, "idle")}" title="{esc(c["label"] or tr("Connector"))}: {esc(label)}"></span>'
-        for c, label, kind, _hint in healths
-    )
-    quiet = (
-        f'<span>{esc(trn("{count} active", "{count} active", active))}</span>'
-        if active < len(connections) else ""
-    )
-    conn_tile = _stat(
-        "plug", tr("Connectors"), _number(len(connections)), f'<span class="dots">{dots}</span>{quiet}',
-    )
-    kpis = f'<div class="bento home-kpis">{calls_tile}{rate_tile}{speed_tile}{conn_tile}</div>'
-
-    # --- charts
-    days = [
-        charts.DayPoint(label=d["label"], full=d["full"], ok=d["ok"], failed=d["failed"])
-        for d in o.days
-    ]
-    trend = charts.daily_activity_chart(days, title=tr("Calls per day"),
-                                        sub=tr("Last {days} days", days=num(len(days))),
-                                        stacked=False)
-
-    # --- connectors
-    rows = []
-    for connection, label, kind, _hint in healths:
-        activity = connection.get("activity") or {}
-        series = activity.get("series") or []
-        spark = charts.sparkline(
-            series, label=tr("{calls} calls over the last {days} days", calls=num(sum(series)),
-                             days=num(len(series)))
-        )
-        name = connection["label"] or tr("Connector")
-        rows.append(
-            f"""<li>{_avatar(name)}
-  <div class="row-main"><a class="row-title" href="/connectors#c-{esc(connection['connection_id'])}">{esc(name)}</a>
-  <span class="row-sub">{_attached_chips(connection)}</span></div>
-  <div class="row-end">{spark}<span class="count" title="{tr('Calls in 7 days')}">{_number(activity.get('calls_7d', 0))}</span>{_badge(label, kind) if kind != "good" else ""}</div>
-</li>"""
-        )
-    health_list = f'<ul class="rows conn-rows">{"".join(rows)}</ul>'
-
-    # --- what needs doing
+    outage = _outage_tile(down, now) if down else ""
     attention = []
     for connection, _label, kind, hint in troubled:
-        target = f"/connections/{connection['connection_id']}"
+        if kind not in ("attn", "bad"):
+            continue
         attention.append(
             f'<li>{_ico("triangle-alert" if kind == "attn" else "circle-x", _TONES.get(kind, "warn"), "sm")}'
-            f'<div class="row-main"><a class="row-title" href="{esc(target)}">'
+            f'<div class="row-main"><a class="row-title" href="/connections/{esc(connection["connection_id"])}">'
             f"{esc(connection['label'] or tr('Connector'))}</a>"
             f'<span class="row-sub">{esc(hint)}</span></div></li>'
         )
@@ -1287,62 +1178,255 @@ def home_page(
                  code="<code>MAIL_ONBOARD_CODE</code>", open="<code>MAIL_OPEN_REGISTRATION</code>")
             + "</span></div></li>"
         )
+    needs = (
+        '<div class="bento">'
+        + _tile(f'<ul class="rows">{"".join(attention)}</ul>', title=tr("Needs attention"),
+                name="bell", tone="warn", span="span-12", ident="attention")
+        + "</div>"
+        if attention else ""
+    )
+    headline = f"""<div class="hero">
+  <div><h1>{tr("Dashboard")}</h1></div>
+  {tabs}
+</div>"""
 
-    # --- latest calls
-    feed = "".join(
-        f"""<li>{_ico(_tool_icon(entry.tool), "", "sm")}
-  <div class="row-main"><span class="row-title"><code>{esc(entry.tool)}</code></span>
-  <span class="row-sub">{esc(entry.account or entry.connection_label or '')}</span></div>
-  <div class="row-end"><time title="{esc(_utc(entry.ts))}">{esc(_short_age(entry.ts, now))}</time>{_outcome_dot(entry.status)}</div></li>"""
-        for entry in o.recent[:12]
-    )
-    recent_html = (
-        f'<ul class="rows recent-rows">{feed}</ul>'
-        if feed
-        else _empty("activity", tr("No call yet."))
-    )
-    tools = (
-        charts.tool_usage_chart(o.tools[:4] if attention else o.tools[:6],
-                                title=tr("Most used tools"),
-                                sub=tr("Last {days} days", days=num(len(days))))
-        or _empty("chart-column", tr("No call yet."))
-    )
-    if attention:
-        # What needs doing first, the tools under it: one column, no empty tile.
-        side = (
-            '<div class="stack home-side">'
-            + _tile(f'<ul class="rows">{"".join(attention)}</ul>', title=tr("Needs attention"),
-                    name="bell", tone="warn", ident="attention")
-            + _tile(tools) + "</div>"
+    # --- what asks for the user: unread mail, invitations, late tasks; and
+    # what the agents changed this week.
+    calendar = figures["calendar"] if figures and figures["calendars"] else None
+    todo = _open_tasks(calendar, now) if calendar is not None else []
+    late = [task for task in todo if task["late"]]
+    tiles = []
+    if figures and figures["mailboxes"]:
+        unread = (
+            _number(figures["unseen"]) if figures["total"] is not None
+            else tr("Counting") if figures["reading"] else tr("Failed")
         )
-    else:
-        side = _tile(tools, span="home-side")
-    summary = _summary_blocks(figures) if figures else ""
-    outage = _outage_tile(down, now) if down else ""
+        tiles.append(_stat_link("/?view=mail", tr("Unread"), unread,
+                                esc(tr("in the inboxes"))))
+    if calendar is not None:
+        invited = [item for item in calendar.coming if item.invitation and item.start > now]
+        tiles.append(_stat_link(
+            "/?view=calendars", tr("Invitations to answer"), _number(calendar.invitations),
+            esc(", ".join(item.summary or tr("No title") for item in invited[:2])),
+        ))
+        tiles.append(_stat_link(
+            "#agenda", tr("Overdue tasks"), _number(len(late)),
+            esc(", ".join(task["summary"] or tr("No title") for task in late[:2])),
+        ))
+    tiles.append(_stat_link("/logs", tr("Agent actions"), _number(sum(o.change_counts.values())),
+                            esc(_change_counts(o.change_counts))))
+    span = {1: "span-12", 2: "span-6", 3: "span-4"}.get(len(tiles), "span-3")
+    kpis = (
+        '<div class="bento home-kpis">'
+        + "".join(tile.replace('class="tile stat span-3', f'class="tile stat {span}', 1) for tile in tiles)
+        + "</div>"
+    )
     year = (
         _tile(_year_chart(figures, now), span="home-year")
         if figures and figures["mailboxes"] else ""
     )
-    # One grid: its areas move with the width (.home in the stylesheet), from
-    # one column on a phone to four on a big screen.
+    agenda = _agenda_tile(calendar, todo, now) if calendar is not None else ""
+    changes = _changes_tile(o)
+    summary = _summary_blocks(figures) if figures else ""
     body = f"""
 {_notice(notice, "ok")}
 {headline}
 {outage}
+{needs}
 <div class="home">
   {kpis}
   {year}
-  {_tile(health_list, title=tr("Connectors"), name="plug", span="home-conn", ident="health",
-         more=(tr("Manage"), "/connectors"))}
-  {_tile(recent_html, title=tr("Latest calls"), name="activity", span="home-recent", ident="recent",
-         more=(tr("All"), "/logs"))}
-  <section class="tile home-trend">{trend}</section>
-  {side}
+  <div class="home-pair">{agenda}{changes}</div>
   {summary}
 </div>
 {poll}
 """
     return page(body, title=tr("Dashboard"), wide=True, email=email, current="home")
+
+
+def _stat_link(href: str, label: str, value: str, foot: str = "") -> str:
+    """A figure tile that leads to where the figure comes from (``foot`` is markup)."""
+    foot_html = f'<div class="stat-foot"><span>{foot}</span></div>' if foot else ""
+    return (
+        f'<a class="tile stat span-3 stat-link" href="{esc(href)}"><div class="stat-top">{esc(label)}</div>'
+        f'<div class="stat-value">{esc(value)}</div>{foot_html}</a>'
+    )
+
+
+# What the dashboard calls each kind of change (activity.CHANGES), as the
+# label of a count: plural nouns, as column headings are.
+_CHANGE_KINDS = {
+    "sent": N_("Sent messages"), "drafts": N_("Drafts"), "moved": N_("Moves"),
+    "deleted": N_("Deletions"), "marked": N_("Flag changes"), "folders": N_("Folders"),
+    "unsubscribed": N_("Unsubscriptions"), "events": N_("Calendar changes"),
+    "tasks": N_("Task changes"), "filters": N_("Filter changes"),
+}
+
+
+def _change_counts(counts: dict[str, int]) -> str:
+    """The three kinds of change made most this week, with their counts."""
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:3]
+    if not ranked:
+        return tr("in 7 days")
+    parts = []
+    for kind, count in ranked:
+        label = tr(_CHANGE_KINDS[kind])
+        # A heading word inside a sentence: its first letter in lower case.
+        parts.append(tr("{label} {count}", label=label[:1].lower() + label[1:], count=num(count)))
+    return tr("in 7 days: {changes}", changes=", ".join(parts))
+
+
+def _open_tasks(calendar: Any, now: float) -> list[dict[str, Any]]:
+    """The open tasks, the late ones first: a task due on a day is late the
+    day after, one due at a time once that time has passed."""
+    import datetime as _dt
+
+    today = _dt.date.fromtimestamp(now).isoformat()
+    tasks = []
+    for task in calendar.todo:
+        # A day is compared as a day, a time as a time.
+        late = task.due_day < today if task.due_day else task.due is not None and task.due < now
+        tasks.append({"summary": task.summary, "due": task.due, "day": task.due_day,
+                      "late": late, "list": task.task_list})
+    return tasks
+
+
+def _day(stamp: float) -> str:
+    """A day, in the reader's time: today, tomorrow, a weekday, a date."""
+    return f'<span data-ts="{esc(stamp)}" data-ts-part="relday">{esc(_utc(stamp)[:10])}</span>'
+
+
+def _agenda_tile(calendar: Any, todo: list[dict[str, Any]], now: float) -> str:
+    """The next events, then the open tasks."""
+    rows = []
+    for item in [item for item in calendar.coming if item.start > now][:6]:
+        if item.all_day:
+            hours = esc(tr("All day"))
+        else:
+            hours = f'<span data-ts="{esc(item.start)}" data-ts-part="time">{esc(_utc(item.start)[11:16])}</span>'
+            if item.end:
+                hours += f'\u2013<span data-ts="{esc(item.end)}" data-ts-part="time">{esc(_utc(item.end)[11:16])}</span>'
+        mark = _badge(tr("To answer"), "attn") if item.invitation else ""
+        rows.append(
+            f'<li><span class="when"><span class="when-day">{_day(item.start)}</span>'
+            f'<span class="when-time">{hours}</span></span>'
+            f'<div class="row-main"><span class="row-title">{esc(item.summary or tr("No title"))}</span>'
+            f'<span class="row-sub">{esc(item.calendar)}</span></div>'
+            f'{f"<div class=row-end>{mark}</div>" if mark else ""}</li>'
+        )
+    events = (
+        f'<ul class="rows agenda-rows">{"".join(rows)}</ul>' if rows
+        else _empty("calendar", tr("No event in the next 3 months."))
+    )
+    tasks = ""
+    if todo:
+        items = []
+        for task in todo[:5]:
+            if task["due"] is None:
+                due = esc(tr("No due date"))
+            elif task["late"]:
+                due = tr("Overdue, due {day}", day=_day(task["due"]))
+            else:
+                due = tr("Due {day}", day=_day(task["due"]))
+            items.append(
+                f'<li><div class="row-main"><span class="row-title">{esc(task["summary"] or tr("No title"))}</span>'
+                f'<span class="row-sub{" late" if task["late"] else ""}">{due}</span></div></li>'
+            )
+        tasks = f'<h3 class="tile-sub">{tr("To do")}</h3><ul class="rows todo-rows">{"".join(items)}</ul>'
+    return _tile(events + tasks, title=tr("Agenda"), span="home-agenda", ident="agenda",
+                 more=(tr("All"), "/?view=calendars"))
+
+
+def _change_sentence(entry: Any) -> str:
+    """What one call changed, in words (markup): the log keeps recipients,
+    subjects, folders and names, never a message's text."""
+    args = entry.arguments or {}
+
+    def quoted(name: str) -> str:
+        return esc(str(args.get(name) or "").strip())
+
+    count = len(args.get("uids") or [])
+    # The log keeps the first 20 identifiers of a list.
+    many = f"{num(count)}+" if count >= 20 else num(count)
+    tool = entry.tool
+    if tool == "send_message":
+        if quoted("subject") and quoted("to"):
+            return tr("Sent “{subject}” to {to}", subject=quoted("subject"), to=quoted("to"))
+        return esc(tr("Sent a message"))
+    if tool == "reply_message":
+        return esc(tr("Replied to a message"))
+    if tool == "forward_message":
+        if quoted("to"):
+            return tr("Forwarded a message to {to}", to=quoted("to"))
+        return esc(tr("Forwarded a message"))
+    if tool == "send_draft":
+        return esc(tr("Sent a draft"))
+    if tool == "save_draft":
+        if quoted("subject"):
+            return tr("Saved the draft “{subject}”", subject=quoted("subject"))
+        return esc(tr("Saved a draft"))
+    if tool == "update_draft":
+        return esc(tr("Changed a draft"))
+    if tool == "edit_message":
+        return esc(tr("Edited a message"))
+    if tool == "move_messages":
+        return trn("Moved {count} message to {folder}", "Moved {count} messages to {folder}",
+                   count, count=many, folder=quoted("destination"))
+    if tool == "delete_messages":
+        return trn("Deleted {count} message", "Deleted {count} messages", count, count=many)
+    if tool == "mark_messages":
+        return trn("Changed the flags of {count} message", "Changed the flags of {count} messages",
+                   count, count=many)
+    if tool == "create_folder":
+        return tr("Created the folder {folder}", folder=quoted("name"))
+    if tool == "delete_folder":
+        return tr("Deleted the folder {folder}", folder=quoted("name"))
+    if tool == "unsubscribe":
+        return esc(tr("Asked to unsubscribe from a mailing list"))
+    if tool == "create_event":
+        return tr("Created the event “{summary}”", summary=quoted("summary"))
+    if tool == "update_event":
+        return esc(tr("Changed an event"))
+    if tool == "delete_event":
+        return esc(tr("Deleted an event"))
+    if tool == "respond_to_event":
+        return esc(tr("Answered an invitation"))
+    if tool == "create_task":
+        return tr("Created the task “{summary}”", summary=quoted("summary"))
+    if tool == "update_task":
+        return esc(tr("Changed a task"))
+    if tool == "complete_task":
+        return esc(tr("Reopened a task") if args.get("done") is False else tr("Completed a task"))
+    if tool == "delete_task":
+        return esc(tr("Deleted a task"))
+    if tool == "set_filter":
+        return tr("Changed the server filter {name}", name=quoted("name"))
+    if tool == "delete_filter":
+        return tr("Deleted the server filter {name}", name=quoted("name"))
+    if tool == "set_rules":
+        return esc(tr("Changed the gateway rules"))
+    return f"<code>{esc(tool)}</code>"
+
+
+def _changes_tile(o: Any) -> str:
+    """What the agents changed in the last 7 days, the latest first."""
+    rows = "".join(
+        f"""<li>{_ico(_tool_icon(entry.tool), "", "sm")}
+  <div class="row-main"><span class="row-title">{_change_sentence(entry)}</span>
+  <span class="row-sub">{esc(entry.account or entry.connection_label or "")}</span></div>
+  <div class="row-end"><span data-ts="{esc(entry.ts)}" data-ts-part="relday-time">{esc(_utc(entry.ts))}</span></div></li>"""
+        for entry in o.changes
+    )
+    listed = (
+        f'<ul class="rows change-rows">{rows}</ul>' if rows
+        else _empty("circle-check", tr("The agents changed nothing this week."))
+    )
+    reads = (
+        f'<p class="tile-note">{esc(tr("Reads and searches this week: {count}. They changed nothing.", count=num(o.reads_7d)))}</p>'
+        if o.reads_7d else ""
+    )
+    return _tile(listed + reads, title=tr("What the agents changed"), span="home-changes",
+                 ident="changes", more=(tr("Activity"), "/logs"))
 
 
 def _year_chart(figures: dict[str, Any], now: float) -> str:
@@ -1576,23 +1660,6 @@ def _calendar_view(figures: dict[str, Any], *, now: float, tabs: str = "") -> st
         )
     sub = esc(trn("{count} calendar account", "{count} calendar accounts", figures["calendars"]))
     return f'{_view_head(tr("Your calendars"), "calendar", sub, tabs)}{content}'
-
-
-def _attached_chips(connection: dict[str, Any]) -> str:
-    """What a connector holds, as counts beside their icons."""
-    chips = []
-    for key, name in (("accounts", "mail"), ("calendars", "calendar"), ("contacts", "book-user")):
-        count = len(connection.get(key) or [])
-        if not count:
-            continue
-        if key == "accounts":
-            title = trn("{count} mailbox", "{count} mailboxes", count)
-        elif key == "calendars":
-            title = trn("{count} calendar", "{count} calendars", count)
-        else:
-            title = trn("{count} address book", "{count} address books", count)
-        chips.append(f'<span class="mini" title="{esc(title)}">{icon(name)}{num(count)}</span>')
-    return "".join(chips) or tr("Nothing attached")
 
 
 def _attached(connection: dict[str, Any]) -> str:

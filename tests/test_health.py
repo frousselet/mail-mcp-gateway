@@ -152,12 +152,10 @@ async def test_the_home_page_names_the_server_that_does_not_answer(client, gatew
     await gateway.monitor.round(services)
 
     page = await client.get("/")
-    assert "<h1>A server is not answering.</h1>" in page.text
     outage = page.text.split('id="outage"', 1)[1].split("</section>", 1)[0]
     assert f"{account.imap_host}:{port}" in outage
     assert "Incoming mail of gone@example.test" in outage
     assert f"{account.imap_host}:{account.imap_port}" not in outage
-    assert "1/2" in page.text
 
     # Fixed: the new settings are checked again, and the alarm goes.
     fixed = dataclasses.replace(broken, imap_port=account.imap_port)
@@ -165,8 +163,7 @@ async def test_the_home_page_names_the_server_that_does_not_answer(client, gatew
     gateway.monitor.forget(fixed.account_id)
     await gateway.monitor.round(web._every_service())
     page = await client.get("/")
-    assert 'id="outage"' not in page.text
-    assert "<h1>Everything is working.</h1>" in page.text
+    assert 'id="outage"' not in page.text  # and nothing in its place
 
 
 async def test_a_refused_password_counts_as_down(client, gateway, account):
@@ -175,4 +172,4 @@ async def test_a_refused_password_counts_as_down(client, gateway, account):
     await gateway.store.add_account(connection.connection_id, wrong)
     await gateway.monitor.round(web._every_service())
     page = await client.get("/")
-    assert "<h1>A server is not answering.</h1>" in page.text
+    assert 'id="outage"' in page.text

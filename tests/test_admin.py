@@ -1034,11 +1034,13 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     # one tab away: the overview does not repeat them.
     assert not _heading(page.text, "h2", "Your mail", ident="mail")
     assert not _heading(page.text, "h2", "Your calendars", ident="calendars")
-    # The year day by day, first thing under the key figures; the connectors
-    # and the latest calls before the charts.
-    kpis = page.text.index("Response time")
+    # The year day by day, first thing under the key figures; the agenda and
+    # what the agents changed after it.
+    kpis = page.text.index("Unread")
     year = page.text.index("<span>Mail activity</span>")
-    assert kpis < year < page.text.index('id="health"') < page.text.index("Calls per day")
+    assert kpis < year < page.text.index('id="agenda"') < page.text.index('id="changes"')
+    assert "Invitations to answer" in page.text and "Overdue tasks" in page.text
+    assert "Response time" not in page.text and "Calls per day" not in page.text
     assert '<table class="year">' in page.text and "8 messages in the last year" in page.text
     assert '<nav class="tabs" aria-label="Dashboard">' in page.text
     assert '<a href="/?view=mail">Mail</a>' in _bare(page.text)

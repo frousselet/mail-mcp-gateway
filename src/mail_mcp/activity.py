@@ -642,6 +642,35 @@ def _default_path() -> str:
     return str(Path(store).with_name("mail_activity.jsonl"))
 
 
+CHANGES_SHOWN = 10  # the latest changes listed on the dashboard
+# The tools that change something, by what the dashboard calls the change.
+# A call with ``dry_run`` set only showed what would happen.
+CHANGES: dict[str, str] = {
+    "send_message": "sent", "reply_message": "sent", "forward_message": "sent",
+    "send_draft": "sent",
+    "save_draft": "drafts", "update_draft": "drafts", "edit_message": "drafts",
+    "move_messages": "moved",
+    "delete_messages": "deleted",
+    "mark_messages": "marked",
+    "create_folder": "folders", "delete_folder": "folders",
+    "unsubscribe": "unsubscribed",
+    "create_event": "events", "update_event": "events", "delete_event": "events",
+    "respond_to_event": "events",
+    "create_task": "tasks", "update_task": "tasks", "complete_task": "tasks",
+    "delete_task": "tasks",
+    "set_filter": "filters", "delete_filter": "filters", "set_rules": "filters",
+}
+
+
+def changed_something(entry: ActivityEntry) -> bool:
+    """A call that went through and changed mail, a calendar or a filter."""
+    return (
+        entry.status == "ok"
+        and entry.tool in CHANGES
+        and not (entry.arguments or {}).get("dry_run")
+    )
+
+
 @dataclass
 class Overview:
     """Everything the dashboard and the activity page plot, from one read.
@@ -666,6 +695,10 @@ class Overview:
     by_account: list[tuple[str, int]] = field(default_factory=list)
     recent: list[ActivityEntry] = field(default_factory=list)
     recent_failures: list[ActivityEntry] = field(default_factory=list)
+    # The last 7 days: what the agents changed, the latest first, and the rest.
+    changes: list[ActivityEntry] = field(default_factory=list)
+    change_counts: dict[str, int] = field(default_factory=dict)  # by CHANGES kind
+    reads_7d: int = 0  # calls that changed nothing
 
     @property
     def success_rate(self) -> float | None:
@@ -705,6 +738,9 @@ def overview(
     durations: list[int] = []
     recent: list[ActivityEntry] = []
     recent_failures: list[ActivityEntry] = []
+    changes: list[ActivityEntry] = []
+    change_counts: dict[str, int] = {}
+    reads_7d = 0
     total = failed = last_24h = previous_24h = failed_24h = 0
     window_calls = window_failed = 0
     day_ago = moment - 86400
@@ -732,6 +768,14 @@ def overview(
             recent.append(entry)
         if not succeeded and entry.ts >= week_ago and len(recent_failures) < 5:
             recent_failures.append(entry)
+        if entry.ts >= week_ago:
+            if changed_something(entry):
+                kind = CHANGES[entry.tool]
+                change_counts[kind] = change_counts.get(kind, 0) + 1
+                if len(changes) < CHANGES_SHOWN:
+                    changes.append(entry)
+            else:
+                reads_7d += 1
 
         bucket = per_connection.setdefault(
             entry.connection_id,
@@ -774,6 +818,9 @@ def overview(
         by_account=sorted(account_calls.items(), key=lambda item: (-item[1], item[0])),
         recent=recent,
         recent_failures=recent_failures,
+        changes=changes,
+        change_counts=change_counts,
+        reads_7d=reads_7d,
     )
 
 
