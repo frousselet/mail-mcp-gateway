@@ -247,7 +247,6 @@
  "The account the calendars belong to.": "Le compte auquel appartiennent les agendas.",
  "The account the address books belong to.": "Le compte auquel appartiennent les carnets d'adresses.",
  "The dates below": "Les dates ci-dessous",
- "Any outcome": "Tous les résultats",
  "Failed": "Échec",
  "Refused": "Refusé",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "Rien d'enregistré pour l'instant. Chaque appel d'un agent s'affiche ici, en direct.",
@@ -416,6 +415,7 @@
  "Call": "Appel",
  "Close": "Fermer",
  "Calls": "Appels",
+ "Show all": "Tout afficher",
  "Sections": "Sections",
  "Contents": "Contenu",
  "None of its mailboxes sends, whatever its own setting.": "Aucune de ses boîtes n'envoie, quel que soit son réglage.",
@@ -907,7 +907,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "Filtres conservés sur le serveur de messagerie. L'agent peut trier, classer et marquer le courrier qui arrive ; il ne peut pas écrire de règles qui transfèrent, répondent, renvoient ou suppriment du courrier. En lecture seule, il les lit seulement. iCloud et Gmail ne le proposent pas.",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "L'agent trouve des personnes et lit leurs fiches avec search_contacts et get_contact. Il ne peut pas ajouter, modifier ni supprimer de contact.",
  "None.": "Aucun.",
- "All connectors": "Tous les connecteurs",
  "Calls per hour": "Appels par heure",
  "Calls per week": "Appels par semaine",
  "in {done} of {count} mailbox": {
@@ -963,8 +962,6 @@
  "No theme stands out in the subjects of your mail.": "Aucun thème ne ressort des objets de votre courrier.",
  "Home": "Accueil",
  "Error": "Erreur",
- "All accounts": "Tous les comptes",
- "All tools": "Tous les outils",
  "{count} tool": {
   "one": "{count} outil",
   "other": "{count} outils"

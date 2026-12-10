@@ -303,7 +303,6 @@
  "The account the calendars belong to.": "الحساب الذي تنتمي إليه التقويمات.",
  "The account the address books belong to.": "الحساب الذي تنتمي إليه دفاتر العناوين.",
  "The dates below": "التواريخ أدناه",
- "Any outcome": "أي نتيجة",
  "Failed": "فشل",
  "Refused": "مرفوض",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "لا شيء مسجّل بعد. يظهر هنا كل استدعاء يجريه وكيل، مباشرةً.",
@@ -488,6 +487,7 @@
  "Call": "استدعاء",
  "Close": "إغلاق",
  "Calls": "الاستدعاءات",
+ "Show all": "عرض الكل",
  "Sections": "الأقسام",
  "Contents": "المحتوى",
  "None of its mailboxes sends, whatever its own setting.": "لا يرسل أي من صناديق بريده، مهما كان إعداده الخاص.",
@@ -1067,7 +1067,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "عوامل تصفية محفوظة على خادم البريد. يمكن للوكيل فرز البريد الوارد وترتيبه ووضع علامات عليه؛ ولا يمكنه كتابة قواعد تعيد توجيه البريد أو ترد عليه أو ترتده أو تحذفه. مع «للقراءة فقط»، يقرؤها فقط. لا يوفّر iCloud وGmail ذلك.",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "يجد الوكيل الأشخاص ويقرأ بطاقاتهم عبر search_contacts وget_contact. لا يمكنه إضافة جهة اتصال أو تغييرها أو حذفها.",
  "None.": "لا شيء.",
- "All connectors": "كل الموصلات",
  "Calls per hour": "الاستدعاءات في الساعة",
  "Calls per week": "الاستدعاءات أسبوعيًا",
  "in {done} of {count} mailbox": {
@@ -1135,8 +1134,6 @@
  "No theme stands out in the subjects of your mail.": "لا يبرز أي موضوع في عناوين بريدك.",
  "Home": "الرئيسية",
  "Error": "خطأ",
- "All accounts": "كل الحسابات",
- "All tools": "كل الأدوات",
  "{count} tool": {
   "zero": "{count} أداة",
   "one": "أداة واحدة",

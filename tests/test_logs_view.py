@@ -327,3 +327,73 @@ async def test_older_calls_come_by_page(client, connection, activity_log, monkey
 async def test_the_feed_needs_a_session(client):
     response = await client.get("/logs/feed")
     assert response.status_code == 401
+
+
+def _entries(activity_log, rows):
+    """Calls written straight to the log: (tool, account, status), newest last."""
+    import time
+
+    from mail_mcp.activity import ActivityEntry
+
+    now = time.time()
+    for index, (tool, account, status) in enumerate(rows):
+        activity_log.append(ActivityEntry(
+            ts=now - (len(rows) - index), tool=tool, account=account, status=status,
+            connection_id="con_logs", connection_label="Logs", owner_id=OWNER,
+        ))
+
+
+def test_a_filter_takes_several_values_and_counts_the_others():
+    from mail_mcp import activity
+    from mail_mcp.activity import ActivityEntry
+
+    entries = [
+        ActivityEntry(ts=3, tool="get_message", account="ada@x.test", status="ok"),
+        ActivityEntry(ts=2, tool="search_fulltext", account="bob@x.test", status="error"),
+        ActivityEntry(ts=1, tool="list_folders", account="ada@x.test", status="weird"),
+    ]
+    both = activity.select(entries, tool=["get_message", "search_fulltext"], limit=None)
+    assert [entry.tool for entry in both] == ["get_message", "search_fulltext"]
+    assert activity.select(entries, tool=[], limit=None) == entries
+    # An unknown outcome counts, and filters, as a failure.
+    assert [e.tool for e in activity.select(entries, status="error", limit=None)] == [
+        "search_fulltext", "list_folders"]
+    counts = activity.facets(entries, account=["ada@x.test"])
+    # The accounts are counted as if none were picked, the rest within ada's calls.
+    assert counts["account"] == {"ada@x.test": 2, "bob@x.test": 1}
+    assert counts["tool"] == {"get_message": 1, "list_folders": 1}
+    assert counts["status"] == {"ok": 1, "error": 1}
+    narrow = activity.facets(entries, account="ada@x.test", tool="get_message")
+    assert narrow["account"] == {"ada@x.test": 1}
+    assert narrow["tool"] == {"get_message": 1, "list_folders": 1}
+
+
+async def test_the_filters_are_boxes_with_their_counts(client, activity_log, monkeypatch):
+    monkeypatch.setattr(web, "_uid", lambda request: OWNER)
+    _entries(activity_log, [
+        ("get_message", "ada@x.test", "ok"), ("get_message", "bob@x.test", "ok"),
+        ("search_fulltext", "ada@x.test", "error"),
+        *((f"tool_{n:02}", "ada@x.test", "ok") for n in range(9)),
+    ])
+    page = await client.get("/logs", params=[("tool", "get_message"), ("tool", "tool_08")])
+    listed = _listed(page.text)
+    assert "<code>get_message</code>" in listed and "<code>tool_08</code>" in listed
+    assert "<code>search_fulltext</code>" not in listed
+    assert '<input type="checkbox" name="tool" value="get_message" checked>' in page.text
+    assert '<input type="checkbox" name="tool" value="search_fulltext">' in page.text
+    # The biggest first; past eight, behind "Show all", opened for a box picked there.
+    tools = page.text.split("<legend>Tool</legend>", 1)[1].split("</fieldset>", 1)[0]
+    assert tools.index('value="get_message"') < tools.index('value="search_fulltext"')
+    assert '<details class="facet-more" open><summary>Show all</summary>' in tools
+    # Accounts counted within the two tools picked: ada 2 (get_message, tool_08), bob 1.
+    accounts = page.text.split("<legend>Account</legend>", 1)[1].split("</fieldset>", 1)[0]
+    assert 'title="ada@x.test">ada@x.test</span><span class="facet-count">2</span>' in accounts
+    assert 'title="bob@x.test">bob@x.test</span><span class="facet-count">1</span>' in accounts
+    assert '<span class="facet-picked">2</span>' in page.text
+    assert "tool=get_message&amp;tool=tool_08" in page.text  # "Older calls" keeps them
+    # The feed sends the counts along with the rows.
+    feed = (await client.get("/logs/feed", params={"status": "error"})).json()
+    assert feed["counts"]["tool"] == {"search_fulltext": 1}
+    assert feed["counts"]["status"] == {"ok": 11, "error": 1}
+    # The call opens beside the list, in the same grid.
+    assert '<dialog id="call-panel" class="drawer docked"' in page.text

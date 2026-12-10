@@ -233,7 +233,6 @@
  "The account the calendars belong to.": "日历所属的账户。",
  "The account the address books belong to.": "通讯录所属的账户。",
  "The dates below": "下面的日期",
- "Any outcome": "任何结果",
  "Failed": "失败",
  "Refused": "被拒绝",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "尚无记录。代理的每次调用都会实时显示在这里。",
@@ -398,6 +397,7 @@
  "Call": "调用",
  "Close": "关闭",
  "Calls": "调用",
+ "Show all": "显示全部",
  "Sections": "部分",
  "Contents": "内容",
  "None of its mailboxes sends, whatever its own setting.": "无论各邮箱自身如何设置，它的邮箱都不会发送邮件。",
@@ -867,7 +867,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "保存在邮件服务器上的过滤器。代理可以分拣、归类和标记到达的邮件；但不能编写转发、回复、退回或删除邮件的规则。“只读”时，代理只能读取它们。iCloud 和 Gmail 不提供此功能。",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "代理通过 search_contacts 和 get_contact 查找联系人并读取名片。它不能添加、更改或删除联系人。",
  "None.": "无。",
- "All connectors": "所有连接器",
  "Calls per hour": "每小时调用",
  "Calls per week": "每周调用",
  "in {done} of {count} mailbox": {
@@ -920,8 +919,6 @@
  "No theme stands out in the subjects of your mail.": "你的邮件主题中没有突出的话题。",
  "Home": "首页",
  "Error": "错误",
- "All accounts": "所有账户",
- "All tools": "所有工具",
  "{count} tool": {
   "other": "{count} 个工具"
  },

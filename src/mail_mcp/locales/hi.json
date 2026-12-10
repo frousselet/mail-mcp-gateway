@@ -247,7 +247,6 @@
  "The account the calendars belong to.": "वह खाता जिसके कैलेंडर हैं।",
  "The account the address books belong to.": "वह खाता जिसकी पता पुस्तिकाएँ हैं।",
  "The dates below": "नीचे दी गई तारीख़ें",
- "Any outcome": "कोई भी परिणाम",
  "Failed": "विफल",
  "Refused": "अस्वीकृत",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "अभी कुछ दर्ज नहीं। एजेंट की हर कॉल यहाँ लाइव दिखती है।",
@@ -416,6 +415,7 @@
  "Call": "कॉल",
  "Close": "बंद करें",
  "Calls": "कॉल",
+ "Show all": "सभी दिखाएँ",
  "Sections": "अनुभाग",
  "Contents": "सामग्री",
  "None of its mailboxes sends, whatever its own setting.": "इसका कोई भी मेलबॉक्स नहीं भेजता, चाहे उसकी अपनी सेटिंग कुछ भी हो।",
@@ -907,7 +907,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "मेल सर्वर पर रखे फ़िल्टर। एजेंट आने वाले मेल को छाँट, फ़ाइल और फ़्लैग कर सकता है; वह ऐसे नियम नहीं लिख सकता जो मेल फ़ॉरवर्ड करें, जवाब दें, बाउंस करें या हटाएँ। “केवल पढ़ना” के साथ वह इन्हें सिर्फ़ पढ़ता है। iCloud और Gmail यह नहीं देते।",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "एजेंट search_contacts और get_contact से लोगों को ढूँढता है और उनके कार्ड पढ़ता है। वह कोई संपर्क जोड़, बदल या हटा नहीं सकता।",
  "None.": "कोई नहीं।",
- "All connectors": "सभी कनेक्टर",
  "Calls per hour": "प्रति घंटा कॉल",
  "Calls per week": "प्रति सप्ताह कॉल",
  "in {done} of {count} mailbox": {
@@ -963,8 +962,6 @@
  "No theme stands out in the subjects of your mail.": "आपके मेल के विषयों में कोई विषय उभरकर नहीं आता।",
  "Home": "होम",
  "Error": "त्रुटि",
- "All accounts": "सभी खाते",
- "All tools": "सभी टूल",
  "{count} tool": {
   "one": "{count} टूल",
   "other": "{count} टूल"
