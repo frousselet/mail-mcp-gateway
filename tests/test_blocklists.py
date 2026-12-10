@@ -520,3 +520,167 @@ def test_every_list_has_a_category_and_the_categories_follow_each_other():
     assert {source.category for source in bl.SOURCES} == set(bl.CATEGORIES)
     order = [source.category for source in bl.SOURCES]
     assert order == sorted(order, key=list(bl.CATEGORIES).index)
+
+
+# --- the scan, from what the index keeps -----------------------------------------
+
+
+SHARED_LINKS = (
+    b"From: Shop <news@shop.example>\r\nReply-To: desk@reply.example\r\n"
+    b"Subject: Links\r\nContent-Type: text/html\r\n\r\n"
+    b'<a href="https://docs.google.com/forms/d/evil">form</a> '
+    b'<a href="https://docs.google.com/forms/d/fine/">other</a> '
+    b'<img src="https://cdn.track.example/p.gif"> '
+    b'<a href="https://cdn.track.example/second">again</a> '
+    b'<a href="https://[2001:db8::1]/x">v6</a> '
+    b'<a href="https://login-bank.example/y?a=1">bank</a>\r\n'
+)
+
+
+@pytest.mark.parametrize("raw", [EVIL, HELLO, SHARED_LINKS, b"", b"not a message at all"])
+def test_what_the_index_keeps_catches_what_the_message_does(raw):
+    lists = _lists(
+        phishing_database="evil.example\nreply.example\ntrack.example\n2001:db8::1\n",
+        openphish="https://docs.google.com/forms/d/evil\nhttps://login-bank.example/z\n",
+        disposable="shop.example\n",
+    )
+    kept = bl.digest(raw)
+    assert bl.match_digest(kept, lists) == bl.match(bl.read_message(raw), lists)
+    assert bl.match_digest(kept, lists, ["track.example"]) == bl.match(
+        bl.read_message(raw), lists, ["track.example"]
+    )
+
+
+def test_the_index_keeps_hosts_and_links_on_shared_hosts_only():
+    kept = bl.digest(SHARED_LINKS)
+    assert kept.senders == ("reply.example", "shop.example")
+    # In the order of the text, once each; the link itself on a shared host.
+    assert kept.links == (
+        "docs.google.com/forms/d/evil", "docs.google.com/forms/d/fine",
+        "cdn.track.example", "2001:db8::1", "login-bank.example",
+    )
+
+
+def _indexed(account):
+    from mail_mcp.fulltext import Indexer, MailIndex
+
+    index = MailIndex(None, [os.urandom(32)])
+    account.index = True
+    return index, Indexer(index, lambda: [account])
+
+
+async def test_the_index_keeps_the_domains_of_the_inbox_only(guarded, imap_server):
+    imap_server.state.folders["INBOX"].add(EVIL)
+    imap_server.state.folders["Sent"].add(EVIL)
+    index, indexer = _indexed(guarded.account)
+    await indexer.run_once()
+    rows = index.db.execute(
+        "SELECT d.folder, h.senders, h.links FROM hosts h JOIN docs d ON d.id = h.doc_id"
+    ).fetchall()
+    assert {folder for folder, _, _ in rows} == {"INBOX"}
+    inbox = imap_server.state.folders["INBOX"]
+    assert len(rows) == len(inbox.messages)
+    kept = index.inbox_kept(guarded.account.account_id, inbox.uidvalidity)
+    evil = max(inbox.messages)
+    assert kept[evil].digest == bl.Digest(("evil.example",), ("login-bank.example",))
+    assert kept[evil].subject == "Verify" and "alerts@evil.example" in kept[evil].sender
+    # A renumbered inbox is not the one the index holds.
+    assert index.inbox_kept(guarded.account.account_id, inbox.uidvalidity + 1) == {}
+
+
+async def test_the_inbox_indexed_before_is_read_once_for_its_domains(guarded, imap_server):
+    from mail_mcp.fulltext import Indexer
+
+    inbox = imap_server.state.folders["INBOX"]
+    inbox.add(EVIL)
+    index, indexer = _indexed(guarded.account)
+    await indexer.run_once()
+    index.db.execute("DELETE FROM hosts")  # as an index written by an older release
+    imap_server.state.fetches.clear()
+
+    indexer = Indexer(index, lambda: [guarded.account])  # the gateway started again
+    assert await indexer.run_once() is False
+    assert len(index.inbox_kept(guarded.account.account_id, inbox.uidvalidity)) == len(
+        inbox.messages
+    )
+    fetched = imap_server.state.fetches
+    assert fetched and {folder for folder, _, _ in fetched} == {"INBOX"}
+    assert all("BODY.PEEK[]<0." in spec for _, _, spec in fetched)
+    # Once only.
+    fetched.clear()
+    await indexer.run_once()
+    assert fetched == []
+
+
+async def test_a_scan_reads_the_index_and_asks_the_server_for_the_rest(guarded, imap_server):
+    inbox = imap_server.state.folders["INBOX"]
+    old_evil = inbox.add(EVIL.replace(b"Subject: Verify", b"Subject: Old one"))
+    inbox.add(HELLO)
+    index, indexer = _indexed(guarded.account)
+    await indexer.run_once()
+    new_evil = inbox.add(EVIL)  # after the index's last round
+    imap_server.state.fetches.clear()
+
+    watcher = Watcher(guarded.store, blocklists=guarded.keeper, index=index)
+    scan = await _scanned(watcher, guarded.account)
+    assert not scan.error
+    assert scan.total == scan.done == len(inbox.messages)
+    assert scan.from_index == len(inbox.messages) - 1
+    assert [found["uid"] for found in scan.found] == [new_evil, old_evil]
+    from_index = scan.found[1]
+    assert from_index["subject"] == "Old one" and from_index["from"] == "alerts@evil.example"
+    assert from_index["said"] == "on Phishing.Database (evil.example, login-bank.example)"
+    assert from_index["flags"] == ("$Phishing",)
+    # Only the message the index does not hold was read on the server.
+    assert [uids for _, uids, _ in imap_server.state.fetches] == [str(new_evil)]
+
+
+async def test_a_scan_of_a_mailbox_not_indexed_reads_the_server(guarded, imap_server):
+    inbox = imap_server.state.folders["INBOX"]
+    evil = inbox.add(EVIL)
+    index, indexer = _indexed(guarded.account)
+    await indexer.run_once()
+    guarded.account.index = False  # the index stays until its next round
+    watcher = Watcher(guarded.store, blocklists=guarded.keeper, index=index)
+    scan = await _scanned(watcher, guarded.account)
+    assert scan.from_index == 0 and [found["uid"] for found in scan.found] == [evil]
+
+    guarded.account.index = True
+    inbox.uidvalidity += 1  # renumbered since the index read it
+    scan = await _scanned(watcher, guarded.account)
+    assert scan.from_index == 0 and [found["uid"] for found in scan.found] == [evil]
+
+
+async def test_the_domains_go_with_their_message_and_a_new_reading_reads_them_again(
+    guarded, imap_server, tmp_path
+):
+    from mail_mcp.fulltext import Indexer, MailIndex
+
+    inbox = imap_server.state.folders["INBOX"]
+    evil = inbox.add(EVIL)
+    key = os.urandom(32)
+    guarded.account.index = True
+    index = MailIndex(tmp_path / "index.enc", [key])
+    await Indexer(index, lambda: [guarded.account]).run_once()
+    del inbox.messages[evil]
+    await Indexer(index, lambda: [guarded.account]).run_once()
+    orphans = index.db.execute(
+        "SELECT count(*) FROM hosts WHERE doc_id NOT IN (SELECT id FROM docs)"
+    ).fetchone()[0]
+    assert orphans == 0
+
+    # Sealed with the mail; read again when digests are made another way.
+    await index.save(force=True)
+    again = MailIndex(tmp_path / "index.enc", [key])
+    assert await again.load() == "loaded"
+    assert len(again.inbox_kept(guarded.account.account_id, inbox.uidvalidity)) == len(
+        inbox.messages
+    )
+    again.db.execute("UPDATE info SET value = 'older' WHERE key = 'hosts'")
+    again.db.commit()
+    again.dirty = True
+    await again.save(force=True)
+    third = MailIndex(tmp_path / "index.enc", [key])
+    assert await third.load() == "loaded"
+    assert third.db.execute("SELECT count(*) FROM hosts").fetchone()[0] == 0
+    assert third.unhosted(guarded.account.account_id, "INBOX")

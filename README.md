@@ -408,6 +408,16 @@ a message caught does the same whatever its list:
   the lists caught, each ticked. Nothing moves until **Move the ticked
   messages to Junk**: untick a message to keep it. Moved messages get the
   same keywords as new mail caught by the lists.
+- **Scan from the index**: for a mailbox with the full-text index, the index
+  keeps what the lists look at in each message of the inbox: the domains of
+  the sender (From, Sender, Reply-To), the hosts of the links, and on shared
+  hosts the links themselves (a few hundred bytes per message, sealed with
+  the index). The scan reads that and asks the server only for the messages
+  the index does not hold yet, instead of downloading the whole inbox. The links
+  are read in the first 256 KiB of each message, as the index reads it (512
+  KiB for a message read from the server). The inbox indexed before this
+  release is read once more, in the background, at the pace of the index.
+  On Gmail the index reads All Mail, not the inbox: the scan reads the server.
 - **Downloads**: a list is downloaded the first time a mailbox turns it on,
   then once a day (with `If-None-Match`, so an unchanged list costs one
   request). A failed download keeps the last copy in use and says so on the

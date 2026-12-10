@@ -17,6 +17,12 @@ Trash and Junk are indexed with their role and kept apart: a search leaves
 them out unless it asks for them (``search_trash``, ``search_spam``), and the
 figures of the mail received do not count them.
 
+For the inbox, the index also keeps what the blocklists look at in each
+message (:func:`mail_mcp.blocklists.digest`): the domains of the sender and
+the hosts of the links. The scan of the inbox with the lists reads that
+instead of the mail. The messages of the inbox indexed before it are read
+again once, in the background.
+
 Where: in memory while the gateway runs. The disk only ever holds a snapshot,
 sealed with AES-256-GCM under a key derived from the store's key, which lives
 off the data volume. SQLite writes nothing to disk for an in-memory database,
@@ -60,6 +66,7 @@ from typing import Any
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from mail_mcp import blocklists as listbook
 from mail_mcp import bodystructure, extract, jobs, mailstats
 from mail_mcp.accounts import MailAccount
 from mail_mcp.habits import HISTORY_DAYS, Habits
@@ -191,6 +198,18 @@ CREATE TABLE IF NOT EXISTS attached (
 CREATE INDEX IF NOT EXISTS attached_doc ON attached (doc_id);
 """
 NO_FILE = -1
+# What the blocklists look at in each message of the inbox
+# (mail_mcp.blocklists.Digest): the sender's domains and the hosts of the
+# links, one per line. Added to snapshots of the same schema version too; the
+# messages of the inbox indexed before it are read again. ``info`` keeps the
+# way they were read (blocklists.READING): when it changes, they are read again.
+_HOSTS = """
+CREATE TABLE IF NOT EXISTS hosts (
+    doc_id INTEGER PRIMARY KEY,
+    senders TEXT NOT NULL,
+    links TEXT NOT NULL
+);
+"""
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
 FUSED = 100  # candidates taken from each ranking, at least; twice the results asked for
 
@@ -297,6 +316,36 @@ class Document:
     counts: extract.FileCounts | None = None  # what reading them gave, when they were read
     # (kind, size) of each attached file, from the BODYSTRUCTURE; None when unread
     attached: list[tuple[str, int]] | None = None
+    # what the blocklists look at, for a message of the inbox; None elsewhere
+    hosts: listbook.Digest | None = None
+
+
+@dataclass(frozen=True)
+class Kept:
+    """A message of the inbox as the index keeps it for the blocklists."""
+
+    uid: int
+    date: float | None
+    subject: str
+    sender: str
+    digest: listbook.Digest
+
+
+def is_inbox(raw: str) -> bool:
+    return raw.upper() == "INBOX"
+
+
+def _digest(item: dict[str, Any]) -> listbook.Digest:
+    try:
+        return listbook.digest(item.get("raw") or b"")
+    except Exception as e:  # a message nothing can be read from
+        logger.debug("No domains read in message %s: %s", item.get("uid"), e)
+        return listbook.Digest()
+
+
+def digests(items: list[dict[str, Any]]) -> dict[int, listbook.Digest]:
+    """What the blocklists look at in fetched messages, by UID."""
+    return {int(item["uid"]): _digest(item) for item in items}
 
 
 @dataclass
@@ -396,18 +445,26 @@ def make_document(
 
 
 def _documents(
-    items: list[dict[str, Any]], attachments: bool = False, workers: int = 1, ocr: bool = False
+    items: list[dict[str, Any]],
+    attachments: bool = False,
+    workers: int = 1,
+    ocr: bool = False,
+    hosts: bool = False,
 ) -> list[Document]:
     if not attachments:
-        return [make_document(item) for item in items]
-    read = extract.read_counted(
-        [_attachment_files(item, ocr) for item in items], ATTACHMENT_CHARS, workers, ocr=ocr
-    )
-    documents = []
-    for item, (text, counts) in zip(items, read, strict=True):
-        document = make_document(item, files=text)
-        document.counts = counts
-        documents.append(document)
+        documents = [make_document(item) for item in items]
+    else:
+        read = extract.read_counted(
+            [_attachment_files(item, ocr) for item in items], ATTACHMENT_CHARS, workers, ocr=ocr
+        )
+        documents = []
+        for item, (text, counts) in zip(items, read, strict=True):
+            document = make_document(item, files=text)
+            document.counts = counts
+            documents.append(document)
+    if hosts:
+        for item, document in zip(items, documents, strict=True):
+            document.hosts = _digest(item)
     return documents
 
 
@@ -449,10 +506,16 @@ class MailIndex:
     def _fresh(self) -> sqlite3.Connection:
         db = self._connect()
         try:
-            db.executescript(_SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED)
+            db.executescript(
+                _SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED + _HOSTS
+            )
             db.execute(
                 "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
                 (SCHEMA_VERSION,),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO info (key, value) VALUES ('hosts', ?)",
+                (listbook.READING,),
             )
             db.commit()
         except sqlite3.OperationalError as e:
@@ -500,11 +563,20 @@ class MailIndex:
             row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
             if not row or row[0] != SCHEMA_VERSION:
                 raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
-            db.executescript(_VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED)
+            db.executescript(_VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED + _HOSTS)
             # Left by a release that dropped mail without its vectors.
             db.execute("DELETE FROM vectors WHERE doc_id NOT IN (SELECT id FROM docs)")
             db.execute("DELETE FROM file_counts WHERE doc_id NOT IN (SELECT id FROM docs)")
             db.execute("DELETE FROM attached WHERE doc_id NOT IN (SELECT id FROM docs)")
+            db.execute("DELETE FROM hosts WHERE doc_id NOT IN (SELECT id FROM docs)")
+            reading = db.execute("SELECT value FROM info WHERE key = 'hosts'").fetchone()
+            if not reading or reading[0] != listbook.READING:
+                # Read another way: the inbox is read again for them.
+                db.execute("DELETE FROM hosts")
+                db.execute(
+                    "INSERT OR REPLACE INTO info (key, value) VALUES ('hosts', ?)",
+                    (listbook.READING,),
+                )
             db.commit()
         except sqlite3.DatabaseError as e:
             db.close()
@@ -791,6 +863,8 @@ class MailIndex:
                 )
             if document.attached is not None:
                 self._attach(cursor.lastrowid, document.attached)
+            if document.hosts is not None:
+                self._keep_hosts(cursor.lastrowid, document.hosts)
             added += 1
         self.db.commit()
         if restored:
@@ -840,6 +914,71 @@ class MailIndex:
         if done:
             self.dirty = True
         return done
+
+    # --- what the blocklists look at, in the inbox ----------------------------
+
+    def _keep_hosts(self, doc_id: int, found: listbook.Digest) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO hosts (doc_id, senders, links) VALUES (?, ?, ?)",
+            (doc_id, "\n".join(found.senders), "\n".join(found.links)),
+        )
+
+    def unhosted(self, account_id: str, raw: str) -> list[int]:
+        """The UIDs of a folder whose domains are not kept yet, newest first."""
+        return [
+            int(uid)
+            for (uid,) in self.db.execute(
+                "SELECT d.uid FROM docs d WHERE d.account_id = ? AND d.folder = ? "
+                "AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.doc_id = d.id) "
+                "ORDER BY d.uid DESC",
+                (account_id, raw),
+            )
+        ]
+
+    def set_hosts(self, account_id: str, raw: str, found: dict[int, listbook.Digest]) -> int:
+        """Keep the domains of messages already indexed, by UID."""
+        done = 0
+        for uid, digest in found.items():
+            row = self.db.execute(
+                "SELECT id FROM docs WHERE account_id = ? AND folder = ? AND uid = ?",
+                (account_id, raw, uid),
+            ).fetchone()
+            if row is None:
+                continue
+            self._keep_hosts(row[0], digest)
+            done += 1
+        self.db.commit()
+        if done:
+            self.dirty = True
+        return done
+
+    def inbox_kept(self, account_id: str, uidvalidity: int) -> dict[int, Kept]:
+        """The messages of a mailbox's inbox whose domains the index keeps, by
+        UID; nothing when the index does not hold that inbox as the server
+        numbers it now (``uidvalidity``)."""
+        if not self.available or not uidvalidity:
+            return {}
+        row = self.db.execute(
+            "SELECT raw, uidvalidity FROM folders WHERE account_id = ? AND upper(raw) = 'INBOX'",
+            (account_id,),
+        ).fetchone()
+        if row is None or int(row[1]) != int(uidvalidity):
+            return {}
+        return {
+            int(uid): Kept(
+                int(uid), date, subject, sender,
+                listbook.Digest(
+                    tuple(senders.split("\n")) if senders else (),
+                    tuple(links.split("\n")) if links else (),
+                ),
+            )
+            for uid, date, subject, sender, senders, links in self.db.execute(
+                "SELECT d.uid, d.date, d.subject, d.sender, h.senders, h.links "
+                "FROM docs d JOIN hosts h ON h.doc_id = d.id "
+                "WHERE d.account_id = ? AND d.folder = ?",
+                (account_id, row[0]),
+            )
+        }
 
     def totals(self, account_ids: list[str], *, people: bool = True) -> mailstats.AllMail:
         """Everything indexed of some mailboxes, whatever its age: the people
@@ -941,6 +1080,7 @@ class MailIndex:
             self.db.execute(f"DELETE FROM vectors WHERE doc_id IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM file_counts WHERE doc_id IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM attached WHERE doc_id IN ({marks})", chunk)
+            self.db.execute(f"DELETE FROM hosts WHERE doc_id IN ({marks})", chunk)
             self.db.execute(f"DELETE FROM docs WHERE id IN ({marks})", chunk)
         if ids:
             self._vectors_changed()
@@ -1834,7 +1974,12 @@ class Indexer:
                 )
                 structures -= read
                 unread += waiting
-                if not left and not waiting and state is not None:
+                hosted, unhosted = (0, 0) if left else await self._host_folder(
+                    client, account, folder, budget
+                )
+                budget -= hosted
+                unread += unhosted
+                if not left and not waiting and not unhosted and state is not None:
                     self._unchanged[key] = state
         except (ImapError, OSError) as e:
             detail = getattr(e, "message", "") or str(e)
@@ -1884,7 +2029,9 @@ class Indexer:
             )
             if files:
                 await self._fetch_files(client, raw, items, ocr, structures)
-            documents = await asyncio.to_thread(_documents, items, files, self.workers, ocr)
+            documents = await asyncio.to_thread(
+                _documents, items, files, self.workers, ocr, is_inbox(raw)
+            )
             if structures is not None:
                 for document in documents:
                     document.attached = mailstats.files_of(structures.get(document.uid))
@@ -1918,6 +2065,28 @@ class Indexer:
             )
             read += len(uids)
         return read, len(waiting) - read
+
+    async def _host_folder(
+        self, client: ImapClient, account: MailAccount, folder: FolderInfo, budget: int
+    ) -> tuple[int, int]:
+        """Keep the domains of the messages of the inbox indexed before the
+        index kept them: ``(read, still waiting)``. Read once, like a new
+        message; the scan of the inbox with the blocklists reads them."""
+        if not is_inbox(folder.raw_name):
+            return 0, 0
+        account_id, raw = account.account_id, folder.raw_name
+        waiting = self.index.unhosted(account_id, raw)
+        todo = waiting[: max(0, budget)]
+        for start in range(0, len(todo), BATCH):
+            batch = todo[start : start + BATCH]
+            items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
+            found = await asyncio.to_thread(digests, items)
+            # A message the server did not send has nothing to read: kept
+            # empty, rather than asked for at every round.
+            for uid in batch:
+                found.setdefault(uid, listbook.Digest())
+            self.index.set_hosts(account_id, raw, found)
+        return len(todo), len(waiting) - len(todo)
 
     async def _fetch_files(
         self,
