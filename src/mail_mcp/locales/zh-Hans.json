@@ -1287,5 +1287,20 @@
  "{count} message moved to Junk.": {
   "other": "已把 {count} 封邮件移到垃圾邮件。"
  },
- "Nothing was moved: {error}": "没有移动任何邮件：{error}"
+ "Nothing was moved: {error}": "没有移动任何邮件：{error}",
+ "Sieve test": "Sieve 测试",
+ "Sieve command": "Sieve 命令",
+ "For every message": "所有邮件",
+ "or": "或",
+ "Remove this value": "删除此值",
+ "Add a value": "添加值",
+ "Else if": "否则如果",
+ "Otherwise": "否则",
+ "Remove this branch": "删除此分支",
+ "Comment": "注释",
+ "Add “Else if”": "添加“否则如果”",
+ "Add “Otherwise”": "添加“否则”",
+ "Rule {number}: this Sieve command cannot be read.": "规则 {number}：无法读取此 Sieve 命令。",
+ "Rule {number}: this Sieve test cannot be read.": "规则 {number}：无法读取此 Sieve 测试。",
+ "Rule {number}: give one size.": "规则 {number}：只能填写一个大小。"
 }

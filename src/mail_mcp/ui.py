@@ -4798,6 +4798,7 @@ _FIELD_LABELS = {
     "list": N_("Mailing list (List-Id)"),
     "header": N_("Another header"),
     "size": N_("Size"),
+    "sieve": N_("Sieve test"),
 }
 _OP_LABELS = {
     "contains": N_("contains"),
@@ -4822,7 +4823,13 @@ _ACTION_LABELS = {
     "flag": N_("Flag"),
     "tag": N_("Add the tag"),
     "keep": N_("Keep in the inbox"),
+    "sieve": N_("Sieve command"),
 }
+_MATCH_LABELS = (
+    ("all", N_("All the conditions are met")),
+    ("any", N_("Any of the conditions is met")),
+    ("always", N_("For every message")),
+)
 _UNIT_LABELS = (("", N_("bytes")), ("K", N_("KB")), ("M", N_("MB")), ("G", N_("GB")))
 _RULE_NAME_RE = re.compile(r"#[ \t]*rule:\[(.*)\]")
 
@@ -4839,44 +4846,77 @@ def _remove_button(label: str) -> str:
             f'{icon("x")}<span class="sr-only">{esc(label)}</span></button>')
 
 
-def _cond_row(item: str, cond: str, condition: rulebuilder.Condition | None) -> str:
-    """One condition of a rule: what it reads, how it compares, with what."""
+def _hide_unless(shown: bool) -> str:
+    return "" if shown else " hidden"
+
+
+def _sieve_box(name: str, text: str, label: str, css: str, shown: bool) -> str:
+    """Sieve the form does not know, as written, in its place in a rule."""
+    rows = min(12, text.count("\n") + 1)
+    return (f'<textarea name="{name}" class="mono {css}" dir="ltr" rows="{rows}" '
+            f'spellcheck="false" autocomplete="off" aria-label="{esc(label)}" data-show="sieve"'
+            f'{_hide_unless(shown)}>{esc(text)}</textarea>')
+
+
+def _value_box(name: str, value: str) -> str:
+    """One value of a condition; the condition is met when one of them is."""
+    return (f'<span class="cond-v" data-value data-or="{esc(tr("or"))}">'
+            f'<input name="{name}" class="cond-value" dir="auto" value="{esc(value)}" '
+            f'aria-label="{esc(tr("Value"))}" autocomplete="off" spellcheck="false">'
+            f'{_remove_button(tr("Remove this value"))}</span>')
+
+
+def _cond_row(key: str, cond: str, condition: rulebuilder.Condition | None) -> str:
+    """One condition of a rule: what it reads, how it compares, with what
+    values, or a test in Sieve."""
     condition = condition or rulebuilder.Condition("from", "contains")
-    key = f"{item}.{cond}"
-    fields = _choices([(name, tr(label)) for name, label in _FIELD_LABELS.items()],
-                      condition.field)
+    part = f"{key}.{cond}"
+    field = condition.field
+    sieve = field == rulebuilder.SIEVE
+    fields = _choices([(name, tr(label)) for name, label in _FIELD_LABELS.items()], field)
     ops = "".join(
         f'<option value="{op}" data-fields="'
         f'{" ".join(name for name in rulebuilder.FIELDS if op in rulebuilder.OPS[name])}"'
         f'{" selected" if op == condition.op else ""}>{esc(tr(label))}</option>'
         for op, label in _OP_LABELS.items()
     )
-    value, unit = condition.value, "K"
-    if condition.field == "size":
-        found = re.fullmatch(r"(\d+)([KMG]?)", condition.value.upper())
+    values, unit = list(condition.values) or [""], "K"
+    if sieve:
+        values = [""]
+    elif field == "size":
+        found = re.fullmatch(r"(\d+)([KMG]?)", values[0].upper())
         if found:
-            value, unit = found.group(1), found.group(2)
+            values[0], unit = found.group(1), found.group(2)
     units = _choices([(code, tr(label)) for code, label in _UNIT_LABELS], unit)
+    boxes = "".join(_value_box(f"{part}.value", value) for value in values)
+    add = tr("Add a value")
+    plain = not sieve and not condition.op.endswith("exists")
+    text = condition.values[0] if sieve and condition.values else ""
     return f"""<li class="cond" data-cond>
-  <input type="hidden" name="{item}.cond" value="{cond}">
-  <select name="{key}.field" data-field aria-label="{tr('What the condition reads')}">{fields}</select>
-  <input name="{key}.header" class="cond-header" dir="ltr" value="{esc(condition.header)}" placeholder="{tr('Header name')}" aria-label="{tr('Header name')}" autocomplete="off" spellcheck="false" data-show="header">
-  <select name="{key}.op" data-op aria-label="{tr('Comparison')}">{ops}</select>
-  <input name="{key}.value" class="cond-value" dir="auto" value="{esc(value)}" aria-label="{tr('Value')}" autocomplete="off" spellcheck="false">
-  <select name="{key}.unit" class="cond-unit" aria-label="{tr('Unit')}" data-show="size">{units}</select>
+  <input type="hidden" name="{key}.cond" value="{cond}">
+  <select name="{part}.field" data-field aria-label="{tr('What the condition reads')}">{fields}</select>
+  <input name="{part}.header" class="cond-header" dir="ltr" value="{esc(condition.header)}" placeholder="{tr('Header name')}" aria-label="{tr('Header name')}" autocomplete="off" spellcheck="false" data-show="header"{_hide_unless(field == "header")}>
+  <select name="{part}.op" data-op aria-label="{tr('Comparison')}"{_hide_unless(not sieve)}>{ops}</select>
+  <span class="cond-values" data-values{_hide_unless(plain)}>{boxes}<button type="button" class="icon-btn" data-add="value" title="{esc(add)}"{_hide_unless(field != "size")}>{icon("plus")}<span class="sr-only">{esc(add)}</span></button></span>
+  <select name="{part}.unit" class="cond-unit" aria-label="{tr('Unit')}" data-show="size"{_hide_unless(field == "size")}>{units}</select>
+  {_sieve_box(f"{part}.sieve", text, tr("Sieve test"), "cond-sieve", sieve)}
   {_remove_button(tr("Remove this condition"))}
 </li>"""
 
 
-def _act_row(item: str, act: str, action: rulebuilder.Action | None, folders: str) -> str:
-    """One action of a rule, with its folder or tag."""
+def _act_row(key: str, act: str, action: rulebuilder.Action | None, folders: str) -> str:
+    """One action of a rule, with its folder or tag, or a command in Sieve."""
     action = action or rulebuilder.Action("move")
-    key = f"{item}.{act}"
+    part = f"{key}.{act}"
+    sieve = action.kind == rulebuilder.SIEVE
     kinds = _choices([(kind, tr(label)) for kind, label in _ACTION_LABELS.items()], action.kind)
+    value = "" if sieve else action.value
+    shown = action.kind in ("move", "copy", "tag")
     return f"""<li class="act" data-act>
-  <input type="hidden" name="{item}.act" value="{act}">
-  <select name="{key}.kind" data-kind aria-label="{tr('Action')}">{kinds}</select>
-  <input name="{key}.value" class="act-value" dir="auto" value="{esc(action.value)}" list="{folders}" data-list="{folders}" placeholder="{tr('Folder')}" data-folder="{tr('Folder')}" data-tag="{tr('Tag')}" aria-label="{tr('Folder or tag')}" autocomplete="off" spellcheck="false">
+  <input type="hidden" name="{key}.act" value="{act}">
+  <select name="{part}.kind" data-kind aria-label="{tr('Action')}">{kinds}</select>
+  <input name="{part}.value" class="act-value" dir="auto" value="{esc(value)}" list="{folders}" data-list="{folders}" placeholder="{tr('Folder')}" data-folder="{tr('Folder')}" data-tag="{tr('Tag')}" aria-label="{tr('Folder or tag')}" autocomplete="off" spellcheck="false"{_hide_unless(shown)}>
+  {_sieve_box(f"{part}.sieve", action.value if sieve else "", tr("Sieve command"), "act-sieve", sieve)}
   {_remove_button(tr("Remove this action"))}
 </li>"""
 
@@ -4893,26 +4933,67 @@ def _item_tools() -> str:
     )
 
 
+def _branch_box(item: str, key: str, kind: str, branch: rulebuilder.Branch, folders: str) -> str:
+    """One branch of a rule: the if, an elsif or the else, with its
+    conditions and actions; ``key`` names its boxes."""
+    word = {"if": tr("If"), "elsif": tr("Else if"), "else": tr("Otherwise")}[kind]
+    always = branch.match == "always"
+    head = f'<span class="rule-word">{word}</span>'
+    marks = ""
+    if kind != "if":
+        marks = (f'<input type="hidden" name="{item}.branch" value="{key.rsplit(".", 1)[1]}">'
+                 f'<input type="hidden" name="{key}.kind" value="{kind}">')
+    if kind != "else":
+        options = _choices([(value, tr(label)) for value, label in _MATCH_LABELS], branch.match)
+        head += (f'<select name="{key}.match" class="rule-match" data-match '
+                 f'aria-label="{esc(word)}">{options}</select>')
+    if kind != "if":
+        head += _remove_button(tr("Remove this branch"))
+    conds = ""
+    if kind != "else":
+        rows = "".join(_cond_row(key, f"c{n}", c) for n, c in enumerate(branch.conditions))
+        conds = (
+            f'<ul class="rule-rows" data-rows="cond"{_hide_unless(not always)}>{rows}</ul>'
+            f'<button type="button" class="linklike rule-add" data-add="cond"{_hide_unless(not always)}>'
+            f'{icon("plus")}{tr("Add a condition")}</button>'
+            f'<div class="rule-part"><span class="rule-word">{tr("Then")}</span></div>'
+        )
+    acts = "".join(_act_row(key, f"a{n}", a, folders) for n, a in enumerate(branch.actions))
+    orelse = " data-orelse" if kind != "if" else ""
+    return f"""<div class="rule-branch" data-branch data-key="{key}" data-kind="{kind}"{orelse}>{marks}
+  <div class="rule-part">{head}</div>
+  {conds}
+  <ul class="rule-rows" data-rows="act">{acts}</ul>
+  <button type="button" class="linklike rule-add" data-add="act">{icon('plus')}{tr('Add an action')}</button>
+  <label class="check"><input type="checkbox" name="{key}.stop"{" checked" if branch.stop else ""}> {tr('Stop here: the rules below do not run on this message')}</label>
+</div>"""
+
+
 def _rule_card(item: str, rule: rulebuilder.Rule, folders: str) -> str:
-    conds = "".join(_cond_row(item, f"c{n}", c) for n, c in enumerate(rule.conditions))
-    acts = "".join(_act_row(item, f"a{n}", a, folders) for n, a in enumerate(rule.actions))
-    match = _choices([("all", tr("All the conditions are met")),
-                      ("any", tr("Any of the conditions is met"))], rule.match)
     lead = f'<textarea hidden name="{item}.lead">{esc(rule.lead)}</textarea>' if rule.lead else ""
+    bare = f'<input type="hidden" name="{item}.bare" value="1">' if rule.bare else ""
+    note = ""
+    if rule.note:
+        rows = min(6, rule.note.count("\n") + 1)
+        note = (f'<textarea name="{item}.note" class="rule-comment" dir="auto" rows="{rows}" '
+                f'aria-label="{tr("Comment")}" placeholder="{tr("Comment")}">{esc(rule.note)}</textarea>')
+    top = rulebuilder.Branch("elsif", rule.match, rule.conditions, rule.actions, rule.stop)
+    branches = _branch_box(item, item, "if", top, folders) + "".join(
+        _branch_box(item, f"{item}.b{n}", branch.kind, branch, folders)
+        for n, branch in enumerate(rule.branches)
+    )
     return f"""<li class="rule-card" data-item>
-  <input type="hidden" name="item" value="{item}"><input type="hidden" name="{item}.kind" value="rule">{lead}
+  <input type="hidden" name="item" value="{item}"><input type="hidden" name="{item}.kind" value="rule">{lead}{bare}
   <div class="rule-top">
     <input name="{item}.name" class="rule-name" dir="auto" value="{esc(rule.name)}" placeholder="{tr('Name of the rule (optional)')}" aria-label="{tr('Name of the rule')}" autocomplete="off">
     {_item_tools()}
   </div>
-  <div class="rule-part"><span class="rule-word">{tr('If')}</span>
-    <select name="{item}.match" class="rule-match" aria-label="{tr('If')}">{match}</select></div>
-  <ul class="rule-rows" data-rows="cond">{conds}</ul>
-  <button type="button" class="linklike rule-add" data-add="cond">{icon('plus')}{tr('Add a condition')}</button>
-  <div class="rule-part"><span class="rule-word">{tr('Then')}</span></div>
-  <ul class="rule-rows" data-rows="act">{acts}</ul>
-  <button type="button" class="linklike rule-add" data-add="act">{icon('plus')}{tr('Add an action')}</button>
-  <label class="check"><input type="checkbox" name="{item}.stop"{" checked" if rule.stop else ""}> {tr('Stop here: the rules below do not run on this message')}</label>
+  {note}
+  <div class="rule-branches" data-branches>{branches}</div>
+  <div class="rule-more">
+    <button type="button" class="linklike rule-add" data-add="elsif">{icon('plus')}{tr('Add “Else if”')}</button>
+    <button type="button" class="linklike rule-add" data-add="else">{icon('plus')}{tr('Add “Otherwise”')}</button>
+  </div>
 </li>"""
 
 
@@ -4931,7 +5012,8 @@ def _raw_card(item: str, raw: rulebuilder.Raw) -> str:
 
 def rule_sheet(sheet: rulebuilder.Sheet, *, folders: list[str], scope: str) -> str:
     """The rules of a script as a form: each rule a card of conditions and
-    actions, what the form cannot show as Sieve text in its place."""
+    actions, with its elsif and else branches; Sieve the form does not know
+    stays as text in its place."""
     listed = f"folders-{scope}"
     items = "".join(
         _rule_card(f"i{n}", item, listed) if isinstance(item, rulebuilder.Rule)
@@ -4940,6 +5022,9 @@ def rule_sheet(sheet: rulebuilder.Sheet, *, folders: list[str], scope: str) -> s
     )
     blank = rulebuilder.Rule(conditions=[rulebuilder.Condition("from", "contains")],
                              actions=[rulebuilder.Action("move")])
+    elsif = rulebuilder.Branch("elsif", "all", [rulebuilder.Condition("from", "contains")],
+                               [rulebuilder.Action("move")])
+    otherwise = rulebuilder.Branch("else", "all", [], [rulebuilder.Action("move")])
     options = "".join(f'<option value="{esc(name)}"></option>' for name in folders)
     return f"""<div class="rule-sheet" data-rule-sheet>
   <textarea hidden name="head">{esc(sheet.head)}</textarea>
@@ -4950,6 +5035,8 @@ def rule_sheet(sheet: rulebuilder.Sheet, *, folders: list[str], scope: str) -> s
   <button type="button" class="secondary small" data-add="rule">{icon('plus')}{tr('Add a rule')}</button>
   <p class="hint rule-note">{tr('On the sender and the recipients, contains and matches read the name and the address; the other comparisons read the address alone.')}</p>
   <template data-template="rule">{_rule_card("__I__", blank, listed)}</template>
+  <template data-template="elsif">{_branch_box("__I__", "__I__.__B__", "elsif", elsif, listed)}</template>
+  <template data-template="else">{_branch_box("__I__", "__I__.__B__", "else", otherwise, listed)}</template>
   <template data-template="cond">{_cond_row("__I__", "__C__", None)}</template>
   <template data-template="act">{_act_row("__I__", "__A__", None, listed)}</template>
   <datalist id="{listed}">{options}</datalist>
