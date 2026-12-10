@@ -7,11 +7,14 @@ These helpers gather the figures; :mod:`mail_mcp.web` checks who is asking and
 Message counts come from the mail servers themselves (IMAP ``STATUS`` on every
 folder), so they cover mailboxes that are not indexed too. That takes one
 request per folder: the counts run in the background, a few mailboxes at a
-time, and are kept in memory for an hour. Each count is also written to
-:class:`MailHistory`, one point a day per mailbox, for the change over 7 and
-30 days. How a mailbox grew is drawn from the date of each of its messages
-instead (:mod:`mail_mcp.growth`): the counter reads them once, then only the
-messages that arrived since.
+time, and are kept for an hour before the next visit counts again. Each count
+is also written to :class:`MailHistory`, one point a day per mailbox, for the
+change over 7 and 30 days. How a mailbox grew is drawn from the date of each
+of its messages instead (:mod:`mail_mcp.growth`): the counter reads them once,
+then only the messages that arrived since.
+
+The last counts and the date of every message are kept on disk too, sealed
+(:mod:`mail_mcp.sealed`), so that a restart reads neither again.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mail_mcp import growth, jobs, mailstats
+from mail_mcp import growth, jobs, mailstats, sealed
 from mail_mcp.accounts import MailAccount
 from mail_mcp.calendars import CalendarAccount
 from mail_mcp.imap_client import ImapClient
@@ -47,6 +50,10 @@ DATES_CHUNK = 1000  # messages whose date is asked in one FETCH
 COUNT_CONCURRENCY = 3  # mailboxes counted at the same time
 SAMPLE_EVERY = 6 * 3600.0  # every mailbox is counted this often, page visits or not
 HISTORY_DAYS = 3 * 366  # points kept per mailbox, one a day
+SAVE_DELAY = 10.0  # seconds after a count before the sealed file is written
+STOP_WAIT = 3.0  # seconds the counts under way get to end when the gateway stops
+STATE_VERSION = 1
+STATE_PURPOSE = b"mail-mcp mail counts v1"
 
 
 @dataclass
@@ -181,9 +188,15 @@ class MailHistory:
 
 
 class MailCounter:
-    """Counts the mail of each mailbox in the background and keeps the result."""
+    """Counts the mail of each mailbox in the background and keeps the result.
+
+    With :meth:`keep_sealed`, the results and the date of every message read
+    are kept in a sealed file too: :meth:`load` reads it back when the
+    gateway starts, and each count writes it again a little later.
+    """
 
     kind = jobs.COUNT  # its tasks on the Tasks page
+    result_type: type = MailCount
 
     def __init__(
         self,
@@ -216,6 +229,11 @@ class MailCounter:
         self._loop: asyncio.AbstractEventLoop | None = None
         # When every mailbox is counted again (the housekeeping sets it), for the Tasks page.
         self.next_round_at = 0.0
+        # The sealed file (keep_sealed), and what is not in it yet.
+        self._sealed: sealed.SealedFile | None = None
+        self._dirty = False
+        self._save_task: asyncio.Task | None = None
+        self._save_lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 
     def result(self, account: MailAccount) -> MailCount | None:
         """The last count of this mailbox, unless its server or login changed since."""
@@ -261,18 +279,159 @@ class MailCounter:
             await asyncio.gather(*list(self._tasks.values()), return_exceptions=True)
 
     async def stop(self) -> None:
-        for task in list(self._tasks.values()):
+        """Stop the counts under way, then write what they read."""
+        running = list(self._tasks.values())
+        for task in running:
             task.cancel()
-        await self.wait()
+        if running:
+            # A count cut short may wait on a server to sign out: not for long.
+            await asyncio.wait(running, timeout=STOP_WAIT)
+        save, self._save_task = self._save_task, None
+        if save is not None and save.get_loop() is asyncio.get_running_loop():
+            save.cancel()
+        await self.save()
 
     def forget(self, account_ids: Iterable[str]) -> None:
         for account_id in account_ids:
             jobs.BOARD.forget(self.kind, account_id)
-            self._results.pop(account_id, None)
-            self._dates.pop(account_id, None)
+            if self._results.pop(account_id, None) is not None:
+                self._changed()
+            if self._dates.pop(account_id, None) is not None:
+                self._changed()
             task = self._tasks.pop(account_id, None)
             if task is not None:
                 task.cancel()
+
+    def keep_only(self, account_ids: set[str]) -> int:
+        """Forget the mailboxes that are gone; returns how many."""
+        gone = (set(self._results) | set(self._dates)) - account_ids
+        self.forget(gone)
+        return len(gone)
+
+    # --- the sealed file --------------------------------------------------------
+
+    def keep_sealed(self, file: sealed.SealedFile | None) -> None:
+        """Keep the results in ``file`` from now on (None: in memory only)."""
+        self._sealed = file if file is not None and file.usable else None
+
+    async def load(self) -> int:
+        """Read the sealed file back; returns how many results it gave.
+
+        Called when the gateway starts, before any count. A result whose
+        mailbox changed server or login since is never shown (:meth:`result`
+        compares the identity) and is counted again.
+        """
+        file = self._sealed
+        if file is None:
+            return 0
+        state, stale = await asyncio.to_thread(file.read_json)
+        if not isinstance(state, dict) or state.get("version") != STATE_VERSION:
+            return 0
+        loaded = 0
+        for account_id, kept in (state.get("results") or {}).items():
+            try:
+                result = sealed.from_plain(self.result_type, kept["count"])
+                identity = str(kept["identity"])
+            except (KeyError, TypeError, ValueError) as e:
+                logger.info("A kept count could not be read (%s): counted again.", e)
+                continue
+            if account_id not in self._results:
+                self._results[account_id] = (identity, result)
+                loaded += 1
+        for account_id, kept in (state.get("dates") or {}).items():
+            try:
+                folders = {
+                    str(raw): {
+                        "validity": int(entry["validity"]),
+                        "days": dict(
+                            zip(
+                                (int(uid) for uid in entry["uids"]),
+                                (int(day) for day in entry["days"]),
+                                strict=True,
+                            )
+                        ),
+                    }
+                    for raw, entry in kept["folders"].items()
+                }
+                identity = str(kept["identity"])
+            except (KeyError, TypeError, ValueError) as e:
+                logger.info("The kept dates of a mailbox could not be read (%s).", e)
+                continue
+            if account_id not in self._dates:
+                self._dates[account_id] = (identity, folders)
+        if stale:
+            self._changed()  # written again under the current key
+        logger.info("Read %d kept count(s) from %s.", loaded, file.path)
+        return loaded
+
+    def _state(self) -> dict[str, Any]:
+        """What the sealed file holds, copied on the event loop."""
+        return {
+            "version": STATE_VERSION,
+            "results": {
+                account_id: {"identity": identity, "count": sealed.to_plain(result)}
+                for account_id, (identity, result) in self._results.items()
+            },
+            "dates": {
+                account_id: {
+                    "identity": identity,
+                    "folders": {
+                        raw: {
+                            "validity": entry["validity"],
+                            "uids": list(entry["days"].keys()),
+                            "days": list(entry["days"].values()),
+                        }
+                        for raw, entry in folders.items()
+                    },
+                }
+                for account_id, (identity, folders) in self._dates.items()
+            },
+        }
+
+    def _changed(self) -> None:
+        """Something to write: the file follows a little later."""
+        self._dirty = True
+        if self._sealed is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = self._save_task
+        if task is not None and not task.done() and task.get_loop() is loop:
+            return
+        self._save_task = loop.create_task(self._save_later())
+
+    async def _save_later(self) -> None:
+        await asyncio.sleep(SAVE_DELAY)
+        await self.save()
+
+    async def save(self) -> bool:
+        """Write the sealed file if anything changed; True when written."""
+        file = self._sealed
+        if file is None or not self._dirty:
+            return False
+        loop = asyncio.get_running_loop()
+        if self._save_lock is None or self._save_lock[0] is not loop:
+            self._save_lock = (loop, asyncio.Lock())
+        async with self._save_lock[1]:
+            if not self._dirty:
+                return False
+            state = self._state()
+            self._dirty = False
+            try:
+                if state["results"] or state["dates"]:
+                    await asyncio.to_thread(file.write_json, state)
+                else:
+                    await asyncio.to_thread(file.remove)  # nothing left: no file at all
+            except OSError as e:
+                self._dirty = True
+                logger.warning("Could not write %s: %s", file.path, e)
+                return False
+        return True
+
+    def disk_bytes(self) -> int:
+        return self._sealed.size() if self._sealed is not None else 0
 
     def _limit(self) -> asyncio.Semaphore:
         loop = asyncio.get_running_loop()
@@ -295,6 +454,7 @@ class MailCounter:
         else:
             job.finish(next_at=next_at, **self.figures(result))
         self._results[account.account_id] = (self.identity(account), result)
+        self._changed()
         if self.history is not None:
             self.history.record(account.account_id, self.identity(account), result)
 
@@ -368,6 +528,7 @@ class MailCounter:
         if kept is None or kept[0] != identity:
             kept = (identity, {})
             self._dates[account.account_id] = kept
+            self._dirty = True
         cache = kept[1]
         folders = [
             folder.raw_name
@@ -401,6 +562,8 @@ class MailCounter:
                 # A message gone since the search is simply not in the reply.
                 for uid, (header, received) in found.items():
                     days[uid] = growth.message_day(header, received, now)
+                # Kept as it comes: a count cut short by a stop is not lost.
+                self._dirty = True
         return growth.histogram(entry["days"] for entry in cache.values())
 
     @staticmethod

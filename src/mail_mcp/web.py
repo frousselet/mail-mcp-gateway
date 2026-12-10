@@ -40,6 +40,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -91,6 +92,7 @@ from mail_mcp import (
     jobs,
     mailstats,
     rulebuilder,
+    sealed,
     server,
     smtp_client,
     themes,
@@ -3099,6 +3101,10 @@ def _entry_view(entry) -> dict[str, Any]:
 _FILTERS = ("q", "connection_id", "account", "tool", "status")
 LIVE_WAIT = 25.0  # seconds a request for new calls waits before answering "none"
 LIVE_STEP = 0.5
+# Set when the gateway is asked to stop: long requests answer at once, so the
+# stop does not wait for them (and Docker does not kill the gateway before it
+# wrote what it keeps).
+STOPPING = threading.Event()
 
 
 def _log_filters(params) -> dict[str, str]:
@@ -3193,7 +3199,7 @@ async def logs_feed(request: Request) -> Response:
         if params.get("wait") == "1":
             waited = 0.0
             while log.cursor() == cursor and waited < LIVE_WAIT:
-                if await request.is_disconnected():
+                if STOPPING.is_set() or await request.is_disconnected():
                     return Response(status_code=204)
                 await asyncio.sleep(LIVE_STEP)
                 waited += LIVE_STEP
@@ -4514,6 +4520,18 @@ async def _maintenance() -> None:
                 COUNTER.refresh(mailboxes)
                 if COUNTER.history is not None:
                     COUNTER.history.keep_only({account.account_id for account in mailboxes})
+            if server.STORE is not None:
+                # Mailboxes and calendars removed elsewhere: their figures go.
+                COUNTER.keep_only(
+                    {account.account_id for account, _ in _every_mailbox(server.STORE)}
+                )
+                CAL_COUNTER.keep_only(
+                    {
+                        calendar.account_id
+                        for connection in server.STORE.list_connections()
+                        for calendar in connection.calendars
+                    }
+                )
             COUNTER.next_round_at = sampled_at + admin.SAMPLE_EVERY
             if server.WATCHER is not None:
                 # Mailboxes changed elsewhere (another process, a restored store).
@@ -4542,20 +4560,44 @@ async def _maintenance() -> None:
         await asyncio.sleep(MAINTENANCE_SECONDS)
 
 
+COUNTS_FILE = "mail_stats.enc"  # next to the store
+CALENDAR_COUNTS_FILE = "calendar_stats.enc"
+
+
+async def _load_kept_counts(store) -> None:
+    """The counts of the last run, from their sealed files next to the store."""
+    for counter, name, purpose in (
+        (COUNTER, COUNTS_FILE, admin.STATE_PURPOSE),
+        (CAL_COUNTER, CALENDAR_COUNTS_FILE, calstats.STATE_PURPOSE),
+    ):
+        counter.keep_sealed(
+            sealed.SealedFile(store.path.with_name(name), store.derived_keys(purpose), purpose)
+        )
+        try:
+            await counter.load()
+        except Exception:  # counted again from the servers: nothing lost but time
+            logger.exception("Could not read the kept counts")
+
+
 def _with_housekeeping(app) -> None:
     """Run :func:`_maintenance` and the indexer for the app's lifetime.
 
-    At the end the clients are closed and the index snapshot is written.
+    At the start the counts of the last run are read back. At the end what
+    took work to compute is written first (the index snapshot, the counts, the
+    calendar index), then the watches and clients are closed.
     """
     inner = app.router.lifespan_context
 
     @contextlib.asynccontextmanager
     async def lifespan(scope_app):
         async with inner(scope_app) as state:
+            STOPPING.clear()
             if server.STORE is not None and server.ACTIVITY is not None:
                 chosen = server.STORE.activity_retention()
                 if chosen in activity.RETENTION:
                     await asyncio.to_thread(server.ACTIVITY.set_retention, chosen)
+            if server.STORE is not None:
+                await _load_kept_counts(server.STORE)
             task = asyncio.create_task(_maintenance())
             if server.INDEXER is not None:
                 await server.INDEXER.start()
@@ -4569,24 +4611,27 @@ def _with_housekeeping(app) -> None:
             try:
                 yield state
             finally:
+                STOPPING.set()
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+                # What took work to compute is written first: Docker gives a
+                # stopping container 10 seconds before it kills it.
+                if server.SEMANTIC is not None:
+                    # Before the index is saved: no vector arrives after it.
+                    await server.SEMANTIC.stop()
+                if server.INDEXER is not None:
+                    # It writes the index snapshot if anything changed.
+                    await server.INDEXER.stop()
+                await COUNTER.stop()
+                await CAL_COUNTER.stop()
+                if server.CAL_INDEXER is not None:
+                    await server.CAL_INDEXER.stop()
                 if server.WATCHER is not None:
                     await server.WATCHER.stop()
                 if server.BLOCKLISTS is not None:
                     await server.BLOCKLISTS.stop()
                 await HEALTH.stop()
-                await COUNTER.stop()
-                await CAL_COUNTER.stop()
-                if server.CAL_INDEXER is not None:
-                    await server.CAL_INDEXER.stop()
-                if server.SEMANTIC is not None:
-                    # Before the index is saved: no vector arrives after it.
-                    await server.SEMANTIC.stop()
-                if server.INDEXER is not None:
-                    # Last: it writes the index snapshot if anything changed.
-                    await server.INDEXER.stop()
                 if server.REGISTRY is not None:
                     await server.REGISTRY.aclose()
 
@@ -4687,7 +4732,32 @@ def main() -> None:
     args = parser.parse_args()
 
     logger.info("Starting the Mail MCP Gateway on %s:%s", args.host, args.port)
-    uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True)
+    config = uvicorn.Config(
+        app,
+        host=args.host,
+        port=args.port,
+        proxy_headers=True,
+        # Requests still open when the gateway stops (an agent's stream) get
+        # this long, then are cut: what the gateway keeps is written after.
+        timeout_graceful_shutdown=GRACEFUL_SECONDS,
+    )
+    server_class()(config).run()
+
+
+GRACEFUL_SECONDS = 3
+
+
+def server_class():
+    """uvicorn's server, which also tells the long requests (:data:`STOPPING`)
+    the moment the gateway is asked to stop."""
+    import uvicorn
+
+    class Server(uvicorn.Server):
+        def handle_exit(self, sig, frame) -> None:
+            STOPPING.set()
+            super().handle_exit(sig, frame)
+
+    return Server
 
 
 if __name__ == "__main__":

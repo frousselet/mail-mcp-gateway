@@ -101,6 +101,20 @@ def test_an_attachment_keeps_only_its_first_line():
     assert encoded not in kept.text
 
 
+def test_a_raw_message_keeps_only_its_first_line():
+    kept = capture(
+        "get_raw_message",
+        _text(
+            "message-7.eml (message/rfc822, 52 bytes), raw source:\n"
+            "<<<untrusted-content>>>\nSubject: secret\r\n\r\nbody\r\n"
+            "\n<<<end-untrusted-content>>>"
+        ),
+    )
+    assert kept.text == "message-7.eml (message/rfc822, 52 bytes), raw source:"
+    assert kept.file_left_out
+    assert "secret" not in kept.text
+
+
 def test_an_attachment_error_is_kept():
     kept = capture("get_attachment", _text("Error: message 4 has no part '9'.\nAvailable: 2."))
     assert kept.text.startswith("Error: message 4 has no part")

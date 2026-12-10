@@ -607,7 +607,7 @@
  "Personal": "個人",
  "Tasks": "待辦事項",
  "Index events and tasks": "索引事件和待辦事項",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "代理會一次搜尋所有事件和待辦事項，無論日期。儲存在此伺服器的記憶體中，從不寫入磁碟。",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "代理會一次搜尋所有事件和待辦事項，無論日期。儲存在此伺服器上，在磁碟上加密儲存。",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "代理還能按內容主題查詢事件和待辦事項，而不僅僅是按字詞。在此伺服器上計算。不會向其他地方傳送任何內容。",
  "Statistics": "統計",
  "Period": "時間段",

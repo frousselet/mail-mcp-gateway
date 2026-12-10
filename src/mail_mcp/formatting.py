@@ -47,6 +47,11 @@ _BREAKS_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
 _ONE_LINE_MAX = 300
 
 
+def has_marker(text: str) -> bool:
+    """Whether ``text`` holds an untrusted-content marker, which a fence would strip."""
+    return bool(_MARKER_RE.search(text or ""))
+
+
 def one_line(value: Any) -> str:
     """Flatten a header-like field to a single, bounded line."""
     text = _MARKER_RE.sub("", str(value or ""))

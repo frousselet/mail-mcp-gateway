@@ -41,6 +41,7 @@ them.
 | `get_message`      | Read one message in full, with its attachment list              |
 | `get_thread`       | The other messages of a conversation, here and in Sent          |
 | `get_attachment`   | Download one attachment (text inline, anything else base64, up to `MAIL_ATTACHMENT_MAX_BYTES`, 10 MB by default) |
+| `get_raw_message`  | Download one message whole, as a .eml file (`message/rfc822`), without marking it read; same ceiling as attachments |
 
 ### Writing
 
@@ -170,8 +171,13 @@ titles, places, categories, organizer, attendees and notes at once, case and
 accents ignored. Tick **Search by meaning too** and it also finds them by what
 they are about, with the model of the mail's search by meaning (see below).
 
-The index is held in memory only, never written to disk: it is read again from
-the CalDAV server when the gateway starts. It is brought up to date every
+The index is held in memory, with a copy on disk sealed like the mail's index
+(AES-256-GCM under a key derived from the store's key: `calendar_index.enc`
+next to the store), so a restart reads neither the entries nor their vectors
+again. The copy is written at most every five minutes while entries change,
+at once when an account leaves the index, and when the gateway stops; a copy
+the key cannot open is set aside and the index is read again from the CalDAV
+server. It is brought up to date every
 `MAIL_INDEX_INTERVAL` seconds (900 by default), right after the agent changes
 an event or a task, and right after the calendar account is changed. A round
 lists the entries of each calendar with their ETags (`PROPFIND`, depth 1) and
@@ -499,7 +505,15 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
 - **What it costs**: memory, about twice the text it holds (a few hundred MB
   for tens of thousands of messages), and a whole-file write of the snapshot at
   most once an hour, when the gateway stops, and right away when a mailbox
-  leaves the index.
+  leaves the index. The hour runs from the last write, restarts included, and
+  a new index is written after its first round. The snapshot also keeps which
+  folders were read in full and their `STATUS` then: after a restart, only the
+  folders that changed are listed again.
+- **Stopping in time**: Docker kills a container 10 seconds after asking it to
+  stop. The gateway answers the requests that wait for news (the live
+  activity page) at once, gives the other open requests 3 seconds, then
+  writes the index snapshot, the counts and the calendar index before it
+  closes its connections. A round cut short gets 3 seconds to end.
 - **How it stays current**: the inbox is watched with IMAP IDLE, on a
   connection of its own, so new mail is indexed the moment the server
   announces it. Every folder is also looked at, each mailbox at its own pace:
@@ -743,17 +757,27 @@ describes (**Edit settings**).
   (per year past three years), hours booked per week, when events start,
   events by calendar and the people met most.
 - **Who stays private**: names (senders, recipients, attendees) are shown to
-  the mailbox's own user only, never on the admin pages, and are kept in
-  memory, never written to disk. Readings run in the background, three at a
-  time, and are kept for an hour; the 6-hourly count of every mailbox reads
-  its last 30 days too.
+  the mailbox's own user only, never on the admin pages. They are written to
+  disk only sealed, with the rest of the figures (see below). Readings run in
+  the background, three at a time, and are kept for an hour; the 6-hourly
+  count of every mailbox reads its last 30 days too.
+- **What a restart keeps**: the last figures of every mailbox and calendar
+  account, and the day of every message read for the curve, in
+  `mail_stats.enc` and `calendar_stats.enc` next to the store, sealed with
+  AES-256-GCM under keys derived from the store's key. They are written ten
+  seconds after a reading and when the gateway stops, and read back when it
+  starts: the pages show the figures at once, and the next count asks only
+  for the messages that arrived since. A mailbox or calendar account removed
+  leaves the files; a file the key cannot open is set aside and the figures
+  are read again from the servers.
 - **How the curve is drawn**: from the date of each message the mailbox holds,
   not from the days it was counted, so it covers its whole history from the
   first reading. The date is the message's own `Date` header (it survives a
   move between servers), or the day the server received it when that header
   is missing, before 1990 or ahead of the reception date. Only the `Date` line
   of each header is downloaded, once: later counts ask only for the messages
-  that arrived since, and the days stay in memory. Mail deleted since does
+  that arrived since, restarts included (the days are kept sealed, see
+  above). Mail deleted since does
   not count in the past. A point a day over the last 120 days, a week up to
   three years, a month beyond.
 
@@ -778,7 +802,8 @@ administrator made one. Every other account gets a "page not found" there.
   per folder, every folder but the virtual ones (Gmail's All Mail and Starred,
   the `\All` and `\Flagged` special-use folders) that repeat mail stored
   elsewhere. They run in the background, three mailboxes at a time, and are
-  kept in memory for an hour; the page reloads itself once they are in.
+  kept for an hour (sealed on disk too, so a restart shows them at once); the
+  page reloads itself once they are in.
   **Count messages again** forces a new count.
 - **Full-text index**: first, in a sentence, what is left (mailboxes waiting
   for their first round or failing, messages left to read, messages left to
@@ -892,7 +917,7 @@ as a plain form.
 | Timestamps                                            | Passwords, tokens, client secrets   |
 
 A response is what the agent read: a message it opened, or the preview of a
-message it was about to send, is in it, up to the first 4,000 characters. For `get_attachment`, only the first line is kept
+message it was about to send, is in it, up to the first 4,000 characters. For `get_attachment` and `get_raw_message`, only the first line is kept
 (name, type and size), never the file. A picture or an embedded file in a
 response is named with its type and size, never copied.
 
@@ -1098,6 +1123,7 @@ picks the one to act on.
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
 | `fulltext.py`       | The full-text index, its sealed snapshot and its rounds    |
+| `sealed.py`         | Files sealed with AES-256-GCM, kept between restarts       |
 | `semantic.py`       | Search by meaning: the model process and the vectors       |
 | `extract.py`        | Text of attached files, PDF and office in a confined child |
 | `bodystructure.py`  | IMAP BODYSTRUCTURE parsing, to fetch only those files      |
@@ -1184,7 +1210,9 @@ picks the one to act on.
   gateway keeps mail content. It sits in memory; on disk there is only an
   AES-256-GCM snapshot under a key derived from the store's key, written with
   owner-only permissions, and a mailbox taken out of the index is removed from
-  it at once. Search queries are matched as quoted text, so FTS5 syntax typed
+  it at once. The figures of the statistics (with the names of senders,
+  recipients and attendees) and the calendar index are kept the same way, each
+  file under a key of its own (`sealed.py`). Search queries are matched as quoted text, so FTS5 syntax typed
   by an agent (or planted in a message it read) is never run as syntax, and
   results only ever come from the mailboxes of the connector asking. SQLite
   tokenizes text written by strangers there: pull a recent image regularly to

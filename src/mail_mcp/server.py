@@ -117,7 +117,8 @@ INSTRUCTIONS = (
     "or an id) and falls back to the connection's default.\n\n"
     "Mail, reading: `list_folders`, `list_messages`, `search_messages`, "
     "`search_fulltext`, `search_semantic`, `search_spam`, `search_trash`, `get_message`, "
-    "`get_thread`, `get_attachment`, `folder_status`.\n"
+    "`get_thread`, `get_attachment`, `get_raw_message` (the .eml source), "
+    "`folder_status`.\n"
     "`search_fulltext` searches the gateway's own index (every indexed folder "
     "at once, accents ignored, Trash and Junk left out) for the mailboxes "
     "`list_accounts` marks as indexed; `search_semantic` searches the same mail "
@@ -448,8 +449,14 @@ def _build_namer():
 
 
 def _build_calendar_index(store, embedder):
-    """The index of the events and tasks, held in memory only."""
-    from mail_mcp.calendar_index import DEFAULT_INTERVAL, CalendarIndex, CalendarIndexer
+    """The index of the events and tasks, in memory, with its sealed copy
+    next to the store (``calendar_index.enc``)."""
+    from mail_mcp.calendar_index import (
+        DEFAULT_INTERVAL,
+        KEY_PURPOSE,
+        CalendarIndex,
+        CalendarIndexer,
+    )
 
     try:
         interval = float(os.environ.get("MAIL_INDEX_INTERVAL", "").strip() or DEFAULT_INTERVAL)
@@ -463,7 +470,9 @@ def _build_calendar_index(store, embedder):
             for calendar in connection.calendars
         ]
 
-    index = CalendarIndex()
+    index = CalendarIndex(
+        store.path.with_name("calendar_index.enc"), store.derived_keys(KEY_PURPOSE)
+    )
     return index, CalendarIndexer(index, accounts, interval=interval, embedder=embedder)
 
 
@@ -1382,7 +1391,7 @@ async def get_message(
     account: str | None = None,
 ) -> str:
     """Read one message in full, by its UID in a folder. It stays unread: use
-    mark_messages to mark it read.
+    mark_messages to mark it read. For its raw source (.eml), use get_raw_message.
 
     Args:
         uid: The message UID, as shown by list_messages or search_messages.
@@ -1587,6 +1596,56 @@ async def get_attachment(
         return (
             f"{filename} ({content_type}, {len(payload)} bytes), base64:\n\n{encoded}"
         )
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=READ)
+async def get_raw_message(
+    uid: int,
+    folder: str = "INBOX",
+    max_bytes: int | None = None,
+    account: str | None = None,
+) -> str:
+    """Download one message whole, byte for byte as the mail server keeps it:
+    its raw source (headers, body and attachments), the content of a .eml file
+    (message/rfc822). It stays unread.
+
+    It comes as text when the message is UTF-8, which nearly all mail is: the
+    file is exactly what lies between the untrusted-content markers, line ends
+    (CRLF) included. Otherwise, or when the message itself holds such a marker,
+    it comes in base64, to decode as is.
+
+    Args:
+        uid: The message UID, as shown by list_messages or search_messages.
+        folder: The folder that UID belongs to (UIDs are per-folder).
+        max_bytes: Refuse messages larger than this. It can only lower the
+            gateway's own ceiling (MAIL_ATTACHMENT_MAX_BYTES, 10 MB unless the
+            administrator set another), not raise it.
+        account: Which mailbox to read (address, label or id).
+    """
+    try:
+        _, client = _resolve(account)
+        raw = await client.fetch_raw(folder, uid)
+        ceiling = MAX_ATTACHMENT_BYTES
+        if max_bytes is not None:
+            ceiling = max(0, min(max_bytes, ceiling))
+        if len(raw) > ceiling:
+            return (
+                f"Error: message {uid} is {len(raw)} bytes, over the {ceiling} "
+                "byte limit. The gateway does not return messages larger than "
+                f"{MAX_ATTACHMENT_BYTES} bytes; ask the user to save it from "
+                "their mail client."
+            )
+        label = f"message-{uid}.eml (message/rfc822, {len(raw)} bytes)"
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        if text is not None and not formatting.has_marker(text):
+            return formatting.untrusted(f"{label}, raw source:", text)
+        encoded = base64.b64encode(raw).decode()
+        return f"{label}, base64:\n\n{encoded}"
     except Exception as e:
         return _handle(e)
 

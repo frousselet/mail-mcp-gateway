@@ -631,7 +631,7 @@
  "Personal": "Pessoal",
  "Tasks": "Tarefas",
  "Index events and tasks": "Indexar eventos e tarefas",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "O agente pesquisa todos de uma vez, sejam quais forem as datas. Mantidos na memória deste servidor, nunca em disco.",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "O agente pesquisa todos de uma vez, sejam quais forem as datas. Mantidos neste servidor, criptografados em disco.",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "O agente também encontra eventos e tarefas pelo assunto de que tratam, não só pelas palavras. Calculado neste servidor. Nada é enviado para fora.",
  "Statistics": "Estatísticas",
  "Period": "Período",

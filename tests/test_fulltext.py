@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import stat
+import time
 from dataclasses import replace
 
 import pytest
@@ -370,12 +372,87 @@ async def test_theme_names_are_sealed_with_the_mail_and_go_with_it(
     assert reopened.theme_names(["box_third"]) == []
 
 
-async def test_nothing_is_written_until_an_hour_has_passed_or_it_stops(indexer, index, index_path):
+async def test_a_new_index_is_written_at_once_then_hourly_or_when_it_stops(
+    indexer, index, index_path
+):
     await indexer.run_once()
-    assert await index.save() is False
-    assert not index_path.exists()
-    await indexer.stop()
+    # No snapshot yet: the first round is written at once, not an hour later.
+    assert await index.save() is True
     assert index_path.exists()
+    written = index_path.stat().st_mtime_ns
+    index.dirty = True
+    assert await index.save() is False  # then nothing until an hour has passed
+    assert index_path.stat().st_mtime_ns == written
+    await indexer.stop()
+    assert index_path.stat().st_mtime_ns != written
+
+
+async def test_a_restart_does_not_put_the_next_snapshot_off_by_an_hour(
+    indexer, index, index_path, key
+):
+    await indexer.run_once()
+    await index.save(force=True)
+    fifty_minutes_ago = time.time() - 50 * 60
+    os.utime(index_path, (fifty_minutes_ago, fifty_minutes_ago))
+    reopened = MailIndex(index_path, [key])
+    assert await reopened.load() == "loaded"
+    assert reopened.saved_at == pytest.approx(fifty_minutes_ago)
+    reopened.dirty = True
+    assert await reopened.save() is False  # ten minutes left of the hour
+
+    an_hour_ago = time.time() - 61 * 60
+    os.utime(index_path, (an_hour_ago, an_hour_ago))
+    again = MailIndex(index_path, [key])
+    assert await again.load() == "loaded"
+    again.dirty = True
+    assert await again.save() is True  # the hour since the last write is over
+
+
+async def test_a_restart_lists_only_the_folders_that_changed(
+    index, index_path, key, box, imap_server
+):
+    await index.load()
+    await Indexer(index, lambda: [box]).run_once()
+    assert index.unchanged  # read in full: their STATUS is kept
+    await index.save(force=True)
+
+    reopened = MailIndex(index_path, [key])
+    assert await reopened.load() == "loaded"
+    assert reopened.unchanged == index.unchanged
+    imap_server.state.commands.clear()
+    await Indexer(reopened, lambda: [box]).run_once()
+    examined = [c for c in imap_server.state.commands if c in ("SELECT", "EXAMINE")]
+    assert examined == []  # STATUS alone, as before the restart
+    assert "STATUS" in imap_server.state.commands
+
+    # A mailbox that leaves the index takes its folders along.
+    reopened.drop_account(box.account_id)
+    assert reopened.unchanged == {}
+
+
+async def test_a_round_that_hangs_does_not_keep_the_snapshot_from_being_written(
+    index, index_path, monkeypatch
+):
+    import mail_mcp.fulltext as fulltext
+
+    monkeypatch.setattr(fulltext, "STOP_WAIT", 0.2)
+    indexer = Indexer(index, lambda: [])
+
+    async def stuck() -> None:
+        try:
+            await asyncio.sleep(3600)
+        finally:  # a server that never answers the sign-out
+            await asyncio.sleep(3600)
+
+    task = indexer._task = asyncio.create_task(stuck())
+    await asyncio.sleep(0)
+    index.db.execute("INSERT INTO accounts (account_id, fingerprint) VALUES ('box', 'x')")
+    index.dirty = True
+    started = time.monotonic()
+    await indexer.stop()
+    assert time.monotonic() - started < 2
+    assert index_path.exists()
+    task.cancel()
 
 
 async def test_a_snapshot_under_an_older_key_is_resealed(indexer, index, index_path, box, key):
