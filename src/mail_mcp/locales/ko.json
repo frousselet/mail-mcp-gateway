@@ -606,7 +606,7 @@
  "Personal": "개인",
  "Tasks": "할 일",
  "Index events and tasks": "일정과 할 일 색인",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "에이전트가 날짜와 관계없이 모두 한 번에 검색합니다. 이 서버의 메모리에만 보관하며 디스크에는 저장하지 않습니다.",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "에이전트가 날짜와 관계없이 모두 한 번에 검색합니다. 이 서버에 보관하며 디스크에는 암호화하여 저장합니다.",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "에이전트가 단어뿐 아니라 내용으로도 일정과 할 일을 찾습니다. 이 서버에서 계산하며, 외부로 아무것도 보내지 않습니다.",
  "Statistics": "통계",
  "Period": "기간",

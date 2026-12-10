@@ -29,8 +29,11 @@ off the data volume. SQLite writes nothing to disk for an in-memory database,
 so no part of the index is ever written in clear, not even a temporary file.
 
 What it costs: memory, about twice the text it holds, and a whole-file write
-of the snapshot at most once an hour, when the gateway stops, and right away
-when a mailbox leaves the index, so that its mail does not stay on disk.
+of the snapshot at most once an hour (an hour after the last one, restarts
+included: the first round of a new index writes it at once), when the gateway
+stops, and right away when a mailbox leaves the index, so that its mail does
+not stay on disk. The snapshot also keeps which folders were read in full and
+their STATUS then, so that a restart lists only the folders that changed.
 
 How it stays current: each mailbox at its own pace, from every minute when
 its mail usually pours in to every hour when it does not
@@ -52,6 +55,7 @@ import asyncio
 import contextlib
 import email.utils
 import hashlib
+import json
 import logging
 import os
 import re
@@ -92,7 +96,8 @@ BATCH = 50  # messages per FETCH
 STRUCTURE_BATCH = 500  # messages per BODYSTRUCTURE fetch, for the files already indexed
 STRUCTURE_ROUND = 5000  # of those per mailbox before the next mailbox gets its turn
 ROUND = 500  # messages per mailbox before the next mailbox gets its turn
-SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming
+SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming (from the last one)
+STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the snapshot
 DEFAULT_INTERVAL = 900
 DEFAULT_WORKERS = 1  # attached files read at the same time
 MAX_WORKERS = 16
@@ -487,8 +492,14 @@ class MailIndex:
         self.available = True
         self.problem = ""
         self.dirty = False
-        self.saved_at = time.time()
+        # When the snapshot was last written: the file's own date once loaded,
+        # so that a restart does not put the next one off by an hour.
+        self.saved_at = 0.0
         self.loaded = False
+        # (account, fingerprint, folder) -> its STATUS (UIDVALIDITY, UIDNEXT,
+        # MESSAGES) when it was last read in full. Kept in the snapshot, so a
+        # restart does not list every folder again.
+        self.unchanged: dict[tuple[str, str, str], tuple[int, int, int]] = {}
         self._vectors_version = 0
         self._matrix: tuple[int, Any, Any] | None = None
         # Vectors of a mailbox read again for OCR, by (folder, UID), until the
@@ -586,8 +597,11 @@ class MailIndex:
         self.db.close()
         self.db = db
         self._vectors_changed()
+        self.unchanged = self._read_unchanged()
         # Sealed under an older key: write it again under the current one.
         self.dirty = position > 0
+        with contextlib.suppress(OSError):
+            self.saved_at = self.path.stat().st_mtime
         count = self.db.execute("SELECT count(*) FROM docs").fetchone()[0]
         logger.info("Loaded the full-text index from %s: %d message(s).", self.path, count)
         return "loaded"
@@ -606,6 +620,7 @@ class MailIndex:
                 await asyncio.to_thread(path.unlink, missing_ok=True)
                 logger.info("Removed the index snapshot: no mailbox is indexed any more.")
             return True
+        self._write_unchanged()
         data = self.db.serialize()
         self.dirty, self.saved_at = False, time.time()
         key = self._keys[0]
@@ -617,6 +632,32 @@ class MailIndex:
             return False
         logger.info("Saved the full-text index to %s (%d bytes).", path, len(data))
         return True
+
+    def _read_unchanged(self) -> dict[tuple[str, str, str], tuple[int, int, int]]:
+        row = self.db.execute("SELECT value FROM info WHERE key = 'unchanged'").fetchone()
+        out: dict[tuple[str, str, str], tuple[int, int, int]] = {}
+        if not row:
+            return out
+        try:
+            for account_id, print_, raw, validity, next_uid, messages in json.loads(row[0]):
+                out[(str(account_id), str(print_), str(raw))] = (
+                    int(validity), int(next_uid), int(messages)
+                )
+        except (TypeError, ValueError):
+            return {}  # every folder is listed again: nothing lost but time
+        return out
+
+    def _write_unchanged(self) -> None:
+        """Into the snapshot, with the mail it speaks of."""
+        held = self.account_ids()
+        rows = [
+            [*key, *state] for key, state in self.unchanged.items() if key[0] in held
+        ]
+        self.db.execute(
+            "INSERT OR REPLACE INTO info (key, value) VALUES ('unchanged', ?)",
+            (json.dumps(rows, separators=(",", ":"), ensure_ascii=False),),
+        )
+        self.db.commit()
 
     # --- what the index holds -----------------------------------------------
 
@@ -676,6 +717,8 @@ class MailIndex:
         self.db.commit()
 
     def drop_account(self, account_id: str) -> int:
+        for key in [key for key in self.unchanged if key[0] == account_id]:
+            del self.unchanged[key]
         removed = self._delete_docs("account_id = ?", (account_id,))
         self.db.execute("DELETE FROM folders WHERE account_id = ?", (account_id,))
         self.db.execute("DELETE FROM accounts WHERE account_id = ?", (account_id,))
@@ -921,6 +964,25 @@ class MailIndex:
         self.db.execute(
             "INSERT OR REPLACE INTO hosts (doc_id, senders, links) VALUES (?, ?, ?)",
             (doc_id, "\n".join(found.senders), "\n".join(found.links)),
+        )
+
+    def waiting(self, account_id: str, raw: str, role: str) -> bool:
+        """Whether messages of a folder already indexed still wait for
+        something a later release keeps (their files, the inbox's domains):
+        such a folder is read again even when its STATUS did not change."""
+        if role not in UNCOUNTED_ROLES and self.db.execute(
+            "SELECT 1 FROM docs d WHERE d.account_id = ? AND d.folder = ? "
+            "AND NOT EXISTS (SELECT 1 FROM attached a WHERE a.doc_id = d.id) LIMIT 1",
+            (account_id, raw),
+        ).fetchone():
+            return True
+        return bool(
+            is_inbox(raw)
+            and self.db.execute(
+                "SELECT 1 FROM docs d WHERE d.account_id = ? AND d.folder = ? "
+                "AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.doc_id = d.id) LIMIT 1",
+                (account_id, raw),
+            ).fetchone()
         )
 
     def unhosted(self, account_id: str, raw: str) -> list[int]:
@@ -1792,8 +1854,10 @@ class Indexer:
         self._poked: set[str] = set()
         self._everyone = True
         self._seeded: dict[str, float] = {}
-        # (account, fingerprint, folder) -> STATUS when it was last read in full
-        self._unchanged: dict[tuple[str, str, str], tuple[int, int, int]] = {}
+        # Folders found whole since this indexer started. One the snapshot
+        # says is whole is checked once for what a later release reads again
+        # (MailIndex.waiting) before it is skipped.
+        self._checked: set[tuple[str, str, str]] = set()
         # For the admin page: when the last round ran, and for how long.
         self.round_started_at = 0.0
         self.round_finished_at = 0.0
@@ -1836,8 +1900,10 @@ class Indexer:
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            # A round cut short may wait on a server to sign out: not for
+            # long, the snapshot comes first. The index is whole between two
+            # batches, so it can be written now.
+            await asyncio.wait([task], timeout=STOP_WAIT)
         await self.index.save(force=True)
 
     async def _run(self) -> None:
@@ -1960,11 +2026,16 @@ class Indexer:
                 state = states.get(folder.raw_name)
                 if (
                     state is not None
-                    and self._unchanged.get(key) == state
+                    and index.unchanged.get(key) == state
                     and index.folder_uidvalidity(account.account_id, folder.raw_name) == state[0]
+                    and (
+                        key in self._checked
+                        or not index.waiting(account.account_id, folder.raw_name, folder.role)
+                    )
                 ):
+                    self._checked.add(key)
                     continue
-                self._unchanged.pop(key, None)
+                index.unchanged.pop(key, None)
                 fetched, left = await self._sync_folder(client, account, folder, budget)
                 budget -= fetched
                 read_now += fetched
@@ -1980,7 +2051,8 @@ class Indexer:
                 budget -= hosted
                 unread += unhosted
                 if not left and not waiting and not unhosted and state is not None:
-                    self._unchanged[key] = state
+                    index.unchanged[key] = state
+                    self._checked.add(key)
         except (ImapError, OSError) as e:
             detail = getattr(e, "message", "") or str(e)
             logger.warning("Indexing %s failed: %s", account.address, detail)

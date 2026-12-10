@@ -2209,8 +2209,8 @@ def _dav_form(
         )
         index = (
             _switch("index", tr("Index events and tasks"),
-                    tr("The agent searches all of them at once, whatever their dates. Kept in "
-                    "memory on this server, never on disk."),
+                    tr("The agent searches all of them at once, whatever their dates. Kept on "
+                    "this server, encrypted on disk."),
                     checked=_checked(values, "index"))
             + _switch("index_semantic", tr("Search by meaning too"),
                       tr("The agent also finds events and tasks by what they are about, not only "

@@ -11,9 +11,14 @@ What it holds: for each entry of a calendar or task list (an event or a task,
 with its changed occurrences), its title, place, categories, organizer and
 attendees, notes, dates and state.
 
-Where: in memory only, never on disk. It is read again from the CalDAV servers
-when the gateway starts: one listing per calendar, then the entries by
-batches of :data:`BATCH`.
+Where: in memory, in a SQLite FTS5 database, with a sealed copy on disk
+(:mod:`mail_mcp.sealed`: AES-256-GCM under a key derived from the store's key)
+so that a restart does not read every calendar again, nor compute the vectors
+again. The copy is written at most every :data:`SAVE_SECONDS` while entries
+change, at once when an account leaves the index, and when the gateway stops.
+A copy the key cannot open is set aside, and the index is read again from the
+CalDAV servers: one listing per calendar, then the entries by batches of
+:data:`BATCH`.
 
 How it stays current: every ``MAIL_INDEX_INTERVAL`` (15 minutes by default),
 right after the agent changes an event or a task through the gateway, and
@@ -33,9 +38,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
-from mail_mcp import jobs
+from mail_mcp import jobs, sealed
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount
 from mail_mcp.events import EventError, master_of, parse_events, person, zone
@@ -45,6 +51,10 @@ from mail_mcp.tasks import master_task, parse_tasks
 logger = logging.getLogger("mail-mcp.calendar-index")
 
 DEFAULT_INTERVAL = 900
+SCHEMA_VERSION = "1"  # of the sealed copy: another one is set aside and read again
+KEY_PURPOSE = b"mail-mcp calendar index v1"
+SAVE_SECONDS = 300  # at most one copy written every five minutes while entries change
+STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the copy is written
 BATCH = 100  # entries read per request
 VECTOR_BATCH = 32  # entries handed to the model at a time
 NOTES_CHARS = 20_000  # text kept per entry
@@ -216,21 +226,108 @@ def fingerprint(account: CalendarAccount) -> str:
 
 
 class CalendarIndex:
-    """The SQLite FTS5 database, in memory; every method runs on the event loop."""
+    """The SQLite FTS5 database in memory, and its sealed copy on disk.
 
-    def __init__(self) -> None:
+    Every method that touches the database runs on the event loop; only the
+    sealing and the file run in a worker thread, on a copy. ``path`` and
+    ``keys``: where the copy goes and the keys of its purpose
+    (:data:`KEY_PURPOSE`), current first; without them, memory only.
+    """
+
+    def __init__(self, path: str | Path | None = None, keys: list[bytes] | None = None) -> None:
         self.available = True
         self.problem = ""
         self._vectors_version = 0
         self._matrix: tuple[int, Any, Any] | None = None
-        self.db = sqlite3.connect(":memory:", check_same_thread=False)
-        self.db.execute("PRAGMA temp_store = MEMORY")
+        self.file = sealed.SealedFile(path, keys or [], KEY_PURPOSE) if path else None
+        self.loaded = False
+        self.saved_at = 0.0
+        self._stale = False  # sealed under an older key: written again
+        self.db = self._connect()
         try:
             self.db.executescript(_SCHEMA)
+            self.db.execute(
+                "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
+                (SCHEMA_VERSION,),
+            )
+            self.db.commit()
         except sqlite3.OperationalError as e:
             self.available = False
             self.problem = f"this SQLite build cannot create the index ({e}); it needs FTS5"
             logger.error("Calendar index disabled: %s", self.problem)
+        self._saved_changes = self.db.total_changes
+
+    @staticmethod
+    def _connect() -> sqlite3.Connection:
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        db.execute("PRAGMA temp_store = MEMORY")
+        return db
+
+    # --- the sealed copy --------------------------------------------------------
+
+    @property
+    def dirty(self) -> bool:
+        return self._stale or self.db.total_changes != self._saved_changes
+
+    async def load(self) -> str:
+        """Read the sealed copy into memory: "none", "loaded" or "unreadable"."""
+        self.loaded = True
+        file = self.file
+        if not self.available or file is None or not file.usable:
+            return "none"
+        data, stale = await asyncio.to_thread(file.read)
+        if data is None:
+            return "unreadable" if file.path.exists() else "none"
+        db = self._connect()
+        try:
+            db.deserialize(data)
+            row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
+            if not row or row[0] != SCHEMA_VERSION:
+                raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
+        except sqlite3.DatabaseError as e:
+            db.close()
+            logger.warning(
+                "Setting the calendar index copy aside (%s): it is read again from the servers.",
+                e,
+            )
+            self._stale = True
+            return "unreadable"
+        self.db.close()
+        self.db = db
+        self._vectors_changed()
+        self._saved_changes = db.total_changes
+        self._stale = stale
+        with contextlib.suppress(OSError):
+            self.saved_at = file.path.stat().st_mtime
+        count = db.execute("SELECT count(*) FROM items").fetchone()[0]
+        logger.info("Loaded the calendar index from %s: %d entries.", file.path, count)
+        return "loaded"
+
+    async def save(self, *, force: bool = False) -> bool:
+        """Write the sealed copy if anything changed (every few minutes,
+        unless forced); True when written."""
+        file = self.file
+        if not self.available or file is None or not file.usable or not self.dirty:
+            return False
+        if not force and time.time() - self.saved_at < SAVE_SECONDS:
+            return False
+        changes = self.db.total_changes
+        empty = self.db.execute("SELECT count(*) FROM accounts").fetchone()[0] == 0
+        data = None if empty else self.db.serialize()
+        self._saved_changes, self._stale, self.saved_at = changes, False, time.time()
+        try:
+            if data is None:
+                await asyncio.to_thread(file.remove)  # nothing indexed: no file at all
+            else:
+                await asyncio.to_thread(file.write, data)
+        except OSError as e:
+            self._stale = True
+            logger.error("Could not write the calendar index copy %s: %s", file.path, e)
+            return False
+        return True
+
+    def disk_bytes(self) -> int:
+        return self.file.size() if self.file is not None else 0
 
     # --- accounts and collections -------------------------------------------
 
@@ -269,9 +366,13 @@ class CalendarIndex:
         return removed
 
     def forget_except(self, keep: set[str]) -> int:
-        """Drop every account not in ``keep``: no longer indexed, or gone."""
+        """Drop every account not in ``keep``: no longer indexed, or gone.
+        Returns how many accounts were dropped."""
         known = {row[0] for row in self.db.execute("SELECT account_id FROM accounts")}
-        return sum(self.drop_account(account_id) for account_id in known - keep)
+        gone = known - keep
+        for account_id in gone:
+            self.drop_account(account_id)
+        return len(gone)
 
     def set_collections(self, account_id: str, found: list[tuple[str, str]]) -> int:
         """The account's calendars and task lists now; the entries of the
@@ -616,25 +717,31 @@ class CalendarIndexer:
     async def start(self) -> None:
         if self._task is not None or not self.index.available:
             return
+        if not self.index.loaded:
+            await self.index.load()
         self._wake = asyncio.Event()
         self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
+        """Stop the rounds and write the sealed copy, before the clients sign out."""
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-        for _, client in self._clients.values():
-            with contextlib.suppress(Exception):
-                await client.close()
+            # A round cut short may wait on a server: not for long.
+            await asyncio.wait([task], timeout=STOP_WAIT)
+        await self.index.save(force=True)
+        clients = [client for _, client in self._clients.values()]
         self._clients.clear()
+        if clients:
+            closing = [asyncio.ensure_future(client.close()) for client in clients]
+            await asyncio.wait(closing, timeout=STOP_WAIT)
 
     async def _run(self) -> None:
         while True:
             more = False
             try:
                 more = await self.step()
+                await self.index.save()
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -655,7 +762,9 @@ class CalendarIndexer:
         """One account's round when one is due, else one batch of vectors.
         True while work remains."""
         wanted = self.wanted()
-        self.index.forget_except(set(wanted))
+        if self.index.forget_except(set(wanted)):
+            # An account left the index: its entries must not stay on disk.
+            await self.index.save(force=True)
         jobs.BOARD.keep_only(jobs.CALENDAR_INDEX, wanted)
         for account_id in set(self._clients) - set(wanted):
             _, client = self._clients.pop(account_id)

@@ -630,7 +630,7 @@
  "Personal": "निजी",
  "Tasks": "कार्य",
  "Index events and tasks": "इवेंट और कार्य इंडेक्स करें",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "एजेंट सभी को एक साथ खोजता है, तारीख़ जो भी हो। इसी सर्वर की मेमोरी में रखे जाते हैं, डिस्क पर कभी नहीं।",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "एजेंट सभी को एक साथ खोजता है, तारीख़ जो भी हो। इसी सर्वर पर रखे जाते हैं, डिस्क पर एन्क्रिप्टेड।",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "एजेंट इवेंट और कार्यों को सिर्फ़ शब्दों से नहीं, उनके विषय से भी ढूँढता है। इसी सर्वर पर गणना होती है। कुछ भी बाहर नहीं भेजा जाता।",
  "Statistics": "आँकड़े",
  "Period": "अवधि",

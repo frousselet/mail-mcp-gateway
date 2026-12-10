@@ -678,7 +678,7 @@
  "Personal": "Personel",
  "Tasks": "Trevelloù",
  "Index events and tasks": "Ibiliañ an darvoudoù hag an trevelloù",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "An ajant a glask anezho holl war un dro, forzh pe zeiziad. Miret er memor war ar servijer-mañ, biken war ar bladenn.",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "An ajant a glask anezho holl war un dro, forzh pe zeiziad. Miret war ar servijer-mañ, enrineget war ar bladenn.",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "An ajant a gav darvoudoù ha trevelloù hervez o zanvez ivez, ha neket hervez o gerioù hepken. Jedet war ar servijer-mañ. Netra ne vez kaset e lec'h all.",
  "Statistics": "Stadegoù",
  "Period": "Prantad",

@@ -606,7 +606,7 @@
  "Personal": "Cá nhân",
  "Tasks": "Công việc",
  "Index events and tasks": "Lập chỉ mục sự kiện và công việc",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "Tác nhân tìm trong tất cả cùng lúc, bất kể ngày nào. Lưu trong bộ nhớ trên máy chủ này, không bao giờ ghi ra đĩa.",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "Tác nhân tìm trong tất cả cùng lúc, bất kể ngày nào. Lưu trên máy chủ này, được mã hóa trên đĩa.",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "Tác nhân tìm được sự kiện và công việc theo nội dung, không chỉ theo từ ngữ. Được tính trên máy chủ này. Không gửi gì ra ngoài.",
  "Statistics": "Thống kê",
  "Period": "Khoảng thời gian",

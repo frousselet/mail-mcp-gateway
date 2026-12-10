@@ -2,8 +2,10 @@
 
 One time-range query per calendar, recurring events expanded the way the
 agent's tools expand them, then counted in the account's time zone. Like the
-mail counts, the figures are worked out in the background, kept in memory
-for an hour and never written to disk: they name the people one meets.
+mail counts, the figures are worked out in the background and kept for an
+hour before the next visit reads them again. They name the people one meets:
+on disk they are only ever sealed (:mod:`mail_mcp.sealed`), so that a restart
+does not read every calendar again.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ EARLIEST = datetime.date(1970, 1, 1)
 AHEAD_DAYS = 90
 COUNT_TIMEOUT = 180.0  # per calendar account
 LONGEST_COUNTED = 24 * 60  # minutes: a week-long event is not 168 hours of meetings
+STATE_PURPOSE = b"mail-mcp calendar counts v1"
 
 
 @dataclass
@@ -209,6 +212,7 @@ class CalendarCounter(MailCounter):
     """Reads each calendar account in the background and keeps the result."""
 
     kind = jobs.CALENDAR_COUNT
+    result_type = CalendarStats
 
     def __init__(
         self,

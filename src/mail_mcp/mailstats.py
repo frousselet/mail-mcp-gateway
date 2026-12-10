@@ -6,8 +6,9 @@ then the envelope (sender, recipients, Message-ID), flags and MIME structure
 of each message found. Bodies are never downloaded, so counting the files of
 a month of mail costs a few hundred bytes per message.
 
-Addresses stay in memory, with the count they belong to: nothing in this
-module is written to disk.
+Addresses stay with the count they belong to: nothing in this module writes
+to disk. The counter keeps its results between restarts in a sealed file
+(:mod:`mail_mcp.admin`, :mod:`mail_mcp.sealed`), never in clear.
 """
 
 from __future__ import annotations

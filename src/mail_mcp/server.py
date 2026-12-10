@@ -448,8 +448,14 @@ def _build_namer():
 
 
 def _build_calendar_index(store, embedder):
-    """The index of the events and tasks, held in memory only."""
-    from mail_mcp.calendar_index import DEFAULT_INTERVAL, CalendarIndex, CalendarIndexer
+    """The index of the events and tasks, in memory, with its sealed copy
+    next to the store (``calendar_index.enc``)."""
+    from mail_mcp.calendar_index import (
+        DEFAULT_INTERVAL,
+        KEY_PURPOSE,
+        CalendarIndex,
+        CalendarIndexer,
+    )
 
     try:
         interval = float(os.environ.get("MAIL_INDEX_INTERVAL", "").strip() or DEFAULT_INTERVAL)
@@ -463,7 +469,9 @@ def _build_calendar_index(store, embedder):
             for calendar in connection.calendars
         ]
 
-    index = CalendarIndex()
+    index = CalendarIndex(
+        store.path.with_name("calendar_index.enc"), store.derived_keys(KEY_PURPOSE)
+    )
     return index, CalendarIndexer(index, accounts, interval=interval, embedder=embedder)
 
 
