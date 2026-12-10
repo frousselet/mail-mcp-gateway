@@ -993,9 +993,9 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 
 /* ------------------------------------------------------------ dashboard */
 /* The home page: one grid whose areas follow the width. A phone reads the
-   tiles one under the other; a laptop puts the charts beside their lists;
-   a big screen spreads them over four columns, the latest calls down the
-   side, the mail and the calendars side by side. */
+   tiles one under the other; from a laptop on, the connectors and the latest
+   calls come right under the year of mail, the charts after them; a big
+   screen puts the latest calls down the side. */
 .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin: 0 0 var(--s4); align-items: start; }
 .home > * { min-width: 0; margin: 0; }
 .home > .bento { margin: 0; }
@@ -1005,7 +1005,7 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 @media (min-width: 64rem) {
   .home {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    grid-template-areas: "kpis kpis" "year year" "trend side" "conn recent" "mail mail" "themes themes" "cal cal";
+    grid-template-areas: "kpis kpis" "year year" "conn recent" "trend side" "themes themes";
   }
 }
 @media (min-width: 100rem) {
@@ -1014,9 +1014,8 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
     grid-template-areas:
       "kpis kpis kpis kpis"
       "year year year recent"
-      "trend trend side recent"
-      "conn conn themes themes"
-      "mail mail cal cal";
+      "conn conn side recent"
+      "trend trend themes themes";
     gap: var(--s5);
   }
   .home > .part { margin-top: var(--s3); }
@@ -1030,9 +1029,7 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
   .home-side { grid-area: side; }
   .home-conn { grid-area: conn; }
   .home-recent { grid-area: recent; }
-  .home-mail { grid-area: mail; }
   .home-themes { grid-area: themes; }
-  .home-cal { grid-area: cal; }
 }
 /* Without a calendar or a mailbox, the areas they would take stay empty. */
 .home-themes { display: flex; flex-direction: column; }
@@ -1042,6 +1039,14 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 .figures {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
   gap: var(--s4); margin: 0 0 var(--s4);
+}
+/* Six figures: one row on a computer, two rows of three below; never five
+   and a lone one under them. */
+@media (min-width: 37.5rem) {
+  .figures:has(> .figure:nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 75rem) {
+  .figures:has(> .figure:nth-child(6):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 .figure {
   display: flex; flex-direction: column; gap: 2px; margin: 0; padding: var(--s4) var(--s5);
@@ -1069,12 +1074,43 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 
 .part { margin-top: var(--s7); }
 .part:first-child { margin-top: 0; }
-/* The sections of a statistics page, two by two on a big screen. */
-@media (min-width: 100rem) {
-  .parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s6); align-items: start; }
+/* The sections of a statistics page: the volume and the people across, the
+   spam and the files side by side from a laptop on. */
+@media (min-width: 64rem) {
+  .parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s5); align-items: start; }
   .parts > .part { margin-top: var(--s6); }
-  .parts > .part:first-child { grid-column: 1 / -1; margin-top: 0; }
+  .parts > .part:first-child, .parts > .part.full { grid-column: 1 / -1; }
+  .parts > .part:first-child { margin-top: 0; }
 }
+/* On a big screen the senders and recipients take two thirds, the spam the
+   third beside them, rather than a ranking stretched across. */
+@media (min-width: 100rem) {
+  .parts:has(> .part-people + .part) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .parts > .part.part-people:has(+ .part) { grid-column: span 2; }
+  .parts > .part-people + .part, .parts > .part-people + .part.full { grid-column: span 1; }
+  .parts > .part-people + .part + .part { grid-column: 1 / -1; }
+}
+/* Several rankings in one panel, picked with a row of buttons: the
+   stylesheet hides the others, each keeping its caption for a screen reader. */
+.sw-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); margin: 0 0 var(--s4); }
+.sw-head .panel-title { margin: 0; }
+.sw-controls { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.switcher > .sw-controls { margin: 0 0 var(--s4); }
+.sw-view > .chart > figcaption {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.switcher:has(.sw-by-domain:checked) .v-by-address,
+.switcher:has(.sw-by-address:checked) .v-by-domain,
+.switcher:has(.sw-p-all:checked) .v-p-30,
+.switcher:has(.sw-p-30:checked) .v-p-all { display: none; }
+@supports not selector(:has(*)) {
+  .sw-controls { display: none; }
+  .sw-view + .sw-view { margin-top: var(--s5); }
+  .sw-view > .chart > figcaption { position: static; width: auto; height: auto; margin: 0 0 var(--s4); clip: auto; white-space: normal; }
+}
+/* Facts at the top of a panel: a line, not a box in a box. */
+.panel > .strip { background: none; border: 0; box-shadow: none; padding: 0; margin: 0 0 var(--s5); }
 .part-head {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: var(--s2) var(--s4); margin: 0 0 var(--s4);
@@ -1146,8 +1182,10 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 /* ----------------------------------------------------------- connectors */
 .cards { display: flex; flex-direction: column; gap: var(--s4); }
 /* Side by side on a big screen, two or three to a row. */
-@media (min-width: 100rem) {
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(46rem, 1fr)); align-items: start; }
+/* Connectors side by side from 1200 px on: what each one may do sits under
+   the address, the buttons at the end of the row, so a half width holds it. */
+@media (min-width: 75rem) {
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(34rem, 100%), 1fr)); align-items: start; }
   .cards > * { margin: 0; }
 }
 .connector { padding: 0; overflow: hidden; }
@@ -1478,6 +1516,18 @@ dialog.drawer::backdrop { background: rgb(15 17 19 / .4); }
 .call-response .call-text { max-height: 60vh; overflow-y: auto; }
 .call-note { display: flex; align-items: center; gap: var(--s2); margin: var(--s2) 0 0; font-size: var(--t-sm); color: var(--ink-3); }
 .call-note .i { flex: none; }
+/* List and detail on a wide screen: the panel stands beside the list, which
+   makes room for it, and the call shown is marked in the list. */
+@media (min-width: 100rem) {
+  dialog.drawer:not(:modal) {
+    z-index: 30; inset-block: var(--s6); height: auto; inset-inline-end: var(--s7);
+    width: 32rem; border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow);
+    display: flex; flex-direction: column;
+  }
+  dialog.drawer:not(:modal) .drawer-body { flex: 1; }
+  .inside:has(dialog.drawer[open]:not(:modal)) .live-tile { margin-inline-end: calc(32rem + var(--s5)); }
+  .calls > li.is-current { background: var(--accent-soft); border-radius: var(--r-ctl); box-shadow: 0 0 0 var(--s2) var(--accent-soft); }
+}
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
 @keyframes drawer-in-rtl { from { transform: translateX(-24px); opacity: 0; } }
 [dir="rtl"] dialog.drawer { animation-name: drawer-in-rtl; }
@@ -1510,7 +1560,7 @@ dialog.drawer::backdrop { background: rgb(15 17 19 / .4); }
 .row-line { display: flex; align-items: center; gap: var(--s2); min-width: 0; flex-wrap: wrap; }
 .row-line .row-title { flex: 0 1 auto; }
 .row-line .badge { font-size: var(--t-xs); }
-.minis { display: flex; flex-wrap: wrap; row-gap: 2px; white-space: normal; }
+.minis { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; white-space: normal; }
 .minis .mini { margin-inline-end: .85rem; }
 .minis .badge { font-size: var(--t-xs); margin-inline-end: .85rem; }
 .mini small { margin-inline-start: .25rem; font-size: var(--t-xs); color: var(--ink-3); }
@@ -1521,11 +1571,6 @@ dialog.drawer::backdrop { background: rgb(15 17 19 / .4); }
 .gauges .gauge { width: 3.6rem; }
 .gauges .row-age { width: 3.2rem; }
 .index-rows .row-end .badge { min-width: 6.4rem; justify-content: center; }
-.state-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s2); padding: var(--s3) 0; }
-.state-card .orb { width: 3.5rem; height: 3.5rem; }
-.state-card .orb::after { display: none; }
-.state-card strong { font-size: var(--t-lg); font-weight: 750; color: var(--ink); }
-.state-card p { margin: 0; color: var(--ink-3); font-size: var(--t-sm); max-width: 22rem; }
 .gauge { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: var(--t-xs); font-weight: 650; color: var(--ink-3); }
 /* The indexes, a table: a mailbox a line, each reading a column. */
 table.index-table td { vertical-align: middle; }
@@ -1780,14 +1825,51 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
 .tiles-form .tile-head + .limits > .inactive-note[hidden] + .field { margin-top: 0; }
 .server-group .server { margin-top: var(--s2); gap: var(--s3); }
 .server-group .server .field { margin-top: 0; }
-/* The buttons of a long form stay in reach while scrolling, on a computer. */
-@media (min-width: 52.5rem) {
-  .tiles-form > .form-foot {
+/* The buttons of a long form stay in reach while scrolling, on a computer:
+   a bar at the bottom, or from 1200 px a column beside the form with the
+   list of its sections. */
+.form-side { display: contents; }
+.form-index { display: none; }
+@media (min-width: 52.5rem) and (max-width: 74.99rem) {
+  .tiles-form > .form-foot, .tiles-form > .form-side > .form-foot {
     position: sticky; bottom: var(--s4); z-index: 20; margin-top: var(--s4);
     padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r-card);
     background: color-mix(in srgb, var(--surface) 88%, transparent); box-shadow: var(--shadow-pop);
     backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   }
+}
+@media (min-width: 52.5rem) {
+  .tiles-form:not(.side-form) > .form-foot {
+    position: sticky; bottom: var(--s4); z-index: 20; margin-top: var(--s4);
+    padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r-card);
+    background: color-mix(in srgb, var(--surface) 88%, transparent); box-shadow: var(--shadow-pop);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+}
+@media (min-width: 75rem) {
+  .side-form {
+    max-width: none; display: grid; grid-template-columns: minmax(0, 52rem) minmax(14rem, 17rem);
+    gap: var(--s5); align-items: start;
+  }
+  .side-form > .bento { grid-column: 1; min-width: 0; }
+  .side-form > .form-side {
+    display: flex; flex-direction: column; gap: var(--s4);
+    grid-column: 2; grid-row: 1; position: sticky; top: var(--s6);
+  }
+  .side-form .form-foot {
+    margin: 0; padding: var(--s4); background: var(--surface);
+    border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow);
+  }
+  .side-form .form-foot .actions { display: flex; flex-direction: column; align-items: stretch; gap: var(--s2); width: 100%; }
+  .side-form .form-foot .actions > .btn, .side-form .form-foot .actions > button { width: 100%; justify-content: center; }
+  .side-form .form-foot .actions > .tip { align-self: center; }
+  .form-index { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--s2); }
+  .form-index a {
+    padding: .35rem var(--s3); border-inline-start: 2px solid var(--line);
+    color: var(--ink-2); font-size: var(--t-sm); font-weight: 600; text-decoration: none;
+  }
+  .form-index a:hover { color: var(--ink); border-inline-start-color: var(--ink-3); }
+  .side-form .tile-head h2, .side-form .fold { scroll-margin-top: var(--s6); }
 }
 .copy-row { align-items: center; }
 
@@ -2594,12 +2676,16 @@ function ruleSheets() {
   }
 }
 
-// The activity page: a call opens whole in a side panel. Without scripting,
-// or without <dialog>, it opens in place under its row.
+// The activity page: a call opens whole in a side panel. On a wide screen
+// the panel stands beside the list, which stays in use (list and detail);
+// on a smaller one it covers the page. Without scripting, or without
+// <dialog>, a call opens in place under its row.
 function callPanel() {
   const panel = $('call-panel');
   if (!panel || typeof panel.showModal !== 'function') return;
   const body = panel.querySelector('.drawer-body');
+  const wide = window.matchMedia('(min-width: 100rem)');
+  let current = null;
   document.addEventListener('click', function (event) {
     const summary = event.target.closest('details.call > summary');
     if (!summary) return;
@@ -2607,7 +2693,12 @@ function callPanel() {
     const detail = summary.parentElement.querySelector('.call-detail');
     if (!detail) return;
     body.replaceChildren(detail.cloneNode(true));
-    panel.showModal();
+    if (current) current.classList.remove('is-current');
+    current = summary.closest('li');
+    if (current) current.classList.add('is-current');
+    if (!panel.open) {
+      if (wide.matches) panel.show(); else panel.showModal();
+    }
     const slot = body.querySelector('[data-response]');
     if (slot) showResponse(slot);
   });
@@ -2636,6 +2727,14 @@ function callPanel() {
   }
   panel.addEventListener('click', function (event) {
     if (event.target === panel || event.target.closest('[data-close]')) panel.close();
+  });
+  panel.addEventListener('close', function () {
+    if (current) current.classList.remove('is-current');
+    current = null;
+  });
+  // Beside the list the panel is not modal: Escape closes it all the same.
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && panel.open && !panel.matches(':modal')) panel.close();
   });
 }
 

@@ -690,8 +690,8 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
         rows.append(
             f"""<li>{_ico("mail", "", "sm")}
   <div class="row-main"><div class="row-line"><a class="row-title" href="/mailboxes/stats?{query}">{esc(box["address"])}</a>{default}</div>
-  <span class="row-sub minis">{"".join(chips)}</span></div>
-  <div class="row-end">{access_badge(box["read_only"], box.get("drafts_only", False))}<span class="tools">{tools}</span></div>
+  <span class="row-sub minis">{access_badge(box["read_only"], box.get("drafts_only", False))}{"".join(chips)}</span></div>
+  <div class="row-end"><span class="tools">{tools}</span></div>
 </li>"""
         )
     return "".join(rows)
@@ -718,8 +718,8 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         rows.append(
             f"""<li>{_ico("calendar", "", "sm")}
   <div class="row-main"><a class="row-title" href="/calendars/stats?{query}">{esc(calendar["address"])}</a>
-  <span class="row-sub minis">{"".join(chips)}</span></div>
-  <div class="row-end">{calendar_badge(calendar["read_only"])}<span class="tools">{tools}</span></div>
+  <span class="row-sub minis">{calendar_badge(calendar["read_only"])}{"".join(chips)}</span></div>
+  <div class="row-end"><span class="tools">{tools}</span></div>
 </li>"""
         )
     return "".join(rows)
@@ -739,8 +739,8 @@ def _contacts_rows(connection: dict[str, Any]) -> str:
         rows.append(
             f"""<li>{_ico("book-user", "", "sm")}
   <div class="row-main"><span class="row-title">{esc(book["address"])}</span>
-  <span class="row-sub minis">{_server_chip("globe", host, f"CardDAV {book['url']}")}</span></div>
-  <div class="row-end">{_badge(tr("Read only"), "read")}<span class="tools">{tools}</span></div>
+  <span class="row-sub minis">{_badge(tr("Read only"), "read")}{_server_chip("globe", host, f"CardDAV {book['url']}")}</span></div>
+  <div class="row-end"><span class="tools">{tools}</span></div>
 </li>"""
         )
     return "".join(rows)
@@ -806,7 +806,7 @@ def _connector_card(connection: dict[str, Any]) -> str:
     allow_sending = "" if can_send else (
         f'<form method="post" action="/connections/{connection_id}/sending" class="inline">'
         f'{_hidden({"allow": "1"})}'
-        f'<button class="small" data-busy="{tr("Saving")}">{icon("send")}{tr("Allow sending")}'
+        f'<button class="small secondary" data-busy="{tr("Saving")}">{icon("send")}{tr("Allow sending")}'
         f"</button></form>"
     )
     name = connection["label"] or tr("Connector")
@@ -1332,12 +1332,12 @@ def home_page(
 <div class="home">
   {kpis}
   {year}
-  <section class="tile home-trend">{trend}</section>
-  {side}
   {_tile(health_list, title=tr("Connectors"), name="plug", span="home-conn", ident="health",
          more=(tr("Manage"), "/connectors"))}
   {_tile(recent_html, title=tr("Latest calls"), name="activity", span="home-recent", ident="recent",
          more=(tr("All"), "/logs"))}
+  <section class="tile home-trend">{trend}</section>
+  {side}
   {summary}
 </div>
 {poll}
@@ -1395,6 +1395,18 @@ def _mail_kpis(figures: dict[str, Any]) -> str:
              if recent and recent.has_junk else "",
              name="shield-alert"),
     ])
+
+
+def _reading_kpis(recent: Any) -> list[str]:
+    """How much of the mail of the last 30 days was read and answered: two
+    key figures with their bar, beside the mail received."""
+    if recent is None or not recent.total_received:
+        return []
+    got = recent.total_received
+    return [
+        _kpi(tr("Read"), _share(recent.read, got), extra=_pct_level(recent.read, got)),
+        _kpi(tr("Answered"), _share(recent.answered, got), extra=_pct_level(recent.answered, got)),
+    ]
 
 
 def _themes_chart(figures: dict[str, Any]) -> str:
@@ -1486,26 +1498,11 @@ def themes_page(email: str, text: str, *, custom: bool, notice: str = "") -> str
 
 
 def _summary_blocks(figures: dict[str, Any]) -> str:
-    """Your mail and your calendars in four figures each, below the overview,
-    and the themes of the mail."""
-    out = []
+    """The themes of the mail, under the overview. The figures of the mail and
+    of the calendars are in their own views, one tab away: not twice."""
     if figures["mailboxes"]:
-        out.append(_block(
-            "mail", tr("Your mail"),
-            f'<dl class="figures" aria-label="{tr("Your mail")}">{_mail_kpis(figures)}</dl>',
-            name="mail", cls="home-mail",
-        ))
-        out.append(f'<div class="panel home-themes">{_themes_chart(figures)}</div>')
-    if figures["calendars"]:
-        stats = figures["calendar"]
-        inner = (
-            f'<dl class="figures" aria-label="{tr("Your calendars")}">{calendar_figures(stats)}</dl>'
-            if stats is not None
-            else _empty("calendar", tr("Not read yet."))
-        )
-        out.append(_block("calendars", tr("Your calendars"), inner, name="calendar",
-                          cls="home-cal"))
-    return "".join(out)
+        return f'<div class="panel home-themes">{_themes_chart(figures)}</div>'
+    return ""
 
 
 def _view_head(title: str, name: str, sub: str, tabs: str) -> str:
@@ -1536,7 +1533,7 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
         totals=figures.get("totals"),
         state=tr("Reading the last 30 days of your mailboxes.") if figures["reading"]
         else tr("The last 30 days of your mailboxes could not be read."),
-        counted_above=True, received=figures.get("received"),
+        received=figures.get("received"),
         period_form=received_period_form(
             "/", {"view": "mail"}, figures.get("received_key", "30d")
         ) if figures.get("index") else "",
@@ -1551,7 +1548,8 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
     jump = _jump([(label, ident) for ident, label, _ in blocks]) if len(blocks) > 2 else ""
     return (
         f'{_view_head(tr("Your mail"), "mail", "" if boxes else esc(trn("{count} mailbox", "{count} mailboxes", 0)), tabs)}'
-        f'{lead}<dl class="figures" aria-label="{tr("Key figures")}">{_mail_kpis(figures)}</dl>'
+        f'{lead}<dl class="figures" aria-label="{tr("Key figures")}">{_mail_kpis(figures)}'
+        f'{"".join(_reading_kpis(figures["recent"]) if figures["total"] is not None else [])}</dl>'
         f'{jump}{_parts(blocks)}'
     )
 
@@ -1862,6 +1860,17 @@ def _server_line(prefix: str, title: str, name: str, values: dict[str, Any] | No
     </fieldset>"""
 
 
+def _form_side(index: list[tuple[str, str]], actions: str) -> str:
+    """The buttons of a long form, with the list of its sections: on a wide
+    screen a column beside the form that stays in view, on a smaller one a
+    bar at the bottom (the stylesheet). ``index`` is ``(id, title)``."""
+    links = "".join(f'<a href="#{esc(ident)}">{esc(label)}</a>' for ident, label in index)
+    nav = (f'<nav class="form-index" aria-label="{tr("On this page")}">{links}</nav>'
+           if len(index) > 3 else "")
+    return (f'<div class="form-side">{nav}<div class="form-foot"><div class="actions">'
+            f"{actions}</div></div></div>")
+
+
 def mailbox_form_page(
     connection: dict[str, Any],
     error: str = "",
@@ -2057,30 +2066,34 @@ def mailbox_form_page(
         if wizard
         else ""
     )
+    cancel = (f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>'
+              if editing else "")
+    actions = (
+        f'<button type="submit" data-busy="{tr("Checking and saving")}">{submit}</button>'
+        f'<button type="button" class="secondary" data-action="test-mailbox">{icon("zap")}'
+        f'{tr("Test connection")}</button>{cancel}{skip}{_tip(saved_note)}'
+    )
     body = f"""
 {head}
 {_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}" class="tiles-form">
+<form method="post" action="{esc(action)}" class="tiles-form side-form">
   {ids}
   <div class="bento">
-    {_tile(account, title=tr("Account"), name="at-sign", span="span-6")}
-    {_tile(servers, title=tr("Servers"), name="server", span="span-6")}
-    {_tile(_access_choices(values, connector_sends=connection.get("can_send", True)), title=tr("What the agent may do"), name="shield", span="span-12")}
-    {_tile(limits, title=tr("Sending limits"), name="gauge", span="span-6")}
-    {_tile(index, title=tr("Full-text index"), name="database", span="span-6")}
-    {_tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12")}
+    {_tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account")}
+    {_tile(servers, title=tr("Servers"), name="server", span="span-6", ident="f-servers")}
+    {_tile(_access_choices(values, connector_sends=connection.get("can_send", True)), title=tr("What the agent may do"), name="shield", span="span-12", ident="f-access")}
+    {_tile(limits, title=tr("Sending limits"), name="gauge", span="span-6", ident="f-limits")}
+    {_tile(index, title=tr("Full-text index"), name="database", span="span-6", ident="f-index")}
+    {_tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12", ident="f-rules")}
     {fold(identity, tr("Identity"), "user", "identity", identity_set)}
     {fold(advanced, tr("Advanced"), "sliders-horizontal", "advanced", advanced_set)}
   </div>
-  <div class="form-foot">
-    <div class="actions">
-      <button type="submit" data-busy="{tr('Checking and saving')}">{submit}</button>
-      <button type="button" class="secondary" data-action="test-mailbox">{icon("zap")}{tr("Test connection")}</button>
-      {f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>' if editing else ""}
-      {skip}
-      {_tip(saved_note)}
-    </div>
-  </div>
+  {_form_side([
+      ("f-account", tr("Account")), ("f-servers", tr("Servers")),
+      ("f-access", tr("What the agent may do")), ("f-limits", tr("Sending limits")),
+      ("f-index", tr("Full-text index")), ("f-rules", tr("Rules and filters")),
+      ("identity", tr("Identity")), ("advanced", tr("Advanced")),
+  ], actions)}
 </form>
 """
     return page(body, title=title, email=connection.get("email", ""), current="connectors")
@@ -2243,20 +2256,21 @@ def _dav_form(
                  "get_contact. It cannot add, change or delete a contact.") + "</span></div>",
             title=tr("What the agent may do"), name="shield", span="span-12",
         ))
+    cancel = (f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>'
+              if editing else "")
+    test = "test-calendar" if calendar else "test-contacts"
+    actions = (
+        f'<button type="submit" data-busy="{tr("Checking and saving")}">{submit}</button>'
+        f'<button type="button" class="secondary" data-action="{test}">{icon("zap")}'
+        f'{tr("Test connection")}</button>{cancel}{_tip(saved_note)}'
+    )
     body = f"""
 {_header(title, trail=_to_connector(connection["connection_id"], connection["label"]), name="calendar" if calendar else "book-user")}
 {_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}" class="tiles-form">
+<form method="post" action="{esc(action)}" class="tiles-form side-form">
   {ids}
   <div class="bento">{"".join(tiles)}</div>
-  <div class="form-foot">
-    <div class="actions">
-      <button type="submit" data-busy="{tr('Checking and saving')}">{submit}</button>
-      <button type="button" class="secondary" data-action="test-{'calendar' if calendar else 'contacts'}">{icon("zap")}{tr("Test connection")}</button>
-      {f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>' if editing else ""}
-      {_tip(saved_note)}
-    </div>
-  </div>
+  {_form_side([], actions)}
 </form>
 """
     return page(body, title=title, email=connection.get("email", ""), current="connectors")
@@ -2840,10 +2854,11 @@ def admin_page(
     )
     signup_icon = {"closed": "lock", "invite": "key-round"}.get(signup, "globe")
     signup_tone = _TONES.get(signup_kind, "")
+    # A state in one line: a big centred icon would weigh more than the
+    # retention form beside it.
     signup_tile = _tile(
-        f'<div class="state-card"><span class="orb tone-{signup_tone or "accent"}">'
-        f"{icon(signup_icon)}</span><strong>{esc(signup_label)}</strong>"
-        f"<p>{_env_names(signup_text)}</p></div>",
+        f'<div class="fact-line">{_ico(signup_icon, signup_tone, "sm")}<span>'
+        f"<strong>{esc(signup_label)}</strong> {_env_names(signup_text)}</span></div>",
         title=tr("Sign-up"), name="user-plus",
         span="span-4 xl-span-3" if system else "span-12", ident="signup",
     )
@@ -3733,6 +3748,49 @@ def _ranked(
     return _empty_chart(title, empty, sub) if empty else ""
 
 
+# The buttons of a switched panel: which ranking it shows.
+_SWITCHES = {
+    "by": [("address", N_("Addresses")), ("domain", N_("Domains"))],
+    "p": [("30", N_("30 days")), ("all", N_("All"))],
+}
+
+
+def _switcher(ident: str, title: str, views: list[tuple[dict[str, str], str]], *,
+              bare: bool = False) -> str:
+    """Several rankings of the same people in one panel: a row of buttons picks
+    the one shown, by address or by domain, over 30 days or over all the
+    indexed mail. The stylesheet hides the others, with no script; each keeps
+    its caption for a screen reader. ``bare`` leaves out the panel and the
+    title, for a panel that already has them."""
+    views = [(keys, html) for keys, html in views if html]
+    if not views:
+        return ""
+    groups = []
+    for dim, options in _SWITCHES.items():
+        present = [(key, label) for key, label in options
+                   if any(keys.get(dim) == key for keys, _ in views)]
+        if len(present) < 2:
+            continue
+        items = "".join(
+            f'<label><input type="radio" class="sw-{dim}-{key}" name="{esc(ident)}-{dim}" '
+            f'value="{key}"{" checked" if not number else ""}><span>{esc(tr(label))}</span></label>'
+            for number, (key, label) in enumerate(present)
+        )
+        named = tr("Period") if dim == "p" else title
+        groups.append(f'<div class="choice" role="radiogroup" aria-label="{esc(named)}">{items}</div>')
+    shown = "".join(
+        f'<div class="sw-view {" ".join(f"v-{dim}-{key}" for dim, key in keys.items())}">{html}</div>'
+        for keys, html in views
+    )
+    controls = f'<div class="sw-controls">{"".join(groups)}</div>' if groups else ""
+    if bare:
+        return f'<div class="switcher">{controls}{shown}</div>'
+    return (
+        f'<div class="panel switcher"><div class="sw-head"><h3 class="panel-title">{esc(title)}</h3>'
+        f"{controls}</div>{shown}</div>"
+    )
+
+
 # Attached files by kind, as icons.
 KIND_ICONS = {
     "PDF": "file-text", N_("Images"): "image", N_("Documents"): "file-text",
@@ -3861,14 +3919,13 @@ def mail_blocks(
     senders: Any = None,
     totals: Any = None,
     state: str = "",
-    counted_above: bool = False,
     received: dict[str, Any] | None = None,
     period_form: str = "",
 ) -> list[tuple[str, str, str]]:
     """The statistics of one mailbox or of several, as ``(id, label, html)``.
 
-    ``counted_above``: the page already shows the mail received and sent in
-    30 days in its figures, so the Volume section leaves them out.
+    The mail received, read and answered in 30 days are key figures of the
+    page (:func:`_reading_kpis`), not a line of the Volume section.
 
     ``people`` shows who writes and who is written to: only to the mailbox's
     own user. ``index`` and ``senders`` come from the full-text index, for
@@ -3883,8 +3940,9 @@ def mail_blocks(
     blocks: list[tuple[str, str, str]] = []
     month = tr("Last 30 days")
 
-    # --- volume
-    volume = [_panel(curve, wide=True)]
+    # --- volume: what arrives day by day first, across; then two by two the
+    # mail sent and the hours, the months and the folders; the long curve last.
+    volume = []
     if received is not None:  # another period than the last 30 days, from the index
         volume.append(_panel(period_form + _received_chart(received), wide=True))
     elif recent is None:
@@ -3935,121 +3993,128 @@ def mail_blocks(
             title=tr("Where your mail is"), unit="messages", sub=tr("All indexed mail"),
             empty=tr("No indexed mail."), icons={tr(name): mark for name, mark in ROLE_ICONS.items()},
         )))
-    if recent is not None:
-        got = recent.total_received
-        lead = _strip(
-            "" if counted_above else _fact(_ico("inbox"), _number(got), tr("received, 30 days")),
-            _fact(_pct_level(recent.read, got), _share(recent.read, got), tr("read")) if got else "",
-            _fact(_pct_level(recent.answered, got), _share(recent.answered, got), tr("answered"))
-            if got else "",
-            _fact(_ico("send"), _number(recent.total_sent), tr("sent"))
-            if recent.has_sent and not counted_above else "",
-        )
-    else:
-        lead = ""
-    blocks.append(("volume", tr("Volume"), _block("volume", tr("Volume"), lead + _panels(*volume),
+    # Two by two below the first: a lone panel at the end goes across.
+    halves = len(volume) - 1
+    volume.append(_panel(curve, wide=halves % 2 == 0))
+    blocks.append(("volume", tr("Volume"), _block("volume", tr("Volume"), _panels(*volume),
                                               name="chart-column")))
 
-    # --- who writes, who is written to
+    # --- who writes, who is written to: one panel each, its buttons pick the
+    # addresses or the domains, the last 30 days or all the indexed mail.
     if people:
         few = 6
-        pairs = [
-            _ranked(mailstats.top(recent.senders, few), title=tr("Top senders"), unit="messages",
-                    sub=month, empty=tr("No mail received in 30 days."), faces=True),
-            _ranked(mailstats.top(recent.domains, few), title=tr("Top sender domains"),
+        received_views: list[tuple[dict[str, str], str]] = []
+        if recent is not None:
+            received_views += [
+                ({"by": "address", "p": "30"}, _ranked(
+                    mailstats.top(recent.senders, few), title=tr("Top senders"), unit="messages",
+                    sub=month, empty=tr("No mail received in 30 days."), faces=True)),
+                ({"by": "domain", "p": "30"}, _ranked(
+                    mailstats.top(recent.domains, few), title=tr("Top sender domains"),
                     unit="messages", sub=month, empty=tr("No mail received in 30 days."),
-                    faces=True),
-        ] if recent is not None else []
+                    faces=True)),
+            ]
         if senders and senders[0]:
             by_address, by_domain = senders
-            pairs += [
-                _ranked(mailstats.top(by_address, few), title=tr("Top senders"), unit="messages",
-                        sub=tr("All indexed mail"), empty="", faces=True),
-                _ranked(mailstats.top(by_domain, few), title=tr("Top sender domains"),
-                        unit="messages", sub=tr("All indexed mail"), empty="", faces=True),
+            received_views += [
+                ({"by": "address", "p": "all"}, _ranked(
+                    mailstats.top(by_address, few), title=tr("Top senders"), unit="messages",
+                    sub=tr("All indexed mail"), empty="", faces=True)),
+                ({"by": "domain", "p": "all"}, _ranked(
+                    mailstats.top(by_domain, few), title=tr("Top sender domains"),
+                    unit="messages", sub=tr("All indexed mail"), empty="", faces=True)),
             ]
-        if pairs:
-            blocks.append(("senders", tr("Senders"), _block(
-                "senders", tr("Senders"), _panels(*(_panel(item) for item in pairs)), name="users"
-            )))
-        # The same for the mail sent: the last 30 days, then all of it.
-        # A ranking with nothing in it is left out; when all are, one line says
-        # so instead of a row of empty panels.
-        written = [
-            _ranked(mailstats.top(recent.recipients, few), title=tr("Top recipients"),
-                    unit="messages", sub=month, empty="", faces=True),
-            _ranked(mailstats.top(recent.recipient_domains, few),
+        written: list[tuple[dict[str, str], str]] = []
+        if recent is not None and recent.has_sent:
+            written += [
+                ({"by": "address", "p": "30"}, _ranked(
+                    mailstats.top(recent.recipients, few), title=tr("Top recipients"),
+                    unit="messages", sub=month, empty="", faces=True)),
+                ({"by": "domain", "p": "30"}, _ranked(
+                    mailstats.top(recent.recipient_domains, few),
                     title=tr("Top recipient domains"), unit="messages", sub=month,
-                    empty="", faces=True),
-        ] if recent is not None and recent.has_sent else []
+                    empty="", faces=True)),
+            ]
         sent_anywhere = bool(written) or bool(totals is not None and totals.has_sent)
         if totals is not None and totals.has_sent:
             written += [
-                _ranked(mailstats.top(totals.recipients, few), title=tr("Top recipients"),
-                        unit="messages", sub=tr("All indexed mail"), empty="", faces=True),
-                _ranked(mailstats.top(totals.recipient_domains, few),
-                        title=tr("Top recipient domains"), unit="messages",
-                        sub=tr("All indexed mail"), empty="", faces=True),
+                ({"by": "address", "p": "all"}, _ranked(
+                    mailstats.top(totals.recipients, few), title=tr("Top recipients"),
+                    unit="messages", sub=tr("All indexed mail"), empty="", faces=True)),
+                ({"by": "domain", "p": "all"}, _ranked(
+                    mailstats.top(totals.recipient_domains, few),
+                    title=tr("Top recipient domains"), unit="messages",
+                    sub=tr("All indexed mail"), empty="", faces=True)),
             ]
-        written = [item for item in written if item]
-        if written or sent_anywhere:
-            inner = (_panels(*(_panel(item) for item in written)) if written else
-                     f'<p class="panel-empty">{tr("No sent mail indexed.")}</p>')
-            blocks.append(("recipients", tr("Recipients"), _block(
-                "recipients", tr("Recipients"), inner, name="send",
+        writers = _switcher("senders", tr("Top senders"), received_views)
+        readers = _switcher("recipients", tr("Top recipients"), written)
+        if not readers and sent_anywhere:
+            # Sent mail, but nobody in it the index could name: one line.
+            readers = (f'<div class="panel"><h3 class="panel-title">{tr("Top recipients")}</h3>'
+                       f'<p class="panel-empty">{tr("No sent mail indexed.")}</p></div>')
+        if writers or readers:
+            blocks.append(("people", tr("Senders and recipients"), _block(
+                "people", tr("Senders and recipients"), _panels(writers, readers), name="users",
+                cls="full part-people",
             )))
 
     if totals is not None:
         blocks.append(_spam_block(totals, junk=junk, junk_unseen=junk_unseen, people=people))
-        blocks.append(_files_block(
+        files = _files_block(
             totals.files_in, totals.files_out, sent=totals.has_sent, sub=tr("All indexed mail"),
             received=tr("files received"), empty=tr("No file in the indexed mail."),
             tip=tr("Files counted in {done} of {total} messages so far.",
                    done=num(totals.counted), total=num(totals.messages))
             if totals.counted < totals.messages else "",
-        ))
+        )
+        if files:
+            blocks.append(files)
         return blocks
     if recent is None:
         return blocks
 
-    # --- spam
+    # --- spam: what Junk holds now, then who sends it
     if recent.has_junk:
-        share = recent.spam_share
         lead = _strip(
-            "" if counted_above else
-            _fact(_level(share, pct(share) if share is not None else "-", tone="bad",
-                        size="sm"),
-                  _number(recent.total_spam), tr("spam, 30 days")),
             _fact(_ico("shield-alert", "bad"), _number(junk), tr("in Junk now"))
             if junk is not None else "",
             _fact(_ico("mail", "warn"), _number(junk_unseen), tr("unread in Junk"))
             if junk_unseen is not None else "",
         )
-        tops = _panels(
-            _panel(_ranked(mailstats.top(recent.spam_senders, 6), title=tr("Top spam senders"),
-                           unit="messages", sub=month, empty=tr("No spam in 30 days."),
-                           faces=True)),
-            _panel(_ranked(mailstats.top(recent.spam_domains, 6), title=tr("Top spam domains"),
-                           unit="messages", sub=month, empty=tr("No spam in 30 days."),
-                           faces=True)),
-        ) if people else ""
-        spam = lead + tops
+        tops = _switcher("spam-people", tr("Top spam senders"), [
+            ({"by": "address"}, _ranked(
+                mailstats.top(recent.spam_senders, 6), title=tr("Top spam senders"),
+                unit="messages", sub=month, empty=tr("No spam in 30 days."), faces=True)),
+            ({"by": "domain"}, _ranked(
+                mailstats.top(recent.spam_domains, 6), title=tr("Top spam domains"),
+                unit="messages", sub=month, empty=tr("No spam in 30 days."), faces=True)),
+        ], bare=True) if people else ""
+        spam = _panel(lead + tops)
     else:
         spam = _empty("shield-alert", tr("No Junk folder found."))
     blocks.append(("spam", tr("Spam"), _block("spam", tr("Spam"), spam, name="shield-alert")))
 
-    # --- attachments
-    blocks.append(_files_block(
+    # --- attachments, when there are any
+    files = _files_block(
         recent.files_in, recent.files_out, sent=recent.has_sent, sub=month,
         received=tr("files received, 30 days"), empty=tr("None in 30 days."),
-    ))
+    )
+    if files:
+        blocks.append(files)
     return blocks
 
 
 def _parts(blocks: list[tuple[str, str, str]]) -> str:
-    """The sections of a statistics page: on a big screen two by two, the
-    first (the volume) across."""
-    return f'<div class="parts">{"".join(html for _, _, html in blocks)}</div>'
+    """The sections of a statistics page: from a laptop on two by two, the
+    first (the volume) and the people across; a section left alone at the end
+    goes across too, rather than beside a gap."""
+    shown = [html for _, _, html in blocks]
+    halves = [n for n, html in enumerate(shown)
+              if n and not html.startswith('<section class="part full')]
+    if len(halves) % 2:
+        last = halves[-1]
+        shown[last] = shown[last].replace('<section class="part"', '<section class="part full"', 1)
+    return f'<div class="parts">{"".join(shown)}</div>'
 
 
 def _spam_block(
@@ -4068,23 +4133,26 @@ def _spam_block(
             _fact(_ico("mail", "warn"), _number(junk_unseen), tr("unread in Junk"))
             if junk_unseen is not None else "",
         )
-        tops = _panels(
-            _panel(_ranked(mailstats.top(totals.spam_senders, 6), title=tr("Top spam senders"),
-                           unit="messages", sub=kept, empty=tr("No spam in Junk."),
-                           faces=True)),
-            _panel(_ranked(mailstats.top(totals.spam_domains, 6), title=tr("Top spam domains"),
-                           unit="messages", sub=kept, empty=tr("No spam in Junk."),
-                           faces=True)),
-        ) if people else ""
-        spam = lead + tops
+        tops = _switcher("spam-people", tr("Top spam senders"), [
+            ({"by": "address"}, _ranked(
+                mailstats.top(totals.spam_senders, 6), title=tr("Top spam senders"),
+                unit="messages", sub=kept, empty=tr("No spam in Junk."), faces=True)),
+            ({"by": "domain"}, _ranked(
+                mailstats.top(totals.spam_domains, 6), title=tr("Top spam domains"),
+                unit="messages", sub=kept, empty=tr("No spam in Junk."), faces=True)),
+        ], bare=True) if people else ""
+        spam = _panel(lead + tops)
     return ("spam", tr("Spam"), _block("spam", tr("Spam"), spam, name="shield-alert"))
 
 
 def _files_block(
     files_in: Any, files_out: Any, *, sent: bool, sub: str, received: str, empty: str,
     tip: str = "",
-) -> tuple[str, str, str]:
-    """The files received and sent: how many, how heavy, of which kind."""
+) -> tuple[str, str, str] | None:
+    """The files received and sent: how many, how heavy, of which kind; no
+    section at all when there is none and every message is counted."""
+    if not files_in.files and not (sent and files_out.files) and not tip:
+        return None
     lead = _strip(
         _fact(_ico("paperclip"), _number(files_in.files), received),
         _fact(_ico("hard-drive"), _size(files_in.bytes),
@@ -4178,15 +4246,16 @@ def calendar_panels(stats: Any, *, now: float, people: bool = True) -> str:
     )
     met = _ranked(
         mailstats.top(stats.people, 8), title=tr("People you meet most"), unit="events",
-        sub=tr("All past events"), empty=tr("No event with other people yet."), faces=True,
+        sub=tr("All past events"), empty="", faces=True,
     ) if people else ""
     unreadable = (
         _notice(tr("Could not be read: {names}.", names=", ".join(stats.unreadable)), "warn")
         if stats.unreadable else ""
     )
+    # Nobody met yet: no empty panel, the calendars take the width.
     return unreadable + _panels(
         _panel(per_month, wide=True), _panel(per_week), _panel(heat),
-        _panel(by_calendar), _panel(met),
+        _panel(by_calendar, wide=not met), _panel(met),
     )
 
 
@@ -4264,6 +4333,7 @@ def mailbox_stats_page(
                 tr("{share} spam", share=pct(recent.spam_share))
                 if recent.spam_share is not None else ""
             ), name="inbox") if recent is not None else "",
+            *_reading_kpis(recent),
             # A figure the server does not give is left out, not shown as a gap.
             _kpi(
                 tr("Storage"), _size(count.used_kb * 1024),
