@@ -368,6 +368,8 @@ does for web pages. Each list is turned on per mailbox:
 
 | List | What it holds | Checked against | Licence |
 | ---- | ------------- | --------------- | ------- |
+| [Phishing Army](https://phishing.army/) | Phishing host names from PhishTank, OpenPhish, CERT Polska and others, shared platforms never listed whole (about 150,000) | sender and links | free, under the terms of its sources |
+| [HaGeZi Threat Intelligence Feeds](https://github.com/hagezi/dns-blocklists#tifmedium), medium version | Domains used for phishing, malware and scams (about 260,000) | sender and links | GPL-3.0 |
 | [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | Domains used for phishing, still active (about 390,000) | sender and links | MIT |
 | [OpenPhish](https://openphish.com/) community feed | Phishing links of the last days, updated every 12 hours | sender and links | free for non-commercial use |
 | [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) | Throwaway address services (about 10,000) | sender only | CC0 |
@@ -399,7 +401,7 @@ does for web pages. Each list is turned on per mailbox:
   request). A failed download keeps the last copy in use and says so on the
   page. The lists live in `blocklists/` beside the store (`/data/blocklists`
   in the compose file, or `MAIL_BLOCKLISTS_DIR`), and in memory once a mailbox
-  uses them (about 100 MB for Phishing.Database).
+  uses them (about 100 MB for Phishing.Database; the other lists are smaller).
 - **Limits**: like the rules, the lists see the inbox only, a few moments
   after a message arrives, and a mailbox connected *Read only* cannot use
   them. The lists are written by their projects, not by the gateway: a
