@@ -137,3 +137,19 @@ async def test_the_calls_tab_lists_the_calls_on_that_mailbox_only(
         "/mailboxes/calls", params={"connection_id": work, "account_id": "box_gone"}
     )
     assert "That mailbox is no longer there." in empty.text
+
+
+async def test_the_setup_tab_lists_its_sections(client, connectors):
+    work, first, *_ = connectors
+    page = await client.get("/mailboxes/edit", params={"connection_id": work, "account_id": first})
+    assert 'class="tiles-form section-form" data-sections>' in page.text
+    nav = page.text.split('<nav class="section-nav"', 1)[1].split("</nav>", 1)[0]
+    targets = [part.split('"', 1)[0] for part in nav.split('href="#')[1:]]
+    assert targets[:2] == ["f-account", "f-servers"] and "advanced" in targets
+    # Each section names a heading or a fold of the form, once.
+    form = page.text.split('<div class="section-body">', 1)[1]
+    for target in targets:
+        assert form.count(f'id="{target}"') == 1
+    # Adding a mailbox keeps the whole form on one page.
+    adding = await client.get(f"/connections/{work}")
+    assert 'class="tiles-form side-form">' in adding.text and "data-sections" not in adding.text

@@ -1952,6 +1952,39 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
   .side-form .tile-head h2, .side-form .fold { scroll-margin-top: var(--s6); }
 }
 .copy-row { align-items: center; }
+/* A setup form in sections: the list of its sections, one section shown at
+   a time (the script), the buttons under it. A row of links on a small
+   screen, a column beside the section from 1024 px. */
+.section-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.section-body { min-width: 0; }
+.section-body > .bento { margin: 0; }
+/* Under the tabs, the sections are chips, not a second set of tabs. */
+.section-nav { display: flex; gap: var(--s2); overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+.section-nav a {
+  flex: none; padding: .4rem .9rem; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap;
+  color: var(--ink-2); font-size: var(--t-sm); font-weight: 650; text-decoration: none;
+}
+.section-nav a:hover { color: var(--ink); text-decoration: none; }
+.section-nav a[aria-current] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.section-form .form-foot {
+  margin-top: var(--s4); padding: var(--s4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow);
+}
+.section-form .form-foot .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.js-one .section-body > .bento > * { grid-column: 1 / -1; }
+.js-one .section-body > .bento > :not(.is-shown) { display: none; }
+.js-one .section-body > .bento > .fold > summary { pointer-events: none; }
+.js-one .section-body > .bento > .fold > summary::after { display: none; }
+@media (min-width: 64rem) {
+  .section-form { grid-template-columns: 13rem minmax(0, 1fr); gap: var(--s5); }
+  .section-nav {
+    flex-direction: column; gap: 2px; position: sticky; top: var(--s6); overflow: visible;
+  }
+  .section-nav a {
+    padding: .55rem var(--s3); border: 0; border-radius: var(--r-ctl); white-space: normal; font-size: var(--t-base);
+  }
+  .section-nav a:hover { background: var(--surface-2); }
+}
 
 /* Rules as a form: one card per rule, conditions and actions as rows of
    boxes, the number of the rule in the margin of its card. */
@@ -2914,6 +2947,59 @@ function onPasswordLinkChange() {
 // --- long pages: mark the section on screen in the page index -----------------
 // The current section is the last one whose top has passed the upper third of
 // the window; at the very bottom of the page, the last one.
+// A setup form in sections: one section shown at a time, picked in the list
+// beside it. A field the browser refuses on sending brings its section
+// back. Without scripting every section shows and the list jumps to them.
+function sectionForms() {
+  document.querySelectorAll('form[data-sections]').forEach(function (form) {
+    const nav = form.querySelector('.section-nav');
+    if (!nav) return;
+    const links = Array.from(nav.querySelectorAll('a[href^="#"]'));
+    // Each link names the heading of its tile: show and hide the whole tile.
+    const sections = links.map(function (link) {
+      const mark = document.getElementById(link.getAttribute('href').slice(1));
+      return mark && mark.closest('.section-body > .bento > *');
+    });
+    if (sections.some(function (section) { return !section; })) return;
+    function show(index) {
+      sections.forEach(function (section, k) { section.classList.toggle('is-shown', k === index); });
+      links.forEach(function (link, k) {
+        if (k === index) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
+      });
+      if (sections[index].tagName === 'DETAILS') sections[index].open = true;
+      const bar = links[index].parentElement;
+      if (bar.scrollWidth > bar.clientWidth) {
+        bar.scrollLeft = Math.max(0, links[index].offsetLeft - (bar.clientWidth - links[index].offsetWidth) / 2);
+      }
+    }
+    form.classList.add('js-one');
+    const asked = links.findIndex(function (link) { return link.getAttribute('href') === location.hash; });
+    const refused = sections.findIndex(function (section) { return section.querySelector('[aria-invalid="true"]'); });
+    show(refused >= 0 ? refused : Math.max(0, asked));
+    nav.addEventListener('click', function (event) {
+      const link = event.target.closest('a');
+      if (!link) return;
+      event.preventDefault();
+      show(links.indexOf(link));
+      history.replaceState(null, '', link.getAttribute('href'));
+    });
+    window.addEventListener('hashchange', function () {
+      const index = links.findIndex(function (link) { return link.getAttribute('href') === location.hash; });
+      if (index >= 0) show(index);
+    });
+    // The browser reports every refused field, in order, then goes to the
+    // first: show the section of the first one only.
+    let reported = false;
+    form.addEventListener('invalid', function (event) {
+      if (reported) return;
+      reported = true;
+      window.setTimeout(function () { reported = false; }, 0);
+      const index = sections.findIndex(function (section) { return section.contains(event.target); });
+      if (index >= 0 && !sections[index].classList.contains('is-shown')) show(index);
+    }, true);
+  });
+}
+
 function watchSections() {
   const links = Array.from(document.querySelectorAll('.jump a[href^="#"]'));
   const pairs = links
@@ -3041,6 +3127,7 @@ document.addEventListener('DOMContentLoaded', function () {
   onScopeChange();
   onPasswordLinkChange();
   watchSections();
+  sectionForms();
   // These panels render visible so the form still works without scripting;
   // hide them only once we know scripting is available to bring them back.
   for (const id of ['oauth_fields', 'default_calendar_pick_label', 'default_task_list_pick_label']) {

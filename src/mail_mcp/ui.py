@@ -2056,6 +2056,19 @@ def _form_side(index: list[tuple[str, str]], actions: str) -> str:
             f"{actions}</div></div></div>")
 
 
+def _section_form(index: list[tuple[str, str]], tiles: str, actions: str) -> str:
+    """The inside of a setup form shown one section at a time: the list of
+    its sections, then the sections and the buttons under them. The script
+    shows the section picked in the list and hides the others; without it,
+    every section shows and the list jumps to them. ``index`` is ``(id, title)``."""
+    links = "".join(f'<a href="#{esc(ident)}">{esc(label)}</a>' for ident, label in index)
+    return (
+        f'<nav class="section-nav" aria-label="{tr("Sections")}">{links}</nav>'
+        f'<div class="section-body"><div class="bento">{tiles}</div>'
+        f'<div class="form-foot"><div class="actions">{actions}</div></div></div>'
+    )
+
+
 def mailbox_form_page(
     connection: dict[str, Any],
     error: str = "",
@@ -2265,27 +2278,40 @@ def mailbox_form_page(
         f'<button type="button" class="secondary" data-action="test-mailbox">{icon("zap")}'
         f'{tr("Test connection")}</button>{cancel}{skip}{_tip(saved_note)}'
     )
+    tiles = (
+        _tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account")
+        + _tile(servers, title=tr("Servers"), name="server", span="span-6", ident="f-servers")
+        + _tile(_access_choices(values, connector_sends=connection.get("can_send", True)),
+                title=tr("What the agent may do"), name="shield", span="span-12",
+                ident="f-access")
+        + _tile(limits, title=tr("Sending limits"), name="gauge", span="span-6", ident="f-limits")
+        + _tile(index, title=tr("Full-text index"), name="database", span="span-6",
+                ident="f-index")
+        + _tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12",
+                ident="f-rules")
+        + fold(identity, tr("Identity"), "user", "identity", identity_set)
+        + fold(advanced, tr("Advanced"), "sliders-horizontal", "advanced", advanced_set)
+    )
+    sections = [
+        ("f-account", tr("Account")), ("f-servers", tr("Servers")),
+        ("f-access", tr("What the agent may do")), ("f-limits", tr("Sending limits")),
+        ("f-index", tr("Full-text index")), ("f-rules", tr("Rules and filters")),
+        ("identity", tr("Identity")), ("advanced", tr("Advanced")),
+    ]
+    # Changing a mailbox: one section at a time. Adding one: the whole form,
+    # since every field of it is needed at once.
+    if editing:
+        inside = _section_form(sections, tiles, actions)
+        layout = "tiles-form section-form"
+    else:
+        inside = f'<div class="bento">{tiles}</div>{_form_side(sections, actions)}'
+        layout = "tiles-form side-form"
     body = f"""
 {head}
 {_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}" class="tiles-form side-form">
+<form method="post" action="{esc(action)}" class="{layout}"{" data-sections" if editing else ""}>
   {ids}
-  <div class="bento">
-    {_tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account")}
-    {_tile(servers, title=tr("Servers"), name="server", span="span-6", ident="f-servers")}
-    {_tile(_access_choices(values, connector_sends=connection.get("can_send", True)), title=tr("What the agent may do"), name="shield", span="span-12", ident="f-access")}
-    {_tile(limits, title=tr("Sending limits"), name="gauge", span="span-6", ident="f-limits")}
-    {_tile(index, title=tr("Full-text index"), name="database", span="span-6", ident="f-index")}
-    {_tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12", ident="f-rules")}
-    {fold(identity, tr("Identity"), "user", "identity", identity_set)}
-    {fold(advanced, tr("Advanced"), "sliders-horizontal", "advanced", advanced_set)}
-  </div>
-  {_form_side([
-      ("f-account", tr("Account")), ("f-servers", tr("Servers")),
-      ("f-access", tr("What the agent may do")), ("f-limits", tr("Sending limits")),
-      ("f-index", tr("Full-text index")), ("f-rules", tr("Rules and filters")),
-      ("identity", tr("Identity")), ("advanced", tr("Advanced")),
-  ], actions)}
+  {inside}
 </form>
 """
     if not wizard:
@@ -2399,14 +2425,15 @@ def _dav_form(
     <label class="field" for="username">{_named(tr("Username"), tr("Defaults to the address."))}<input id="username" name="username" autocomplete="off"
       value="{_value(values, 'username')}"></label>"""
     tiles = [
-        _tile(account, title=tr("Account"), name="at-sign", span="span-6"),
+        _tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account"),
     ]
     if calendar:
         server += f"""
     <label class="field" for="timezone">{_named(tr("Timezone"), tr("How times written without an offset are read. Use your own, e.g. Europe/Paris or America/Chicago."))}
       <input id="timezone" name="timezone" required placeholder="Europe/Paris"
       value="{_value(values, 'timezone')}"></label>"""
-        tiles.append(_tile(server, title=tr("Server"), name="server", span="span-6"))
+        tiles.append(_tile(server, title=tr("Server"), name="server", span="span-6",
+                           ident="f-server"))
         defaults = f"""
     <div class="grid">
       <label class="field" for="default_calendar">{_named(tr("Default calendar"), tr("Optional; the first one is used otherwise."))}
@@ -2440,16 +2467,23 @@ def _dav_form(
                       line_id="index_semantic_label", inactive=not _checked(values, "index"))
         )
         tiles += [
-            _tile(defaults, title=tr("Defaults"), name="calendar-days", span="span-6"),
-            _tile(rights + index, title=tr("What the agent may do"), name="shield", span="span-6"),
+            _tile(defaults, title=tr("Defaults"), name="calendar-days", span="span-6",
+                  ident="f-defaults"),
+            _tile(rights + index, title=tr("What the agent may do"), name="shield", span="span-6",
+                  ident="f-access"),
         ]
+        sections = [("f-account", tr("Account")), ("f-server", tr("Server")),
+                    ("f-defaults", tr("Defaults")), ("f-access", tr("What the agent may do"))]
     else:
-        tiles.append(_tile(server, title=tr("Server"), name="server", span="span-6"))
+        tiles.append(_tile(server, title=tr("Server"), name="server", span="span-6",
+                           ident="f-server"))
+        sections = [("f-account", tr("Account")), ("f-server", tr("Server")),
+                    ("f-access", tr("What the agent may do"))]
         tiles.append(_tile(
             f'<div class="fact-line">{_ico("eye", "good", "sm")}<span><strong>{tr("Read only.")}</strong> '
             + tr("The agent finds people and reads their cards with search_contacts and "
                  "get_contact. It cannot add, change or delete a contact.") + "</span></div>",
-            title=tr("What the agent may do"), name="shield", span="span-12",
+            title=tr("What the agent may do"), name="shield", span="span-12", ident="f-access",
         ))
     cid = connection["connection_id"]
     cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
@@ -2471,13 +2505,18 @@ def _dav_form(
         )
     else:
         head = _object_head(cid, connection["label"], title)
+    if editing:
+        inside = _section_form(sections, "".join(tiles), actions)
+        layout = "tiles-form section-form"
+    else:
+        inside = f'<div class="bento">{"".join(tiles)}</div>{_form_side([], actions)}'
+        layout = "tiles-form side-form"
     body = f"""
 {head}
 {_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}" class="tiles-form side-form">
+<form method="post" action="{esc(action)}" class="{layout}"{" data-sections" if editing else ""}>
   {ids}
-  <div class="bento">{"".join(tiles)}</div>
-  {_form_side([], actions)}
+  {inside}
 </form>
 """
     return page(_workspace(body, editing or cid), title=title, email=connection.get("email", ""),
