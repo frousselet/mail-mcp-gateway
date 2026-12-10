@@ -8,7 +8,7 @@ READ_ONLY = {
     "list_accounts", "check_account", "list_folders", "folder_status",
     "list_messages", "search_messages", "search_fulltext", "search_spam",
     "search_trash", "get_message", "search_contacts", "get_contact",
-    "get_thread", "get_attachment", "list_calendars", "list_events",
+    "get_thread", "get_attachment", "get_raw_message", "list_calendars", "list_events",
     "search_events", "get_event", "find_free_time", "list_filters", "get_filter",
     "list_subscriptions", "get_rules", "list_tasks", "get_task", "search_semantic",
     "search_calendars",
@@ -23,7 +23,7 @@ DESTRUCTIVE = {
 
 async def test_every_tool_says_what_it_can_do():
     tools = {tool.name: tool for tool in await server.mcp.list_tools()}
-    assert len(tools) == 51
+    assert len(tools) == 52
     for name, tool in tools.items():
         hints = tool.annotations
         assert hints is not None, name

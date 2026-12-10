@@ -41,6 +41,7 @@ them.
 | `get_message`      | Read one message in full, with its attachment list              |
 | `get_thread`       | The other messages of a conversation, here and in Sent          |
 | `get_attachment`   | Download one attachment (text inline, anything else base64, up to `MAIL_ATTACHMENT_MAX_BYTES`, 10 MB by default) |
+| `get_raw_message`  | Download one message whole, as a .eml file (`message/rfc822`), without marking it read; same ceiling as attachments |
 
 ### Writing
 
@@ -892,7 +893,7 @@ as a plain form.
 | Timestamps                                            | Passwords, tokens, client secrets   |
 
 A response is what the agent read: a message it opened, or the preview of a
-message it was about to send, is in it, up to the first 4,000 characters. For `get_attachment`, only the first line is kept
+message it was about to send, is in it, up to the first 4,000 characters. For `get_attachment` and `get_raw_message`, only the first line is kept
 (name, type and size), never the file. A picture or an embedded file in a
 response is named with its type and size, never copied.
 
