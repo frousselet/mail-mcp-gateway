@@ -416,6 +416,14 @@
  "Call": "कॉल",
  "Close": "बंद करें",
  "Calls": "कॉल",
+ "Contents": "सामग्री",
+ "None of its mailboxes sends, whatever its own setting.": "इसका कोई भी मेलबॉक्स नहीं भेजता, चाहे उसकी अपनी सेटिंग कुछ भी हो।",
+ "Setup": "सेटिंग",
+ "Summary": "सारांश",
+ "Calls, last {count} day": {
+  "one": "कॉल, पिछला {count} दिन",
+  "other": "कॉल, पिछले {count} दिन"
+ },
  "Kept for {period}": "{period} तक रखी जाती हैं",
  "Every call kept": "हर कॉल रखी जाती है",
  ", since {date}": ", {date} से",

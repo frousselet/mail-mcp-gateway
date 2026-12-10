@@ -416,6 +416,14 @@
  "Call": "Chiamata",
  "Close": "Chiudi",
  "Calls": "Chiamate",
+ "Contents": "Contenuto",
+ "None of its mailboxes sends, whatever its own setting.": "Nessuna delle sue caselle invia, qualunque sia la sua impostazione.",
+ "Setup": "Impostazioni",
+ "Summary": "Riepilogo",
+ "Calls, last {count} day": {
+  "one": "Chiamate, ultimo {count} giorno",
+  "other": "Chiamate, ultimi {count} giorni"
+ },
  "Kept for {period}": "Conservate per {period}",
  "Every call kept": "Ogni chiamata conservata",
  ", since {date}": ", dal {date}",

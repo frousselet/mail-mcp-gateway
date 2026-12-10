@@ -398,6 +398,13 @@
  "Call": "调用",
  "Close": "关闭",
  "Calls": "调用",
+ "Contents": "内容",
+ "None of its mailboxes sends, whatever its own setting.": "无论各邮箱自身如何设置，它的邮箱都不会发送邮件。",
+ "Setup": "设置",
+ "Summary": "概要",
+ "Calls, last {count} day": {
+  "other": "调用，最近 {count} 天"
+ },
  "Kept for {period}": "保留 {period}",
  "Every call kept": "保留所有调用",
  ", since {date}": "，自 {date} 起",

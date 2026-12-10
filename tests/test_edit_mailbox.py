@@ -52,7 +52,12 @@ def _edit_form(imap_server, connection_id, account_id, **changes) -> dict[str, s
 async def test_the_connectors_page_offers_to_edit_each_mailbox(client, imap_server):
     connection_id, account_id = await _attached(client, imap_server)
     page = await client.get("/connectors")
-    assert f"/mailboxes/edit?connection_id={connection_id}&amp;account_id={account_id}" in page.text
+    query = f"connection_id={connection_id}&amp;account_id={account_id}"
+    assert f'<a class="row-title" href="/mailboxes/stats?{query}">' in page.text
+    edit = await client.get(
+        "/mailboxes/edit", params={"connection_id": connection_id, "account_id": account_id}
+    )
+    assert f'<a href="/mailboxes/edit?{query}" aria-current="page">Setup</a>' in edit.text
 
 
 async def test_the_edit_form_starts_from_the_current_settings_without_the_password(
@@ -86,7 +91,7 @@ async def test_settings_change_and_an_empty_password_keeps_the_stored_one(
     )
 
     assert response.status_code == 303, response.text
-    assert response.headers["location"] == "/connectors?notice=mailbox_updated"
+    assert response.headers["location"] == f"/connectors/{connection_id}?notice=mailbox_updated"
     after = server.STORE.get_connection(connection_id)
     box = after.accounts[0]
     assert (box.account_id, box.from_name, box.read_only) == (account_id, "Ada L.", True)

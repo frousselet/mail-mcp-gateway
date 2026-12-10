@@ -416,6 +416,14 @@
  "Call": "Appel",
  "Close": "Fermer",
  "Calls": "Appels",
+ "Contents": "Contenu",
+ "None of its mailboxes sends, whatever its own setting.": "Aucune de ses boîtes n'envoie, quel que soit son réglage.",
+ "Setup": "Réglages",
+ "Summary": "Aperçu",
+ "Calls, last {count} day": {
+  "one": "Appels, {count} dernier jour",
+  "other": "Appels, {count} derniers jours"
+ },
  "Kept for {period}": "Conservés {period}",
  "Every call kept": "Tous les appels conservés",
  ", since {date}": ", depuis le {date}",

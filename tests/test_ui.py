@@ -610,10 +610,9 @@ def test_attachments_are_greyed_out_until_the_mailbox_is_indexed():
 
 def test_deep_pages_show_the_way_back_up():
     form = ui.mailbox_form_page(_connection())
-    assert '<nav class="crumbs" aria-label="Breadcrumb">' in form
-    assert '<a href="/connectors">Connectors</a>' in form
-    assert '<a href="/connectors#c-con_1">Work</a>' in form
-    assert '<li aria-current="page">Add a mailbox</li>' in form
+    assert '<a class="ws-up" href="/connectors/con_1">' in form
+    assert "<span>Work</span></a>" in form
+    assert "<h1>Add a mailbox</h1>" in form
 
     rename = ui.rename_connector_page(_connection(label="<b>x</b>"))
     assert "<h1>Rename &lt;b&gt;x&lt;/b&gt;</h1>" in rename

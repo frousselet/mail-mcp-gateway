@@ -62,7 +62,7 @@ async def test_an_indexed_mailbox_is_read_in_the_background_and_shown(client, im
     assert box.index is True
 
     await _indexed(box.account_id, 3)
-    page = await client.get("/connectors")
+    page = await client.get(f"/connectors/{connection_id}")
     assert "Full-text index: 3 messages" in page.text
     hits, _ = server.INDEX.search("jeudi", [box.account_id])
     assert [hit.uid for hit in hits] == [2]
@@ -95,7 +95,7 @@ async def test_the_mailbox_line_says_what_its_files_and_ocr_gave(client, imap_se
     assert response.status_code == 303, response.text
     box = server.STORE.get_connection(connection_id).accounts[0]
     await _indexed(box.account_id, 3)
-    page = await client.get("/connectors")
+    page = await client.get(f"/connectors/{connection_id}")
     assert ("Attached files: 0 read, 0 failed; OCR: 0 pictures and scans with text, "
             "0 without, 0 failed.") in page.text
     await server.STORE.delete_connection(connection_id)
@@ -120,7 +120,7 @@ async def test_unticking_the_box_deletes_the_index(client, imap_server):
             break
         await asyncio.sleep(0.05)
     assert server.INDEX.status(box.account_id) is None
-    page = await client.get("/connectors")
+    page = await client.get(f"/connectors/{connection_id}")
     assert "Full-text index" not in page.text
     await server.STORE.delete_connection(connection_id)
 
@@ -145,7 +145,7 @@ async def test_search_by_meaning_is_ticked_computed_and_shown(monkeypatch, clien
             break
         await asyncio.sleep(0.05)
     assert server.INDEX.vector_status(box.account_id) == (3, 3)
-    page = await client.get("/connectors")
+    page = await client.get(f"/connectors/{connection_id}")
     assert "Search by meaning: all 3 messages." in page.text
 
     # The Overview groups the mail by theme in the background, then says why

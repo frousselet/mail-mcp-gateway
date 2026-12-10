@@ -1010,6 +1010,86 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 @media (min-width: 100rem) {
   .recent-rows > li:nth-child(n+7) { display: flex; }
 }
+/* Connectors: the tree of the connectors and what each holds, beside what
+   is open. On a small screen one pane at a time: the tree alone on the page
+   of the connectors, what is open alone elsewhere, with a link back up. */
+.ws { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.ws-main { min-width: 0; }
+.tree {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card);
+  padding: var(--s3); box-shadow: var(--shadow); min-width: 0;
+}
+.tree-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2) var(--s3); }
+.tree-head h2 { margin: 0; font-size: var(--t-md); }
+.tree ul { list-style: none; margin: 0; padding: 0; }
+.tree-group + .tree-group { margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line); }
+.tree-node {
+  display: flex; align-items: center; gap: var(--s2); padding: .4rem var(--s2); border-radius: var(--r-ctl);
+  color: var(--ink); font-weight: 700; text-decoration: none; min-width: 0;
+}
+.tree-node:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; }
+.tree-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-node .avatar { flex: none; }
+.tree-node.child { padding-inline-start: 1.1rem; font-weight: 600; font-size: var(--t-sm); color: var(--ink-2); }
+.tree-node.child .ico { width: 1.5rem; height: 1.5rem; flex: none; }
+.tree-node.child > .i { display: none; flex: none; color: var(--ink-3); }
+.tree-node[aria-current] { background: var(--accent-soft); color: var(--accent); }
+.ws-up {
+  display: inline-flex; align-items: center; gap: var(--s1); margin: 0 0 var(--s1);
+  font-size: var(--t-sm); font-weight: 650; color: var(--ink-3); text-decoration: none;
+}
+.ws-up:hover { color: var(--accent); text-decoration: none; }
+.ws-up .i { width: 1rem; height: 1rem; }
+.ws-main > .page-head { margin-bottom: var(--s3); }
+.ws-main > .page-head h1 { overflow-wrap: anywhere; min-width: 0; }
+.ws-main > .page-chips { margin: 0 0 var(--s4); }
+.obj-tabs { display: flex; width: fit-content; margin: 0 0 var(--s5); }
+.obj-head { flex-wrap: nowrap; align-items: flex-start; }
+.obj-head > .pop { margin-top: .35rem; }
+/* The calls of one mailbox: its address and its connector go without saying. */
+.obj-calls .call-account, .obj-calls .call-connector { display: none !important; }
+@media (min-width: 64.01rem) {
+  .obj-calls .call-end { grid-template-columns: 5.5rem 4.5rem .55rem; }
+}
+.ws-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.ws-cols > .tile { margin: 0; }
+.ws-side { display: flex; flex-direction: column; gap: var(--s5); min-width: 0; }
+.ws-side > .tile { margin: 0; }
+.big-spark svg { width: 100%; height: auto; max-height: 7rem; display: block; margin: 0 auto; }
+.held-rows > li { position: relative; }
+.held-rows .row-title::after { content: ""; position: absolute; inset: 0; }
+.held-rows .minis .mini, .held-rows .badge { position: relative; }
+.held-rows > li:hover .row-title { color: var(--accent); }
+.held-rows .row-end { color: var(--ink-3); }
+.send-off form { margin-top: var(--s3); }
+.sub-title { font-size: var(--t-md); margin: 0 0 var(--s3); }
+@media (min-width: 37.5rem) {
+  .ws-main .figures { grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); }
+}
+@media (max-width: 63.99rem) {
+  .ws > .tree { display: none; }
+  .ws-index > .tree { display: block; }
+  .ws-index > .ws-main { display: none; }
+  .ws-index .tree-head h2 { font-size: var(--t-xl); }
+  .tree-node.child { padding-block: .7rem; font-size: var(--t-base); }
+  .tree-node.child > .i { display: block; }
+  .ws-up { color: var(--accent); font-size: var(--t-base); }
+}
+@media (max-width: 37.49rem) {
+  .ws-main > .obj-head h1 { font-size: var(--t-xl); }
+  .obj-tabs { width: 100%; }
+  .obj-tabs a { flex: 1 0 auto; justify-content: center; }
+}
+@media (min-width: 64rem) {
+  .ws { grid-template-columns: 16rem minmax(0, 1fr); }
+  .ws > .tree { order: -1; }
+  .tree { position: sticky; top: var(--s6); max-height: calc(100vh - 2 * var(--s6)); overflow-y: auto; }
+  .ws-up > .i, .ws-up-list { display: none; }
+}
+@media (min-width: 75rem) {
+  .ws { grid-template-columns: 18rem minmax(0, 1fr); }
+  .ws-cols { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
 a.stat-link { color: inherit; text-decoration: none; }
 a.stat-link:hover { border-color: var(--line-2); }
 .stat-link .stat-foot span { color: var(--ink-3); font-weight: 600; }

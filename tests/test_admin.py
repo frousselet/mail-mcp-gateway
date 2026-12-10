@@ -868,7 +868,8 @@ async def test_each_user_sees_the_page_of_their_own_mailboxes(
 
     listed = await client.get("/connectors")
     link = f"/mailboxes/stats?connection_id={bobs_connector}&amp;account_id={bobs_box}"
-    assert f'href="{link}" title="Statistics">' in listed.text
+    assert f'<a class="row-title" href="{link}">' in listed.text
+    assert f'<a class="tree-node child" href="{link}">' in listed.text
 
     page = await client.get(
         "/mailboxes/stats", params={"connection_id": bobs_connector, "account_id": bobs_box}
@@ -883,10 +884,12 @@ async def test_each_user_sees_the_page_of_their_own_mailboxes(
     assert 'href="/connectors" aria-current="page"' in page.text
     assert "Index this mailbox in its settings" in page.text
     assert "/admin" not in page.text  # no way into the admin pages from here
-    # The way back to its connector, and to its settings.
-    assert f'<a href="/connectors#c-{bobs_connector}">' in page.text
-    assert (f'href="/mailboxes/edit?connection_id={bobs_connector}&amp;account_id={bobs_box}">'
-            in page.text and "Edit settings</a>" in page.text)
+    # The way back to its connector, and its tabs.
+    assert f'<a class="ws-up" href="/connectors/{bobs_connector}">' in page.text
+    query = f"connection_id={bobs_connector}&amp;account_id={bobs_box}"
+    assert f'<a href="/mailboxes/stats?{query}" aria-current="page">Summary</a>' in page.text
+    for path, tab in (("filters", "Filters"), ("edit", "Setup"), ("calls", "Calls")):
+        assert f'<a href="/mailboxes/{path}?{query}">{tab}</a>' in page.text
 
     # Somebody else's mailbox: not shown, whatever the ids.
     for connection_id, account_id in ((owners_connector, owners_box),
@@ -995,7 +998,7 @@ async def test_your_calendar_page(client, gateway, calendars):
     listed = await client.get("/connectors")
     link = (f"/calendars/stats?connection_id={connection.connection_id}"
             f"&amp;calendar_id={calendar_id}")
-    assert f'href="{link}" title="Statistics">' in listed.text
+    assert f'<a class="row-title" href="{link}">' in listed.text
 
     params = {"connection_id": connection.connection_id, "calendar_id": calendar_id}
     first = await client.get("/calendars/stats", params=params)
@@ -1006,9 +1009,12 @@ async def test_your_calendar_page(client, gateway, calendars):
     assert "Events per month" in page.text and "Hours booked per week" in page.text
     assert "Invitations to answer" in page.text
     assert "Europe/Paris" in page.text
-    assert f'<a href="/connectors#c-{connection.connection_id}">Cal</a>' in page.text
-    assert (f'href="/calendars/edit?connection_id={connection.connection_id}'
-            f'&amp;calendar_id={calendar_id}">') in page.text and "Edit settings</a>" in page.text
+    assert (f'<a class="ws-up" href="/connectors/{connection.connection_id}"><span>Cal</span></a>'
+            in _bare(page.text))
+    assert (f'<a href="/calendars/edit?connection_id={connection.connection_id}'
+            f'&amp;calendar_id={calendar_id}">Setup</a>') in page.text
+    tree = f'href="/calendars/stats?connection_id={connection.connection_id}&amp;calendar_id={calendar_id}"'
+    assert f'<a class="tree-node child" {tree} aria-current="page">' in page.text
 
     gateway.signed_in["uid"] = gateway.bob  # somebody else's calendar: not shown
     other = await client.get("/calendars/stats", params=params)

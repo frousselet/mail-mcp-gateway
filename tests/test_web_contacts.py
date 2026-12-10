@@ -58,7 +58,7 @@ async def _attached(client, carddav_server) -> tuple[str, str]:
         f"/connections/{connection_id}/contacts", data=_form(carddav_server)
     )
     assert response.status_code == 303, response.text
-    assert response.headers["location"] == "/connectors?notice=contacts_added"
+    assert response.headers["location"] == f"/connectors/{connection_id}?notice=contacts_added"
     book = server.STORE.get_connection(connection_id).address_books[0]
     return connection_id, book.account_id
 
@@ -70,10 +70,10 @@ async def test_the_form_is_reachable_and_the_card_lists_the_book(client, carddav
     assert "Add an address book" in page.text
     assert "sync.infomaniak.com" in page.text
     connection_id, book_id = await _attached(client, carddav_server)
-    page = await client.get("/connectors")
+    page = await client.get(f"/connectors/{connection_id}")
     assert "Add an address book" in page.text
-    assert f"/contacts/edit?connection_id={connection_id}&amp;contacts_id={book_id}" in page.text
-    assert f'<span class="row-title">{carddav_server.username}</span>' in page.text
+    edit = f"/contacts/edit?connection_id={connection_id}&amp;contacts_id={book_id}"
+    assert f'<a class="row-title" href="{edit}">{carddav_server.username}</a>' in page.text
     assert carddav_server.password not in page.text
 
 
@@ -140,7 +140,7 @@ async def test_edit_keeps_the_password_and_remove_asks_first(client, carddav_ser
         "/contacts/delete",
         data={"connection_id": connection_id, "contacts_id": book_id, "confirm": "yes"},
     )
-    assert response.headers["location"] == "/connectors?notice=contacts_removed"
+    assert response.headers["location"] == f"/connectors/{connection_id}?notice=contacts_removed"
     assert server.STORE.get_connection(connection_id).address_books == []
 
 
