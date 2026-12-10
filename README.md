@@ -345,27 +345,33 @@ the messages the rules would act on), or the agent writes them with `set_rules`.
 
 The Filters page shows the rules in the gateway, and a server script opened
 with **Edit**, as a form rather than as Sieve: one card per rule, with its
-name, its conditions (all of them, or any of them), its actions, and whether
-the rules below still run on the message. A condition reads the sender, the
-recipients (To, Cc or either), the subject, the mailing list (`List-Id`),
-another header by its name, or the size; it compares with *contains*, *is*,
-*starts with*, *ends with*, *matches* (with `*` and `?`), their opposites,
-*has the domain* on an address, *is present* or *is absent* on a header,
-*is over* or *is under* on the size. On the sender and the recipients,
-*contains* and *matches* read the name and the address; the other
-comparisons read the address alone. An action moves or copies the message
-to a folder (the mailbox's folders are offered), marks it read, flags it,
-adds a tag or keeps it in the inbox. Buttons add, remove and move rules,
-conditions and actions; they need scripting in the browser, and without it
-**Edit as Sieve text** still works.
+name, the comment above it, its conditions (all of them, any of them, or
+every message), its actions, whether the rules below still run on the
+message, and its *Else if* and *Otherwise* branches. A condition reads the
+sender, the recipients (To, Cc or either), the subject, the mailing list
+(`List-Id`), other headers by their names (separated by commas), or the
+size; it compares with *contains*, *is*, *starts with*, *ends with*,
+*matches* (with `*` and `?`), their opposites, *has the domain* on an
+address, *is present* or *is absent* on a header, *is over* or *is under* on
+the size. A condition can hold several values, one box each: one of them is
+enough. On the sender and the recipients, *contains* and *matches* read the
+name and the address; the other comparisons read the address alone. An
+action moves or copies the message to a folder (the mailbox's folders are
+offered), marks it read, flags it, adds a tag or keeps it in the inbox.
+Buttons add, remove and move rules, branches, conditions, values and
+actions; they need scripting in the browser, and without it **Edit as Sieve
+text** still works.
 
 The form writes ordinary Sieve, readable by any other client, and reads back
-any script: a rule becomes a card only if writing it again gives the same
-tests and actions, so opening a script and saving it never changes what it
-does. What the form cannot show (`elsif`, lists of values, `vacation`,
-`redirect`, nested blocks...) stays as Sieve text, in its place among the
-cards, and can still be changed there. Comments are kept; a rule's name is
-written as Roundcube writes it, `# rule:[Name]`, so both read the same names.
+any script, every command a card: an `if` with its `elsif` and `else`, or
+commands that run on every message. A test or a command the form does not
+know (`vacation`, `redirect`, a nested `if`, `:comparator`...) stays as Sieve
+text, in its place in its card, and can still be changed there; *Sieve test*
+and *Sieve command* add new ones. A card is shown only if writing it again
+gives the same tests and actions, so opening a script and saving it never
+changes what it does; one that would not stays whole as Sieve text. Comments
+are kept (those inside a rule move above it); a rule's name is written as
+Roundcube writes it, `# rule:[Name]`, so both read the same names.
 **Edit as Sieve text** and **Open in the form** switch between the two.
 
 ### Blocklists

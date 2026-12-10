@@ -1627,7 +1627,7 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
 .rule-rows { list-style: none; margin: var(--s2) 0 0; padding: 0; display: grid; gap: var(--s2); }
 .rule-rows > li { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: 0; }
 .rule-rows select, .rule-rows input { width: auto; margin: 0; flex: 0 1 auto; min-width: 0; }
-.rule-rows .cond-value, .rule-rows .act-value { flex: 1 1 12rem; }
+.rule-rows .act-value { flex: 1 1 12rem; }
 .rule-rows .cond-header { flex: 0 1 11rem; }
 .rule-rows [hidden] { display: none; }
 .rule-rows > li > .icon-btn { margin-inline-start: auto; }
@@ -1636,6 +1636,29 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
 .rule-add .i { width: 1rem; height: 1rem; }
 .rule-card .check { margin-top: var(--s4); font-size: var(--t-sm); }
 .rule-raw textarea { margin-top: var(--s2); min-height: 0; }
+.rule-sheet [hidden] { display: none !important; }
+/* The comment above a rule, under its name. */
+.rule-comment { margin: var(--s2) 0 0; min-height: 0; font-size: var(--t-sm); color: var(--ink-2); }
+/* Branches of a rule: else if and otherwise, each under a dashed line. */
+.rule-branch + .rule-branch { margin-top: var(--s4); padding-top: var(--s1); border-top: 1px dashed var(--line); }
+.rule-part > .icon-btn { margin-inline-start: auto; }
+.rule-more { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin-top: var(--s3); }
+.rule-more .rule-add { margin-top: 0; }
+.rule-card:has(> .rule-branches > [data-kind="else"]) [data-add="else"] { display: none; }
+/* Values of a condition: one is enough. Several go one to a line, "or"
+   in the margin before each but the first. */
+.rule-rows .cond-values { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; flex: 1 1 14rem; min-width: 0; }
+.rule-rows .cond-v { display: flex; gap: 2px; align-items: center; flex: 1 1 10rem; min-width: 0; }
+.rule-rows .cond-v .cond-value { flex: 1 1 auto; min-width: 0; }
+.rule-rows .cond-v:only-of-type > .icon-btn { display: none; }
+.rule-rows > li:has(.cond-v + .cond-v) { align-items: flex-start; }
+.rule-rows .cond-values:has(> .cond-v + .cond-v) > .cond-v { flex-basis: 100%; }
+.rule-rows .cond-values:has(> .cond-v + .cond-v) > .cond-v::before { content: ""; flex: 0 0 1.75rem; font-size: var(--t-xs); color: var(--ink-2); }
+.rule-rows .cond-values:has(> .cond-v + .cond-v) > .cond-v + .cond-v::before { content: attr(data-or); }
+.rule-rows .cond-values:has(> .cond-v + .cond-v) > [data-add="value"] { margin-inline-start: 1.75rem; }
+/* Sieve the form does not know, as written, in its place. */
+.rule-rows .cond-sieve, .rule-rows .act-sieve { flex: 1 1 18rem; margin: 0; min-height: 0; font-size: var(--t-sm); field-sizing: content; }
+.rule-comment { field-sizing: content; }
 .rule-raw .hint { margin: var(--s2) 0 0; font-size: var(--t-xs); }
 .rule-empty { margin: 0 0 var(--s3); }
 .rule-list:has(> li) + .rule-empty { display: none; }
@@ -1649,7 +1672,8 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
   [dir="rtl"] .rule-card { padding: var(--s3); }
   .rule-card::before { position: static; margin-bottom: var(--s2); }
   /* A box to a line; the button that removes the row follows the last one. */
-  .rule-rows > li > select, .rule-rows > li > input { flex: 1 1 calc(100% - 2.75rem); }
+  .rule-rows > li > select, .rule-rows > li > input, .rule-rows > li > .cond-values,
+  .rule-rows > li > textarea { flex: 1 1 calc(100% - 2.75rem); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2222,8 +2246,9 @@ function periodBar() {
 }
 
 // Rules as a form (the Filters page): add, remove and move rules, their
-// conditions and actions; offer only the comparisons a field takes, and the
-// boxes it needs. New parts take ids no other part has.
+// branches (else if, otherwise), conditions, values and actions; offer only
+// the comparisons a field takes, and the boxes it needs. New parts take ids
+// no other part has.
 function ruleSheets() {
   let made = 0;
   const fresh = (letter) => letter + Date.now().toString(36) + (made++).toString(36);
@@ -2238,6 +2263,7 @@ function ruleSheets() {
   function syncCond(row) {
     const field = row.querySelector('[data-field]').value;
     const op = row.querySelector('[data-op]');
+    const sieve = field === 'sieve';
     let first = null;
     for (const option of op.options) {
       const fits = (option.dataset.fields || '').split(' ').includes(field);
@@ -2245,16 +2271,30 @@ function ruleSheets() {
       option.disabled = !fits;
       if (fits && !first) first = option;
     }
-    if (op.selectedOptions.length === 0 || op.selectedOptions[0].disabled) op.value = first.value;
+    if (first && (op.selectedOptions.length === 0 || op.selectedOptions[0].disabled)) op.value = first.value;
+    op.hidden = sieve;
     for (const node of row.querySelectorAll('[data-show]')) node.hidden = node.dataset.show !== field;
-    const value = row.querySelector('.cond-value');
-    value.hidden = op.value.endsWith('exists');
-    value.inputMode = field === 'size' ? 'numeric' : 'text';
+    const values = row.querySelector('[data-values]');
+    values.hidden = sieve || op.value.endsWith('exists');
+    values.querySelector('[data-add="value"]').hidden = field === 'size';
+    for (const input of values.querySelectorAll('.cond-value')) {
+      input.inputMode = field === 'size' ? 'numeric' : 'text';
+    }
+    fit(row.querySelector('.cond-sieve'));
+  }
+  // A box of Sieve or a comment as tall as its text, where the browser does
+  // not size it by itself (field-sizing).
+  function fit(area) {
+    if (area.hidden || CSS.supports('field-sizing', 'content')) return;
+    area.style.height = 'auto';
+    area.style.height = (area.scrollHeight + area.offsetHeight - area.clientHeight) + 'px';
   }
   function syncAct(row) {
     const kind = row.querySelector('[data-kind]').value;
     const value = row.querySelector('.act-value');
     value.hidden = !['move', 'copy', 'tag'].includes(kind);
+    row.querySelector('.act-sieve').hidden = kind !== 'sieve';
+    fit(row.querySelector('.act-sieve'));
     if (kind === 'tag') {
       value.removeAttribute('list');
       value.placeholder = value.dataset.tag;
@@ -2263,16 +2303,44 @@ function ruleSheets() {
       value.placeholder = value.dataset.folder;
     }
   }
+  // "For every message" needs no condition: the conditions hide.
+  function syncMatch(select) {
+    const branch = select.closest('[data-branch]');
+    const always = select.value === 'always';
+    branch.querySelector(':scope > [data-rows="cond"]').hidden = always;
+    branch.querySelector(':scope > [data-add="cond"]').hidden = always;
+    return always;
+  }
   function sync(root) {
     for (const row of root.querySelectorAll('[data-cond]')) syncCond(row);
     for (const row of root.querySelectorAll('[data-act]')) syncAct(row);
+    for (const select of root.querySelectorAll('[data-match]')) syncMatch(select);
+    for (const area of root.querySelectorAll('.rule-comment')) fit(area);
   }
   for (const sheet of document.querySelectorAll('[data-rule-sheet]')) {
     const list = sheet.querySelector('[data-items]');
+    function addRow(branch, kind) {
+      const ids = {__I__: branch.dataset.key};
+      ids[kind === 'cond' ? '__C__' : '__A__'] = fresh(kind === 'cond' ? 'c' : 'a');
+      const row = build(sheet, kind, ids);
+      branch.querySelector(':scope > [data-rows="' + kind + '"]').append(row);
+      sync(row);
+      return row;
+    }
     sheet.classList.add('live');
     sync(sheet);
+    sheet.addEventListener('input', function (event) {
+      if (event.target.matches('.cond-sieve, .act-sieve, .rule-comment')) fit(event.target);
+    });
     sheet.addEventListener('change', function (event) {
-      const row = event.target.closest('[data-cond], [data-act]');
+      const target = event.target;
+      if (target.matches('[data-match]')) {
+        const branch = target.closest('[data-branch]');
+        const rows = branch.querySelector(':scope > [data-rows="cond"]');
+        if (!syncMatch(target) && !rows.children.length) addRow(branch, 'cond');
+        return;
+      }
+      const row = target.closest('[data-cond], [data-act]');
       if (row && row.matches('[data-cond]')) syncCond(row);
       if (row && row.matches('[data-act]')) syncAct(row);
     });
@@ -2280,30 +2348,40 @@ function ruleSheets() {
       const button = event.target.closest('button[type="button"]');
       if (!button || !sheet.contains(button)) return;
       const card = button.closest('[data-item]');
-      if (button.dataset.add === 'rule') {
+      const add = button.dataset.add;
+      if (add === 'rule') {
         const rule = build(sheet, 'rule', {__I__: fresh('r')});
         list.append(rule);
         sync(rule);
         rule.querySelector('.rule-name').focus();
-      } else if (button.dataset.add === 'cond' || button.dataset.add === 'act') {
-        const kind = button.dataset.add;
+      } else if (add === 'cond' || add === 'act') {
+        addRow(button.closest('[data-branch]'), add).querySelector('select').focus();
+      } else if (add === 'value') {
+        const model = button.closest('[data-values]').querySelector('[data-value]');
+        const box = model.cloneNode(true);
+        const input = box.querySelector('input');
+        input.value = '';
+        button.before(box);
+        input.focus();
+      } else if (add === 'elsif' || add === 'else') {
         const item = card.querySelector('input[name="item"]').value;
-        const ids = {__I__: item};
-        ids[kind === 'cond' ? '__C__' : '__A__'] = fresh(kind === 'cond' ? 'c' : 'a');
-        const row = build(sheet, kind, ids);
-        card.querySelector('[data-rows="' + kind + '"]').append(row);
-        sync(row);
-        row.querySelector('select').focus();
+        const part = build(sheet, add, {__I__: item, __B__: fresh('b')});
+        const branches = card.querySelector('[data-branches]');
+        const otherwise = branches.querySelector(':scope > [data-kind="else"]');
+        if (add === 'elsif' && otherwise) otherwise.before(part); else branches.append(part);
+        sync(part);
+        part.querySelector('select').focus();
       } else if (button.dataset.move && card) {
         const other = button.dataset.move === 'up' ? card.previousElementSibling : card.nextElementSibling;
         if (!other) return;
         if (button.dataset.move === 'up') other.before(card); else other.after(card);
         button.focus();
       } else if (button.hasAttribute('data-remove')) {
-        const part = button.closest('[data-cond], [data-act], [data-item]');
-        const next = part.nextElementSibling || part.previousElementSibling;
+        const part = button.closest('[data-value], [data-cond], [data-act], [data-orelse], [data-item]');
+        const next = part.previousElementSibling || part.nextElementSibling;
         part.remove();
-        const focus = next && next.querySelector('select, input:not([type="hidden"]), textarea');
+        const focus = next && (next.matches('input, select, textarea, button')
+          ? next : next.querySelector('select, input:not([type="hidden"]), textarea'));
         if (focus) focus.focus();
       }
     });

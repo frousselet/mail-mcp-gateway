@@ -321,6 +321,55 @@ async def test_rules_are_saved_from_the_form(client, imap_server):
     assert 'name="mode" value="form"' in back.text and 'value="invoice"' in back.text
 
 
+LIST_SCRIPT = (
+    'require ["fileinto", "imap4flags"];\n\n'
+    "# Newsletters: straight to Trash\n"
+    'if address :is "from" ["news@a.example", "news@b.example"] {\n'
+    '    addflag "\\\\Seen";\n'
+    '    fileinto "Trash";\n'
+    "    stop;\n"
+    '} elsif header :comparator "i;octet" :contains "subject" "X" {\n'
+    '    fileinto :create "X";\n'
+    "} else {\n"
+    "    keep;\n"
+    "}\n"
+)
+
+
+async def test_every_part_of_the_rules_opens_as_a_card(client, imap_server):
+    connection_id, account_id = await _with_rules(client, imap_server)
+    ids = {"connection_id": connection_id, "account_id": account_id}
+    page = await client.post(
+        "/mailboxes/rules", data={**ids, "mode": "text", "rules": LIST_SCRIPT, "do": "form"}
+    )
+    assert 'name="mode" value="form"' in page.text and "rule-raw" not in page.text
+    assert f'<input type="hidden" name="account_id" value="{account_id}">' in page.text
+    # Each sender in its own box, the comment above the rule in its own.
+    assert 'name="i0.c0.value" class="cond-value" dir="auto" value="news@a.example"' in page.text
+    assert 'name="i0.c0.value" class="cond-value" dir="auto" value="news@b.example"' in page.text
+    assert ">Newsletters: straight to Trash</textarea>" in page.text
+    # The elsif and the else are branches; what the form does not know stays as Sieve.
+    assert 'data-key="i0.b0" data-kind="elsif"' in page.text
+    assert 'data-key="i0.b1" data-kind="else"' in page.text
+    assert "header :comparator &quot;i;octet&quot; :contains &quot;subject&quot; &quot;X&quot;" in page.text
+    assert "fileinto :create &quot;X&quot;;</textarea>" in page.text
+
+    form = {
+        **ids, **FORM_RULE, "do": "save", "i0.name": "", "i0.note": "Newsletters: straight to Trash",
+        "i0.c0.field": "from", "i0.c0.op": "is", "i0.c0.value": ["news@a.example", "news@b.example"],
+        "i0.a0.kind": "read", "i0.act": ["a0", "a1"], "i0.a1.kind": "move", "i0.a1.value": "Trash",
+        "i0.stop": "on", "requires": "fileinto imap4flags",
+        "i0.branch": ["b0", "b1"], "i0.b0.kind": "elsif", "i0.b0.match": "all",
+        "i0.b0.cond": "c0", "i0.b0.c0.field": "sieve",
+        "i0.b0.c0.sieve": 'header :comparator "i;octet" :contains "subject" "X"',
+        "i0.b0.act": "a0", "i0.b0.a0.kind": "sieve", "i0.b0.a0.sieve": 'fileinto :create "X";',
+        "i0.b1.kind": "else", "i0.b1.act": "a0", "i0.b1.a0.kind": "keep",
+    }
+    saved = await client.post("/mailboxes/rules", data=form)
+    assert saved.status_code == 303, saved.text
+    assert server.STORE.get_connection(connection_id).accounts[0].rules == LIST_SCRIPT
+
+
 async def test_an_incomplete_rule_of_the_form_is_not_saved(client, imap_server):
     connection_id, account_id = await _with_rules(client, imap_server)
     ids = {"connection_id": connection_id, "account_id": account_id}
