@@ -1357,5 +1357,81 @@
  "Add “Otherwise”": "Adicionar “Senão”",
  "Rule {number}: this Sieve command cannot be read.": "Regra {number}: não é possível ler este comando Sieve.",
  "Rule {number}: this Sieve test cannot be read.": "Regra {number}: não é possível ler este teste Sieve.",
- "Rule {number}: give one size.": "Regra {number}: informe um só tamanho."
+ "Rule {number}: give one size.": "Regra {number}: informe um só tamanho.",
+ "Background tasks": "Tarefas em segundo plano",
+ "Mail index": "Índice do e-mail",
+ "Search by meaning": "Busca pelo sentido",
+ "Inbox watch": "Monitoramento da caixa de entrada",
+ "Inbox scan with the lists": "Análise da caixa de entrada com as listas",
+ "Rules tried on the inbox": "Teste das regras na caixa de entrada",
+ "Mail count": "Contagem do e-mail",
+ "Calendar count": "Contagem dos calendários",
+ "Server check": "Verificação do servidor",
+ "List download": "Download de lista",
+ "Housekeeping": "Manutenção",
+ "Running": "Em execução",
+ "Queued": "Na fila",
+ "Scheduled": "Agendadas",
+ "Finished": "Concluídas",
+ "Waits for new mail": "Aguarda novos e-mails",
+ "Listening for new mail": "Atento a novos e-mails",
+ "When the dashboard is opened, at most once an hour": "Ao abrir o painel, no máximo uma vez por hora",
+ "When a page shows its figures, at most once an hour": "Quando uma página mostra os números, no máximo uma vez por hora",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "O gateway guarda esta lista na memória: ela recomeça vazia quando o gateway reinicia.",
+ "Everything the gateway does in the background, for every user.": "Tudo o que o gateway faz em segundo plano, para cada usuário.",
+ "What the gateway does in the background for your mailboxes and calendars.": "O que o gateway faz em segundo plano para suas caixas de e-mail e calendários.",
+ "Started {age}": "Iniciada {age}",
+ "{count} new message indexed": {
+  "one": "{count} nova mensagem indexada",
+  "other": "{count} novas mensagens indexadas"
+ },
+ "Naming {count} group": {
+  "one": "Nomeando {count} grupo",
+  "other": "Nomeando {count} grupos"
+ },
+ "Waiting for its turn": "Aguardando a vez",
+ "{count} event or task read": {
+  "one": "{count} evento ou tarefa lido",
+  "other": "{count} eventos ou tarefas lidos"
+ },
+ "{done} of {total}": "{done} de {total}",
+ "Waiting for {duration}": "Aguardando há {duration}",
+ "Next try at {time}": "Nova tentativa às {time}",
+ "See the result": "Ver o resultado",
+ "No task here right now.": "Nenhuma tarefa aqui no momento.",
+ "Last run {age}": "Última execução {age}",
+ "Stopped {age}": "Parada {age}",
+ "Finished {age}": "Concluída {age}",
+ "{count} entry": {
+  "one": "{count} entrada",
+  "other": "{count} entradas"
+ },
+ "Next run at {time}": "Próxima execução às {time}",
+ "unchanged since the last download": "sem mudança desde o último download",
+ "{count} theme": {
+  "one": "{count} tema",
+  "other": "{count} temas"
+ },
+ "Due now": "Prevista agora",
+ "{count} message read": {
+  "one": "{count} mensagem lida",
+  "other": "{count} mensagens lidas"
+ },
+ "took {duration}": "levou {duration}",
+ "{count} caught": {
+  "one": "{count} detectada",
+  "other": "{count} detectadas"
+ },
+ "{count} the rules act on": {
+  "one": "{count} afetada pelas regras",
+  "other": "{count} afetadas pelas regras"
+ },
+ "{count} message sorted since the gateway started": {
+  "one": "{count} mensagem triada desde o início do gateway",
+  "other": "{count} mensagens triadas desde o início do gateway"
+ },
+ "{count} moved to Junk": {
+  "one": "{count} movida para Spam",
+  "other": "{count} movidas para Spam"
+ }
 }

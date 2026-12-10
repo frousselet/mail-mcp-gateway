@@ -46,6 +46,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mail_mcp import jobs
+
 logger = logging.getLogger("mail-mcp.themes")
 
 # Dates before this are broken (a missing Date read as 1970, mostly).
@@ -512,13 +514,15 @@ class ThemeCache:
         listed: str | None = None,
         embedder: Any = None,
         namer: Any = None,
+        owner_id: str = "",
     ) -> None:
         """Work the themes out again in the background when they are missing,
         older than :attr:`max_age`, or made with another list.
 
         ``listed``: the person's list of themes (None: the default one);
         ``embedder``: :class:`mail_mcp.semantic.Embedder`, for the vectors of
-        the list; ``namer``: :class:`mail_mcp.namer.Namer`, or None.
+        the list; ``namer``: :class:`mail_mcp.namer.Namer`, or None;
+        ``owner_id``: whose themes they are, for the Tasks page.
         """
         key = tuple(sorted(account_ids))
         if not key or self.pending(account_ids):
@@ -536,7 +540,12 @@ class ThemeCache:
             and self._lists.get(key) == text
         ):
             return
-        self._tasks[key] = loop.create_task(self._work(index, key, now, text, embedder, namer))
+        job = jobs.BOARD.job(
+            jobs.THEMES, name=owner_id or "|".join(key), owner_id=owner_id
+        )
+        self._tasks[key] = loop.create_task(
+            self._work(index, key, now, text, embedder, namer, job)
+        )
 
     async def _listed(self, text: str, embedder: Any) -> list[tuple[str, Any]]:
         """``(name, unit vector)`` of each theme of a list: the mean of the
@@ -559,10 +568,13 @@ class ThemeCache:
         return out
 
     async def _work(
-        self, index: Any, key: tuple[str, ...], now: float, text: str, embedder: Any, namer: Any
+        self, index: Any, key: tuple[str, ...], now: float, text: str, embedder: Any,
+        namer: Any, job: jobs.Job | None = None,
     ) -> None:
         import numpy as np
 
+        job = job if job is not None else jobs.Job(jobs.THEMES)
+        job.start()
         try:
             dates, subjects, matrix = await read_received(index, list(key))
             try:
@@ -584,6 +596,7 @@ class ThemeCache:
                 found.unnamed and namer is not None and getattr(namer, "available", False)
             )
             if asked:
+                job.advance(0, total=found.unnamed, phase="naming")
                 found = await asyncio.to_thread(
                     find_themes, dates, subjects, matrix, now=now, listed=listed,
                     memory=memory, namer=namer.name_groups,
@@ -598,7 +611,15 @@ class ThemeCache:
                 ]
                 if index.set_theme_names(list(key), kept) and asked:
                     await index.save(force=True)  # minutes of work: not lost to a restart
-        except Exception:
+            if found.model_problem:
+                job.fail(found.model_problem)
+            else:
+                job.finish(mailboxes=len(key), themes=len(found.labels))
+        except asyncio.CancelledError:
+            job.stop()
+            raise
+        except Exception as e:
             logger.exception("Finding the themes of the mail failed")
             self._results[key] = Themes(reason="failed", made_at=now)
             self._lists[key] = text
+            job.fail(str(e) or type(e).__name__)

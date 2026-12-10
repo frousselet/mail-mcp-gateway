@@ -120,6 +120,15 @@ def _no_list_downloads(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_task_board():
+    """Each test starts with no task on the board of the Tasks page."""
+    from mail_mcp import jobs
+
+    jobs.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_probe_budget():
     """Each test starts with a full allowance of connection tests."""
     web = sys.modules.get("mail_mcp.web")

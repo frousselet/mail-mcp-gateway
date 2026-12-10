@@ -1357,5 +1357,81 @@
  "Add “Otherwise”": "Ajouter « Sinon »",
  "Rule {number}: this Sieve command cannot be read.": "Règle {number} : cette commande Sieve est illisible.",
  "Rule {number}: this Sieve test cannot be read.": "Règle {number} : ce test Sieve est illisible.",
- "Rule {number}: give one size.": "Règle {number} : indiquez une seule taille."
+ "Rule {number}: give one size.": "Règle {number} : indiquez une seule taille.",
+ "Background tasks": "Tâches de fond",
+ "Mail index": "Index du courrier",
+ "Search by meaning": "Recherche par le sens",
+ "Inbox watch": "Surveillance de la boîte de réception",
+ "Inbox scan with the lists": "Analyse de la boîte avec les listes",
+ "Rules tried on the inbox": "Essai des règles sur la boîte de réception",
+ "Mail count": "Comptage du courrier",
+ "Calendar count": "Comptage des agendas",
+ "Server check": "Contrôle du serveur",
+ "List download": "Téléchargement de liste",
+ "Housekeeping": "Entretien",
+ "Running": "En cours",
+ "Queued": "En attente",
+ "Scheduled": "Planifiées",
+ "Finished": "Terminées",
+ "Waits for new mail": "Attend du nouveau courrier",
+ "Listening for new mail": "À l'écoute du nouveau courrier",
+ "When the dashboard is opened, at most once an hour": "À l'ouverture du tableau de bord, au plus une fois par heure",
+ "When a page shows its figures, at most once an hour": "Quand une page affiche ses chiffres, au plus une fois par heure",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "La passerelle garde cette liste en mémoire : elle repart vide quand la passerelle redémarre.",
+ "Everything the gateway does in the background, for every user.": "Tout ce que la passerelle fait en arrière-plan, pour chaque utilisateur.",
+ "What the gateway does in the background for your mailboxes and calendars.": "Ce que la passerelle fait en arrière-plan pour vos boîtes mail et vos agendas.",
+ "Started {age}": "Commencée {age}",
+ "{count} new message indexed": {
+  "one": "{count} nouveau message indexé",
+  "other": "{count} nouveaux messages indexés"
+ },
+ "Naming {count} group": {
+  "one": "Nommage de {count} groupe",
+  "other": "Nommage de {count} groupes"
+ },
+ "Waiting for its turn": "Attend son tour",
+ "{count} event or task read": {
+  "one": "{count} événement ou tâche lu",
+  "other": "{count} événements ou tâches lus"
+ },
+ "{done} of {total}": "{done} sur {total}",
+ "Waiting for {duration}": "En attente depuis {duration}",
+ "Next try at {time}": "Nouvel essai à {time}",
+ "See the result": "Voir le résultat",
+ "No task here right now.": "Aucune tâche ici pour le moment.",
+ "Last run {age}": "Dernière exécution {age}",
+ "Stopped {age}": "Arrêtée {age}",
+ "Finished {age}": "Terminée {age}",
+ "{count} entry": {
+  "one": "{count} entrée",
+  "other": "{count} entrées"
+ },
+ "Next run at {time}": "Prochaine exécution à {time}",
+ "unchanged since the last download": "inchangée depuis le dernier téléchargement",
+ "{count} theme": {
+  "one": "{count} thème",
+  "other": "{count} thèmes"
+ },
+ "Due now": "Prévue maintenant",
+ "{count} message read": {
+  "one": "{count} message lu",
+  "other": "{count} messages lus"
+ },
+ "took {duration}": "durée : {duration}",
+ "{count} caught": {
+  "one": "{count} attrapé",
+  "other": "{count} attrapés"
+ },
+ "{count} the rules act on": {
+  "one": "{count} concerné par les règles",
+  "other": "{count} concernés par les règles"
+ },
+ "{count} message sorted since the gateway started": {
+  "one": "{count} message trié depuis le démarrage de la passerelle",
+  "other": "{count} messages triés depuis le démarrage de la passerelle"
+ },
+ "{count} moved to Junk": {
+  "one": "{count} déplacé dans Indésirables",
+  "other": "{count} déplacés dans Indésirables"
+ }
 }

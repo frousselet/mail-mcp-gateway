@@ -842,6 +842,29 @@ with its Mono companion for hosts, tool names and credentials: it keeps 0 and O,
 eye. Both are served by the gateway itself (`src/mail_mcp/fonts/`, SIL Open
 Font License), so the strict Content-Security-Policy needs no outside origin.
 
+## Background tasks
+
+The **Background tasks** page (`/jobs`, in the side menu) lists what the
+gateway does on its own: each mailbox's index round, the search by meaning,
+the calendar index, the inbox watch, the inbox scan with the blocklists and
+the trial of the rules (both started from the Filters page, run in the
+background, and linked to their result), the themes, the mail and calendar
+counts, the server checks, the blocklist downloads and the housekeeping.
+
+- Each task sits in one section: **Running** (with a bar, done out of total
+  and the folder or step it is on), **Queued** (waiting for its turn), **Failed**
+  (the error and when it tries again), **Scheduled** (when it runs next, what
+  its last run gave and how long it took) and **Finished** (scans and trials
+  that ended or were stopped). Tabs show one section at a time.
+- An administrator sees every task, with the user it runs for, and the tasks
+  of the gateway itself (housekeeping, blocklist downloads). Everyone else sees
+  only the tasks of their own mailboxes and calendars.
+- The page updates itself every 5 seconds (it asks `/jobs/list`, the list
+  alone).
+- The list is kept in memory: it starts empty when the gateway starts, and a
+  task appears once it has been planned or run. A recurring task keeps one line
+  with its last run; a new scan or trial replaces the previous one.
+
 ## Activity log
 
 Every tool call an agent makes is recorded and shown at `/logs`: when it ran,
@@ -1052,6 +1075,7 @@ picks the one to act on.
 | `activity.py`       | The activity log behind `/logs`, and what it redacts       |
 | `responses.py`      | The responses kept with each call, cut and sealed          |
 | `admin.py`          | The admin pages' figures, and the background mail counts   |
+| `jobs.py`           | The background tasks behind `/jobs`, kept in memory        |
 | `health.py`         | The server checks behind the home page's outage tile       |
 | `mailstats.py`      | A mailbox's last 30 days: arrivals, spam, files, tops      |
 | `calstats.py`       | A calendar account's year: events, hours, people           |

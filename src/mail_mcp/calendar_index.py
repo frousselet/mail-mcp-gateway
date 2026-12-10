@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
+from mail_mcp import jobs
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount
 from mail_mcp.events import EventError, master_of, parse_events, person, zone
@@ -655,15 +656,21 @@ class CalendarIndexer:
         True while work remains."""
         wanted = self.wanted()
         self.index.forget_except(set(wanted))
+        jobs.BOARD.keep_only(jobs.CALENDAR_INDEX, wanted)
         for account_id in set(self._clients) - set(wanted):
             _, client = self._clients.pop(account_id)
             with contextlib.suppress(Exception):
                 await client.close()
         now = time.time()
-        for account_id, account in wanted.items():
-            if self._due.get(account_id, 0.0) <= now:
-                await self.sync_account(account)
-                return True
+        due = [
+            account for account_id, account in wanted.items()
+            if self._due.get(account_id, 0.0) <= now
+        ]
+        for account in due[1:]:  # one account at a time: the others wait their turn
+            jobs.BOARD.job(jobs.CALENDAR_INDEX, account.account_id, subject=account.address).queue()
+        if due:
+            await self.sync_account(due[0])
+            return True
         return await self.compute_vectors()
 
     async def run_once(self) -> None:
@@ -694,12 +701,16 @@ class CalendarIndexer:
         """Read what changed in every calendar and task list of the account."""
         account_id = account.account_id
         self._due[account_id] = time.time() + self.interval
+        job = jobs.BOARD.job(jobs.CALENDAR_INDEX, account_id, subject=account.address).start()
         self.index.begin_account(account_id, fingerprint(account))
+        read = 0
         try:
             client = await self._client(account)
             collections = await client.collections(refresh=True)
             self.index.set_collections(account_id, [(c.href, c.name) for c in collections])
-            for collection in collections:
+            job.advance(0, total=len(collections))
+            for number, collection in enumerate(collections):
+                job.advance(number, step=collection.name)
                 members = await client.members(collection)
                 known = self.index.etags(account_id, collection.href)
                 gone = set(known) - set(members)
@@ -718,16 +729,23 @@ class CalendarIndexer:
                             account_id, collection.href, path, members.get(path) or etag,
                             read_entry(raw, account.timezone),
                         )
+                        read += 1
                     await asyncio.sleep(0)
         except CalDavError as e:
             logger.info("Calendar index of %s: %s", account.address, e)
             self.index.finish_account(account_id, error=e.message)
+            job.fail(e.message, next_at=self._due[account_id])
             return
+        except asyncio.CancelledError:
+            job.stop()
+            raise
         except Exception as e:
             logger.exception("Calendar index of %s failed", account.address)
             self.index.finish_account(account_id, error=f"unexpected error ({type(e).__name__})")
+            job.fail(f"unexpected error ({type(e).__name__})", next_at=self._due[account_id])
             return
         self.index.finish_account(account_id)
+        job.finish(next_at=self._due[account_id], read=read)
 
     async def compute_vectors(self) -> bool:
         """One batch of vectors; True while entries are still waiting."""

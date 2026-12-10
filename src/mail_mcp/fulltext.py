@@ -67,7 +67,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mail_mcp import blocklists as listbook
-from mail_mcp import bodystructure, extract, mailstats
+from mail_mcp import bodystructure, extract, jobs, mailstats
 from mail_mcp.accounts import MailAccount
 from mail_mcp.habits import HISTORY_DAYS, Habits
 from mail_mcp.imap_client import FolderInfo, ImapClient, ImapError
@@ -1868,6 +1868,7 @@ class Indexer:
     async def _due_round(self) -> bool:
         """One round over the mailboxes that are due; True while some have mail left."""
         wanted = self._wanted()
+        jobs.BOARD.keep_only(jobs.INDEX, wanted)
         if self.index.forget_except(set(wanted)):
             # A mailbox left the index: its mail must not stay on disk.
             await self.index.save(force=True)
@@ -1885,6 +1886,8 @@ class Indexer:
         self._poked -= {account.account_id for account in due}
         if not due:
             return False
+        for account in due:  # read one after the other: the others wait their turn
+            jobs.BOARD.job(jobs.INDEX, account.account_id, subject=account.address).queue()
         self.round_started_at = time.time()
         more = False
         try:
@@ -1893,6 +1896,9 @@ class Indexer:
                 more = more or left
                 self._next[account.account_id] = (
                     time.time() if left else time.time() + self.cadence(account)
+                )
+                jobs.BOARD.job(jobs.INDEX, account.account_id).plan(
+                    self._next[account.account_id], again=left
                 )
         finally:
             self.round_finished_at = time.time()
@@ -1939,10 +1945,11 @@ class Indexer:
         """Bring one mailbox up to date, fetching at most ``budget`` messages."""
         index = self.index
         print_ = fingerprint(account)
+        job = jobs.BOARD.job(jobs.INDEX, account.account_id, subject=account.address).start()
         index.begin_account(account.account_id, print_)
         self._seed(account)
         client = self._client_factory(account)
-        backlog = unread = 0
+        backlog = unread = read_now = 0
         structures = STRUCTURE_ROUND
         try:
             folders = indexed_folders(await client.list_folders(refresh=True), account)
@@ -1960,6 +1967,7 @@ class Indexer:
                 self._unchanged.pop(key, None)
                 fetched, left = await self._sync_folder(client, account, folder, budget)
                 budget -= fetched
+                read_now += fetched
                 backlog += left
                 read, waiting = (0, 0) if left else await self._structure_folder(
                     client, account, folder, structures
@@ -1977,11 +1985,19 @@ class Indexer:
             detail = getattr(e, "message", "") or str(e)
             logger.warning("Indexing %s failed: %s", account.address, detail)
             index.finish_account(account.account_id, error=detail)
+            job.fail(detail)
             return False
+        except asyncio.CancelledError:
+            job.stop()
+            raise
+        except Exception as e:
+            job.fail(str(e) or type(e).__name__)
+            raise
         finally:
             with contextlib.suppress(Exception):
                 await client.close()
         index.finish_account(account.account_id, backlog=backlog)
+        job.finish(read=read_now, left=backlog)
         return backlog > 0 or unread > 0
 
     async def _sync_folder(
@@ -2003,6 +2019,8 @@ class Indexer:
         todo = missing[: max(0, budget)]
         files = account.index_attachments and folder.role not in NO_FILES_ROLES
         ocr = files and account.index_ocr
+        job = jobs.BOARD.job(jobs.INDEX, account_id)
+        job.advance(0, total=len(todo), step=folder.name)
         for start in range(0, len(todo), BATCH):
             batch = todo[start : start + BATCH]
             items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
@@ -2024,6 +2042,7 @@ class Indexer:
                 self.habits.add(
                     account_id, [d.date for d in documents if d.date and d.date >= floor]
                 )
+            job.advance(start + len(batch))
         return len(todo), len(missing) - len(todo)
 
     async def _structure_folder(

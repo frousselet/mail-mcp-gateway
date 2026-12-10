@@ -43,7 +43,7 @@ import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 # The web app is inherently multi-user; the server module reads this at import.
 os.environ.setdefault("MAIL_MULTITENANT", "1")
@@ -88,6 +88,7 @@ from mail_mcp import (
     growth,
     health,
     i18n,
+    jobs,
     mailstats,
     rulebuilder,
     server,
@@ -1064,6 +1065,7 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
             listed=(user or {}).get("themes"),
             embedder=server.SEMANTIC.embedder if server.SEMANTIC is not None else None,
             namer=server.NAMER,
+            owner_id=uid,
         )
     found = THEMES.result(by_meaning) if by_meaning else None
     themes_pending = bool(by_meaning) and found is None and THEMES.pending(by_meaning)
@@ -3568,6 +3570,172 @@ def _email_of(uid: str) -> str:
     return user.get("email", "")
 
 
+# ---------------------------------------------------------------------------
+# Tasks: what the gateway does in the background
+# ---------------------------------------------------------------------------
+
+# The sections of the Tasks page, in order: key -> the states it shows.
+JOB_SECTIONS: dict[str, tuple[str, ...]] = {
+    "running": (jobs.RUNNING,),
+    "queued": (jobs.QUEUED,),
+    "failed": (jobs.FAILED,),
+    "scheduled": (jobs.SCHEDULED,),
+    "finished": (jobs.DONE, jobs.STOPPED),
+}
+
+
+def _worker_jobs(connections, now: float) -> list[jobs.Job]:
+    """The tasks whose state their own worker keeps: the search by meaning,
+    the watch of each inbox, a scan or a trial of rules, the server checks."""
+    out: list[jobs.Job] = []
+    mailboxes = [account for connection in connections for account in connection.accounts]
+    semantic, index = server.SEMANTIC, server.INDEX
+    if semantic is not None and index is not None and index.available:
+        embedder = semantic.embedder
+        for account in mailboxes:
+            if not (account.index and account.index_semantic):
+                continue
+            have, of = index.vector_status(account.account_id)
+            job = jobs.Job(jobs.MEANING, account.account_id, subject=account.address)
+            if not embedder.available:
+                job.state = jobs.FAILED
+                job.error = embedder.problem or "the model is not available"
+                job.next_at = embedder.retry_at or 0.0
+            elif have < of:
+                job.state, job.done, job.total = jobs.RUNNING, have, of
+            else:
+                job.figures = {"vectors": have}
+            out.append(job)
+    watcher = server.WATCHER
+    if watcher is not None:
+        wanted = watcher.wanted()
+        for account in mailboxes:
+            account_id = account.account_id
+            state = watcher.state(account_id) if account_id in wanted else None
+            if account_id in wanted and not (state is not None and state.mode == "index"):
+                job = jobs.Job(jobs.WATCH, account_id, subject=account.address)
+                if state is None or not state.mode:
+                    job.state = jobs.QUEUED
+                elif state.problem:
+                    job.state, job.error, job.since = jobs.FAILED, state.problem, state.problem_at
+                elif state.mode == "poll":
+                    job.next_at = state.checked_at + state.pace
+                else:
+                    job.phase = "listening"
+                if state is not None:
+                    job.started_at, job.finished_at = state.started_at, state.checked_at
+                    if watcher.sorts(account):
+                        job.figures = {"sorted": state.sorted_count}
+                out.append(job)
+            for kind, run in ((jobs.SCAN, watcher.scan(account_id)),
+                              (jobs.TRIAL, watcher.trial(account_id))):
+                if run is None:
+                    continue
+                job = jobs.Job(kind, account_id, subject=account.address,
+                               started_at=run.started_at, since=run.started_at)
+                if run.running:
+                    job.state, job.done, job.total = jobs.RUNNING, run.done, run.total
+                else:
+                    job.finished_at = job.since = run.finished_at
+                    job.last_seconds = max(0.0, run.finished_at - run.started_at)
+                    if run.error == "stopped":
+                        job.state = jobs.STOPPED
+                    elif run.error:
+                        job.state, job.error = jobs.FAILED, run.error
+                    else:
+                        job.state = jobs.DONE
+                    job.figures = {"read": run.done, "found": len(run.found)}
+                    if kind == jobs.SCAN:
+                        job.figures["moved"] = run.moved
+                out.append(job)
+    if HEALTH.enabled:
+        for service in _services(connections):
+            found = HEALTH.state(service)
+            job = jobs.Job(jobs.CHECK, service.account_id, name=service.kind,
+                           subject=service.host)
+            if HEALTH.checking(service):
+                job.state = jobs.RUNNING
+            elif found is not None:
+                job.finished_at = found.checked_at
+                job.next_at = found.checked_at + HEALTH.interval
+                if found.ok is False:
+                    job.state, job.error, job.since = jobs.FAILED, found.problem, found.down_since
+            out.append(job)
+    return out
+
+
+def _jobs_view(uid: str, chosen: str = "") -> dict[str, Any]:
+    """The tasks one person may see: every task for an administrator, the
+    tasks of their own mailboxes and calendars for anyone else."""
+    store = _store()
+    everyone = store is not None and store.is_admin(uid)
+    connections = store.list_connections() if store is not None else []
+    emails = {user["user_id"]: user["email"] for user in store.list_users()} if store else {}
+    # account -> (owner, connector, address)
+    accounts: dict[str, tuple[str, str, str]] = {}
+    for connection in connections:
+        for account in [*connection.accounts, *connection.calendars, *connection.address_books]:
+            accounts[account.account_id] = (
+                connection.owner_id, connection.connection_id, account.address
+            )
+    now = time.time()
+    rows: list[dict[str, Any]] = []
+    for job in [*jobs.BOARD.snapshot(), *_worker_jobs(connections, now)]:
+        if job.account_id:
+            if job.account_id not in accounts:
+                continue  # its mailbox is gone: the worker forgets it soon
+            owner_id, connection_id, _ = accounts[job.account_id]
+        else:
+            owner_id, connection_id = job.owner_id, ""
+        if not everyone and owner_id != uid:
+            continue
+        link = ""
+        if job.kind in (jobs.SCAN, jobs.TRIAL) and owner_id == uid:
+            query = urlencode({"connection_id": connection_id, "account_id": job.account_id})
+            link = f"/mailboxes/filters?{query}#{'scan' if job.kind == jobs.SCAN else 'preview'}"
+        rows.append({
+            "kind": job.kind, "name": job.name, "subject": job.subject, "state": job.state,
+            "owner": emails.get(owner_id, "") if owner_id else "",
+            "mine": owner_id == uid, "gateway": not owner_id,
+            "since": job.since, "started_at": job.started_at, "finished_at": job.finished_at,
+            "last_seconds": job.last_seconds, "next_at": job.next_at, "runs": job.runs,
+            "done": job.done, "total": job.total, "step": job.step, "phase": job.phase,
+            "error": job.error, "figures": dict(job.figures), "link": link,
+        })
+    order = {kind: number for number, kind in enumerate(jobs.KINDS)}
+    rows.sort(key=lambda row: (order.get(row["kind"], len(order)), row["owner"],
+                               row["subject"], row["name"]))
+    counts = {key: sum(1 for row in rows if row["state"] in states)
+              for key, states in JOB_SECTIONS.items()}
+    chosen = chosen if chosen in JOB_SECTIONS else ""
+    return {
+        "rows": rows, "counts": counts, "chosen": chosen, "everyone": everyone,
+        "now": now, "since": jobs.BOARD.started_at, "sections": list(JOB_SECTIONS),
+        "section_states": JOB_SECTIONS,
+    }
+
+
+@mcp.custom_route("/jobs", methods=["GET"])
+async def jobs_page(request: Request) -> Response:
+    """What the gateway does in the background: what runs, what waits its
+    turn, what failed, what comes next, what finished."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    view = _jobs_view(uid, request.query_params.get("state", ""))
+    return HTMLResponse(ui.jobs_page(request.session.get("email", ""), view))
+
+
+@mcp.custom_route("/jobs/list", methods=["GET"])
+async def jobs_list(request: Request) -> Response:
+    """The tasks alone: the page puts them in place of its own as they move."""
+    uid = _uid(request)
+    if not uid:
+        return Response(status_code=401)
+    view = _jobs_view(uid, request.query_params.get("state", ""))
+    return HTMLResponse(ui.jobs_list(view))
+
+
 def _every_mailbox(store) -> list[tuple[MailAccount, str]]:
     """Every mailbox on the gateway, with the address of the user who added it."""
     emails = {user["user_id"]: user["email"] for user in store.list_users()}
@@ -4328,7 +4496,9 @@ async def _maintenance() -> None:
     # The first count of every mailbox waits for the second round, so a
     # restart does not open a burst of IMAP connections at once.
     sampled_at = time.time() - admin.SAMPLE_EVERY + MAINTENANCE_SECONDS
+    job = jobs.BOARD.job(jobs.HOUSEKEEPING)
     while True:
+        job.start()
         try:
             if server.STORE is not None:
                 removed = await server.STORE.purge_expired()
@@ -4344,15 +4514,18 @@ async def _maintenance() -> None:
                 COUNTER.refresh(mailboxes)
                 if COUNTER.history is not None:
                     COUNTER.history.keep_only({account.account_id for account in mailboxes})
+            COUNTER.next_round_at = sampled_at + admin.SAMPLE_EVERY
             if server.WATCHER is not None:
                 # Mailboxes changed elsewhere (another process, a restored store).
                 server.WATCHER.reconcile()
             if server.BLOCKLISTS is not None and server.STORE is not None:
                 # The lists in use, downloaded again once a day.
-                server.BLOCKLISTS.nudge(
+                in_use = {
                     key for account, _ in _every_mailbox(server.STORE)
                     if not account.read_only for key in account.blocklists
-                )
+                }
+                server.BLOCKLISTS.nudge(in_use)
+                jobs.BOARD.keep_names(jobs.BLOCKLIST, in_use)
             if server.HABITS is not None and server.STORE is not None:
                 server.HABITS.forget_except(
                     {account.account_id for account, _ in _every_mailbox(server.STORE)}
@@ -4361,8 +4534,11 @@ async def _maintenance() -> None:
                 closed = await server.REGISTRY.reap_idle()
                 if closed:
                     logger.info("Closed %d idle mailbox connection(s)", closed)
-        except Exception:
+        except Exception as e:
             logger.exception("Housekeeping failed; trying again later")
+            job.fail(str(e) or type(e).__name__, next_at=time.time() + MAINTENANCE_SECONDS)
+        else:
+            job.finish(next_at=time.time() + MAINTENANCE_SECONDS)
         await asyncio.sleep(MAINTENANCE_SECONDS)
 
 

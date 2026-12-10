@@ -1487,5 +1487,101 @@
  "Add “Otherwise”": "Ouzhpennañ “Anez”",
  "Rule {number}: this Sieve command cannot be read.": "Reolenn {number}: n'haller ket lenn an urzhiad Sieve-mañ.",
  "Rule {number}: this Sieve test cannot be read.": "Reolenn {number}: n'haller ket lenn an amprouadenn Sieve-mañ.",
- "Rule {number}: give one size.": "Reolenn {number}: roit ur ment hepken."
+ "Rule {number}: give one size.": "Reolenn {number}: roit ur ment hepken.",
+ "Background tasks": "Trevelloù en drekleur",
+ "Mail index": "Ibil ar posteloù",
+ "Search by meaning": "Klask hervez ster",
+ "Inbox watch": "Evezhiañ ar voest degemer",
+ "Inbox scan with the lists": "Dielfennañ ar voest degemer gant ar rolloù",
+ "Rules tried on the inbox": "Amprouiñ ar reolennoù war ar voest degemer",
+ "Mail count": "Niveradur ar posteloù",
+ "Calendar count": "Niveradur an deiziadurioù",
+ "Server check": "Gwiriañ ar servijer",
+ "List download": "Pellgargañ ur roll",
+ "Housekeeping": "Kempenn",
+ "Running": "O vont en-dro",
+ "Queued": "O c'hortoz o zro",
+ "Scheduled": "Steuniet",
+ "Finished": "Echu",
+ "Waits for new mail": "O c'hortoz posteloù nevez",
+ "Listening for new mail": "O selaou ouzh ar posteloù nevez",
+ "When the dashboard is opened, at most once an hour": "Pa vez digoret an daolenn-stur, ur wech dre eur d'ar muiañ",
+ "When a page shows its figures, at most once an hour": "Pa ziskouez ur bajenn e sifroù, ur wech dre eur d'ar muiañ",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "Ar gateway a ziwall ar roll-mañ er memor: adkregiñ a ra goullo pa adloc'h ar gateway.",
+ "Everything the gateway does in the background, for every user.": "Kement tra a ra ar gateway en drekleur, evit an holl implijerien.",
+ "What the gateway does in the background for your mailboxes and calendars.": "Ar pezh a ra ar gateway en drekleur evit ho poestoù-lizheroù hag ho teiziadurioù.",
+ "Started {age}": "Kroget {age}",
+ "{count} new message indexed": {
+  "one": "{count} gemennadenn nevez ibilet",
+  "two": "{count} gemennadenn nevez ibilet",
+  "few": "{count} gemennadenn nevez ibilet",
+  "other": "{count} kemennadenn nevez ibilet"
+ },
+ "Naming {count} group": {
+  "one": "Oc'h envel {count} strollad",
+  "two": "Oc'h envel {count} strollad",
+  "few": "Oc'h envel {count} strollad",
+  "other": "Oc'h envel {count} strollad"
+ },
+ "Waiting for its turn": "O c'hortoz e dro",
+ "{count} event or task read": {
+  "one": "{count} darvoud pe trevell lennet",
+  "two": "{count} darvoud pe trevell lennet",
+  "few": "{count} darvoud pe trevell lennet",
+  "other": "{count} darvoud pe trevell lennet"
+ },
+ "{done} of {total}": "{done} war {total}",
+ "Waiting for {duration}": "O c'hortoz abaoe {duration}",
+ "Next try at {time}": "Klask en-dro da {time}",
+ "See the result": "Gwelet an disoc'h",
+ "No task here right now.": "Trevell ebet amañ evit ar mare.",
+ "Last run {age}": "Lañset da ziwezhañ {age}",
+ "Stopped {age}": "Paouezet {age}",
+ "Finished {age}": "Echuet {age}",
+ "{count} entry": {
+  "one": "{count} enmont",
+  "two": "{count} enmont",
+  "few": "{count} enmont",
+  "other": "{count} enmont"
+ },
+ "Next run at {time}": "Lañsadenn da zont da {time}",
+ "unchanged since the last download": "digemm abaoe ar pellgargadenn ziwezhañ",
+ "{count} theme": {
+  "one": "{count} danvez",
+  "two": "{count} danvez",
+  "few": "{count} danvez",
+  "other": "{count} danvez"
+ },
+ "Due now": "Da lañsañ bremañ",
+ "{count} message read": {
+  "one": "{count} gemennadenn lennet",
+  "two": "{count} gemennadenn lennet",
+  "few": "{count} gemennadenn lennet",
+  "other": "{count} kemennadenn lennet"
+ },
+ "took {duration}": "padet {duration}",
+ "{count} caught": {
+  "one": "{count} paket",
+  "two": "{count} paket",
+  "few": "{count} paket",
+  "other": "{count} paket"
+ },
+ "{count} the rules act on": {
+  "one": "{count} a sell ar reolennoù outo",
+  "two": "{count} a sell ar reolennoù outo",
+  "few": "{count} a sell ar reolennoù outo",
+  "other": "{count} a sell ar reolennoù outo"
+ },
+ "{count} message sorted since the gateway started": {
+  "one": "{count} gemennadenn rummet abaoe loc'hañ ar gateway",
+  "two": "{count} gemennadenn rummet abaoe loc'hañ ar gateway",
+  "few": "{count} gemennadenn rummet abaoe loc'hañ ar gateway",
+  "other": "{count} kemennadenn rummet abaoe loc'hañ ar gateway"
+ },
+ "{count} moved to Junk": {
+  "one": "{count} dilec'hiet e Lastez",
+  "two": "{count} dilec'hiet e Lastez",
+  "few": "{count} dilec'hiet e Lastez",
+  "other": "{count} dilec'hiet e Lastez"
+ }
 }

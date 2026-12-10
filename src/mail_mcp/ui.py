@@ -25,7 +25,7 @@ import zlib
 from typing import Any
 from urllib.parse import urlencode
 
-from mail_mcp import charts, i18n, rulebuilder
+from mail_mcp import charts, i18n, jobs, rulebuilder
 from mail_mcp.assets import CSS_VERSION, FAVICON_VERSIONS, JS_VERSION
 from mail_mcp.i18n import N_, num, pct, tr, trn
 from mail_mcp.icons import ICONS
@@ -311,6 +311,7 @@ NAV = (
     ("/", N_("Dashboard"), "home", "layout-dashboard"),
     ("/connectors", N_("Connectors"), "connectors", "plug"),
     ("/logs", N_("Activity"), "logs", "activity"),
+    ("/jobs", N_("Background tasks"), "jobs", "layers"),
 )
 
 
@@ -5178,3 +5179,238 @@ def _server_filters(view: dict[str, Any]) -> str:
         else ""
     )
     return lead + "\n".join(blocks) + extensions
+
+
+# ---------------------------------------------------------------------------
+# Tasks: what the gateway does in the background
+# ---------------------------------------------------------------------------
+
+JOB_KINDS: dict[str, tuple[str, str]] = {
+    jobs.INDEX: (N_("Mail index"), "database"),
+    jobs.MEANING: (N_("Search by meaning"), "brain"),
+    jobs.CALENDAR_INDEX: (N_("Calendar index"), "calendar-days"),
+    jobs.WATCH: (N_("Inbox watch"), "eye"),
+    jobs.SCAN: (N_("Inbox scan with the lists"), "shield-check"),
+    jobs.TRIAL: (N_("Rules tried on the inbox"), "list-filter"),
+    jobs.THEMES: (N_("Themes"), "tag"),
+    jobs.COUNT: (N_("Mail count"), "hash"),
+    jobs.CALENDAR_COUNT: (N_("Calendar count"), "calendar-clock"),
+    jobs.CHECK: (N_("Server check"), "server"),
+    jobs.BLOCKLIST: (N_("List download"), "shield"),
+    jobs.HOUSEKEEPING: (N_("Housekeeping"), "settings"),
+}
+
+# The sections of the page: key -> (title, icon, tone).
+JOB_SECTIONS: dict[str, tuple[str, str, str]] = {
+    "running": (N_("Running"), "loader", ""),
+    "queued": (N_("Queued"), "hourglass", "idle"),
+    "failed": (N_("Failed"), "triangle-alert", "warn"),
+    "scheduled": (N_("Scheduled"), "clock", "idle"),
+    "finished": (N_("Finished"), "circle-check", "good"),
+}
+_JOB_TONES = {
+    jobs.RUNNING: "", jobs.QUEUED: "idle", jobs.FAILED: "warn", jobs.SCHEDULED: "idle",
+    jobs.DONE: "good", jobs.STOPPED: "idle",
+}
+
+
+def _clock(stamp: float, now: float) -> str:
+    """A moment to come, in the reader's time: the hour within the day, the
+    day of the week and the hour within a week, the date and hour beyond."""
+    ahead = abs(stamp - now)
+    part = "time" if ahead < 20 * 3600 else "weekday-time" if ahead < 6 * 86400 else ""
+    mark = f' data-ts-part="{part}"' if part else ""
+    return f'<span data-ts="{esc(stamp)}"{mark}>{esc(_utc(stamp))}</span>'
+
+
+def _job_trigger(row: dict[str, Any]) -> str:
+    """When a recurring task with no set time runs again."""
+    kind = row["kind"]
+    if kind == jobs.MEANING:
+        return tr("Waits for new mail")
+    if kind == jobs.WATCH and row["phase"] == "listening":
+        return tr("Listening for new mail")
+    if kind == jobs.THEMES:
+        return tr("When the dashboard is opened, at most once an hour")
+    if kind in (jobs.COUNT, jobs.CALENDAR_COUNT):
+        return tr("When a page shows its figures, at most once an hour")
+    if kind == jobs.CHECK and not row["finished_at"]:
+        return tr("Not checked")
+    return ""
+
+
+def _job_figures(row: dict[str, Any]) -> str:
+    """What the last run did, in words."""
+    figures, kind = row["figures"], row["kind"]
+    said: list[str] = []
+    if kind == jobs.INDEX and "read" in figures:
+        if figures["read"]:
+            said.append(trn("{count} new message indexed", "{count} new messages indexed",
+                            figures["read"]))
+        if figures.get("left"):
+            said.append(trn("{count} message left to read", "{count} messages left to read",
+                            figures["left"]))
+        if not said:
+            said.append(tr("Up to date"))
+    elif kind == jobs.CALENDAR_INDEX and "read" in figures:
+        said.append(trn("{count} event or task read", "{count} events or tasks read",
+                        figures["read"]) if figures["read"] else tr("Up to date"))
+    elif kind == jobs.COUNT and "messages" in figures:
+        said.append(trn("{count} message", "{count} messages", figures["messages"]))
+    elif kind == jobs.CALENDAR_COUNT and "calendars" in figures:
+        said.append(trn("{count} calendar", "{count} calendars", figures["calendars"]))
+    elif kind == jobs.BLOCKLIST and "entries" in figures:
+        said.append(trn("{count} entry", "{count} entries", figures["entries"]))
+        if not figures.get("changed"):
+            said.append(tr("unchanged since the last download"))
+    elif kind == jobs.THEMES and "themes" in figures:
+        said.append(trn("{count} theme", "{count} themes", figures["themes"]))
+    elif kind in (jobs.SCAN, jobs.TRIAL) and "read" in figures:
+        said.append(trn("{count} message read", "{count} messages read", figures["read"]))
+        if kind == jobs.SCAN:
+            said.append(trn("{count} caught", "{count} caught", figures.get("found", 0)))
+            if figures.get("moved"):
+                said.append(trn("{count} moved to Junk", "{count} moved to Junk",
+                                figures["moved"]))
+        else:
+            said.append(trn("{count} the rules act on", "{count} the rules act on",
+                            figures.get("found", 0)))
+    elif kind == jobs.WATCH and "sorted" in figures:
+        said.append(trn("{count} message sorted since the gateway started",
+                        "{count} messages sorted since the gateway started", figures["sorted"]))
+    return esc(tr("{before}; {after}", before=said[0], after="; ".join(said[1:]))
+               if len(said) > 1 else (said[0] if said else ""))
+
+
+def _job_row(row: dict[str, Any], now: float, everyone: bool) -> str:
+    """One task: what it is, on what, where it stands."""
+    label, name = JOB_KINDS.get(row["kind"], (row["kind"], "layers"))
+    state = row["state"]
+    title = esc(tr(label))
+    subject = row["subject"]
+    if row["kind"] == jobs.CHECK:
+        kind = SERVICE_KINDS.get(row["name"], (N_("Server"), "server"))[0]
+        title += f' <span class="job-of">{esc(tr(kind))}</span>'
+    sub = [esc(subject)] if subject else []
+    if everyone and row["gateway"]:
+        sub.append(esc(tr("System")))
+    elif everyone and not row["mine"] and row["owner"]:
+        sub.append(f'{icon("user")}{esc(row["owner"])}')
+    detail: list[str] = []
+    end = ""
+    if state == jobs.RUNNING:
+        total, done = row["total"], row["done"]
+        if total:
+            share = max(0, min(100, round(done * 100 / total)))
+            detail.append(
+                f'<span class="progress" role="progressbar" aria-valuemin="0" '
+                f'aria-valuemax="{total}" aria-valuenow="{done}">'
+                f'<span class="bar w{share}"></span></span>'
+            )
+        words = []
+        if row["phase"] == "naming":
+            words.append(trn("Naming {count} group", "Naming {count} groups", total))
+        elif total:
+            words.append(tr("{done} of {total}", done=num(done), total=num(total)))
+        if row["step"]:
+            words.append(row["step"])
+        if words:
+            detail.append(f'<span class="job-now">{esc(" · ".join(words))}</span>')
+        if row["started_at"]:
+            end = tr("Started {age}", age=_ago(row["started_at"], now))
+    elif state == jobs.QUEUED:
+        end = esc(tr("Waiting for its turn"))
+        if row["since"]:
+            end = esc(tr("Waiting for {duration}",
+                         duration=_duration(max(0, now - row["since"]))))
+    elif state == jobs.FAILED:
+        detail.append(f'<span class="job-error">{esc(row["error"])}</span>')
+        moment = row["since"] or row["finished_at"]
+        if row["next_at"] and row["next_at"] > now:
+            end = tr("Next try at {time}", time=_clock(row["next_at"], now))
+        elif moment:
+            end = _ago(moment, now)
+    elif state == jobs.SCHEDULED:
+        if row["next_at"]:
+            end = (tr("Next run at {time}", time=_clock(row["next_at"], now))
+                   if row["next_at"] > now else esc(tr("Due now")))
+        else:
+            end = esc(_job_trigger(row))
+        said = _job_figures(row)
+        if row["finished_at"]:
+            last = tr("Last run {age}", age=_ago(row["finished_at"], now))
+            if row["last_seconds"] >= 1:
+                last = tr("{before}; {after}", before=last,
+                          after=tr("took {duration}", duration=_duration(row["last_seconds"])))
+            detail.append(f'<span class="job-last">{last}</span>')
+        if said:
+            detail.append(f'<span class="job-last">{said}</span>')
+    else:  # done or stopped: a task that runs once
+        moment = row["finished_at"] or row["since"]
+        end = tr("Stopped {age}", age=_ago(moment, now)) if state == jobs.STOPPED else tr(
+            "Finished {age}", age=_ago(moment, now))
+        said = _job_figures(row)
+        if said:
+            detail.append(f'<span class="job-last">{said}</span>')
+        if row["last_seconds"] >= 1:
+            detail.append(f'<span class="job-last">'
+                          f'{esc(tr("took {duration}", duration=_duration(row["last_seconds"])))}'
+                          f"</span>")
+    if row["link"]:
+        detail.append(f'<a class="job-link" href="{esc(row["link"])}">{tr("See the result")}'
+                      f'{icon("chevron-right")}</a>')
+    tone = _JOB_TONES.get(state, "idle")
+    subs = f'<span class="row-sub">{" · ".join(sub)}</span>' if sub else ""
+    more = f'<div class="job-detail">{"".join(detail)}</div>' if detail else ""
+    return (
+        f'<li class="job job-{esc(state)}">{_ico(name, tone, "sm")}'
+        f'<div class="row-main"><span class="row-title">{title}</span>{subs}{more}</div>'
+        f'<div class="row-end"><span>{end}</span></div></li>'
+    )
+
+
+def jobs_list(view: dict[str, Any]) -> str:
+    """The tasks, by where they stand, with the tabs that pick one state.
+    The page asks for it again by itself every few seconds."""
+    chosen, counts, now = view["chosen"], view["counts"], view["now"]
+    query = f"?state={chosen}" if chosen else ""
+    here = "" if chosen else ' aria-current="page"'
+    tabs = [f'<a href="/jobs"{here}>{tr("All")} <strong>{num(len(view["rows"]))}</strong></a>']
+    for key in view["sections"]:
+        title, name, _ = JOB_SECTIONS[key]
+        mark = ' aria-current="page"' if key == chosen else ""
+        tabs.append(f'<a href="/jobs?state={key}"{mark}>{icon(name)}{esc(tr(title))} '
+                    f'<strong>{num(counts[key])}</strong></a>')
+    parts = [f'<nav class="tabs" aria-label="{tr("Background tasks")}">{"".join(tabs)}</nav>']
+    shown = 0
+    for key in view["sections"]:
+        if chosen and key != chosen:
+            continue
+        states = view["section_states"][key]
+        rows = [row for row in view["rows"] if row["state"] in states]
+        if not rows:
+            continue
+        shown += len(rows)
+        title, name, tone = JOB_SECTIONS[key]
+        items = "".join(_job_row(row, now, view["everyone"]) for row in rows)
+        parts.append(_tile(f'<ul class="rows jobs">{items}</ul>', title=tr(title), name=name,
+                           tone=tone, ident=f"jobs-{key}",
+                           action=_chip(f"<strong>{num(len(rows))}</strong>")))
+    if not shown:
+        parts.append(f'<div class="panel"><p class="panel-empty">'
+                     f'{tr("No task here right now.")}</p></div>')
+    return (f'<div id="jobs" class="jobs-board" aria-live="polite" '
+            f'data-refresh="/jobs/list{esc(query)}" data-every="5000">{"".join(parts)}</div>')
+
+
+def jobs_page(email: str, view: dict[str, Any]) -> str:
+    """What the gateway does in the background: everything for an
+    administrator, the tasks of one's own mailboxes and calendars for anyone else."""
+    note = _tip(tr("The gateway keeps this list in memory: it starts again empty when the gateway restarts."))
+    lede = (tr("Everything the gateway does in the background, for every user.")
+            if view["everyone"] else
+            tr("What the gateway does in the background for your mailboxes and calendars."))
+    body = f"""{_header(tr("Background tasks"), note, name="layers")}
+<p class="lede">{esc(lede)}</p>
+{jobs_list(view)}"""
+    return page(body, title=tr("Background tasks"), wide=True, email=email, current="jobs")
