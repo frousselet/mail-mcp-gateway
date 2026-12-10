@@ -107,7 +107,6 @@ from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
 from mail_mcp.sieve import (
     ACTION_MEANINGS,
-    MAX_SCRIPT_BYTES,
     SieveClient,
     SieveError,
     check_name,
@@ -1018,7 +1017,7 @@ async def themes_save(request: Request) -> Response:
     if form.get("action") == "default":
         text = None
     else:
-        text = str(form.get("themes", "")).replace("\r\n", "\n")[:20_000]
+        text = str(form.get("themes", "")).replace("\r\n", "\n")
         if text.strip() == themes.DEFAULT_LIST.strip():
             text = None  # the default list, which follows the gateway's
     await _store().set_user_themes(uid, text)
@@ -1769,6 +1768,7 @@ async def _filters_view(connection: Any, box: MailAccount, **extra: Any) -> dict
         "read_only": box.read_only,
         "watch": _watch_view(box),
         "scan": _scan_view(box),
+        "trial": _trial_view(box),
         "blocklists": list(box.blocklists),
         "blocklist_action": box.blocklist_action,
         "blocklist_allow": list(box.blocklist_allow),
@@ -1828,6 +1828,23 @@ def _scan_view(box: MailAccount) -> dict[str, Any] | None:
         "problem": scan.problem,
         "moved": scan.moved,
         "found": [dict(found) for found in scan.found],
+    }
+
+
+def _trial_view(box: MailAccount) -> dict[str, Any] | None:
+    """The last trial of rules on a mailbox's whole inbox, for its Filters page."""
+    watcher = server.WATCHER
+    trial = watcher.trial(box.account_id) if watcher is not None else None
+    if trial is None:
+        return None
+    return {
+        "running": trial.running,
+        "started_at": trial.started_at,
+        "finished_at": trial.finished_at,
+        "total": trial.total,
+        "done": trial.done,
+        "error": trial.error,
+        "found": [dict(found) for found in trial.found],
     }
 
 
@@ -1976,7 +1993,7 @@ async def mailbox_blocklists_scan(request: Request) -> Response:
 
 @mcp.custom_route("/mailboxes/rules", methods=["POST"])
 async def mailbox_rules(request: Request) -> Response:
-    """Save the gateway's rules of a mailbox, or try them on its newest mail."""
+    """Save the gateway's rules of a mailbox, or try them on its whole inbox."""
     uid = _uid(request)
     if not uid:
         return RedirectResponse("/login", status_code=303)
@@ -2028,15 +2045,10 @@ async def mailbox_rules(request: Request) -> Response:
     except rulebook.RuleError as e:
         return await again(400, rules_error=tr("Not saved. {error}", error=str(e)))
     if str(form.get("do", "save")) == "preview":
-        client = ImapClient(box)
-        try:
-            found = await server.WATCHER.preview(compiled, client) if server.WATCHER else []
-        except ImapError as e:
-            return await again(502, rules_error=tr("Could not read the inbox: {error}",
-                                                   error=e.message))
-        finally:
-            await client.close()
-        return await again(preview=found)
+        if server.WATCHER is not None:
+            server.WATCHER.start_trial(box, compiled)
+            logger.info("User %s tries rules on the inbox of %s", uid, box.address)
+        return await again()
     saved = await _store().set_rules(
         connection.connection_id, box.account_id, script, owner_id=uid
     )
@@ -2048,6 +2060,24 @@ async def mailbox_rules(request: Request) -> Response:
         f"&account_id={box.account_id}&saved=rules",
         status_code=303,
     )
+
+
+@mcp.custom_route("/mailboxes/rules/trial", methods=["GET"])
+async def mailbox_rules_trial(request: Request) -> Response:
+    """The trial of rules on the whole inbox, alone: the page puts it in
+    place while it runs."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, box = _owned_mailbox(
+        uid, request.query_params.get("connection_id", ""),
+        request.query_params.get("account_id", ""),
+    )
+    if connection is None or box is None:
+        return HTMLResponse("", status_code=404)
+    view = {"connection_id": connection.connection_id, "account_id": box.account_id,
+            "now": time.time(), "trial": _trial_view(box)}
+    return HTMLResponse(ui.trial_panel(view))
 
 
 @mcp.custom_route("/mailboxes/filters/script", methods=["GET", "POST"])
@@ -2152,8 +2182,6 @@ async def _save_script(box: MailAccount, name: str, script: str, *, previous: st
                   "slashes or control characters.")
     if not script.strip():
         return tr("The script is empty: add a rule.")
-    if len(script.encode("utf-8")) > MAX_SCRIPT_BYTES:
-        return tr("The script is longer than {size} KB.", size=num(MAX_SCRIPT_BYTES // 1024))
     refused = refused_actions(script, previous)
     if refused:
         return tr(

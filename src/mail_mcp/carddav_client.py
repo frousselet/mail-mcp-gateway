@@ -38,7 +38,6 @@ CS = "http://calendarserver.org/ns/"
 NS = {"d": DAV, "card": CARDDAV, "cs": CS}
 
 MULTIGET_BATCH = 50
-MAX_CONTACTS = 20_000  # per account: a larger set is read up to this many
 RECHECK_SECONDS = 30  # a search within this long after the last read uses it as is
 
 _PROPFIND_PRINCIPAL = """<?xml version="1.0" encoding="utf-8"?>
@@ -263,17 +262,14 @@ class CardDavClient:
         listed = await self._list_books()
         known = self._books or {}
         books: dict[str, AddressBook] = {}
-        budget = MAX_CONTACTS
         for book in listed:
             previous = known.get(book.href)
             if previous is not None:
                 book.cards = previous.cards
                 if book.ctag and book.ctag == previous.ctag and not refresh:
                     books[book.href] = book
-                    budget -= len(book.cards)
                     continue
-            await self._sync(book, budget)
-            budget -= len(book.cards)
+            await self._sync(book)
             books[book.href] = book
         self._books = books
         self._read_at = now
@@ -282,7 +278,7 @@ class CardDavClient:
     def _all(self) -> list[Contact]:
         return [card for book in (self._books or {}).values() for card in book.cards.values()]
 
-    async def _sync(self, book: AddressBook, budget: int) -> None:
+    async def _sync(self, book: AddressBook) -> None:
         """List the cards of one book and read those that are new or changed."""
         response = await self._request(
             "PROPFIND", self.absolute(book.href), body=_PROPFIND_CARDS, depth="1",
@@ -303,12 +299,6 @@ class CardDavClient:
                 continue
             etag = entry.find(".//d:getetag", NS)
             etags[path] = (etag.text or "").strip() if etag is not None and etag.text else ""
-        if len(etags) > budget:
-            logger.warning(
-                "%s holds more than %d contacts; only the first are read.",
-                self.account.address, MAX_CONTACTS,
-            )
-            etags = dict(list(etags.items())[: max(0, budget)])
         cards = {href: card for href, card in book.cards.items() if href in etags}
         stale = [href for href, etag in etags.items()
                  if href not in cards or not etag or cards[href].etag != etag]

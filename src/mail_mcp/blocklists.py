@@ -51,7 +51,6 @@ REFRESH_SECONDS = 86400.0  # a list is downloaded again once a day
 RETRY_SECONDS = 3600.0  # after a failed download
 MAX_BYTES = 64 * 1024 * 1024  # a list bigger than this is refused
 TIMEOUT = 120.0
-MAX_ALLOWED = 500  # domains a mailbox may exempt
 BODY_BYTES = 512 * 1024  # how much of a message is read for its links
 MAX_LINKS = 500  # links looked at per message
 MAX_PARTS = 20  # text parts looked at per message

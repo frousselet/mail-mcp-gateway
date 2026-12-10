@@ -499,6 +499,18 @@ async def test_the_tool_only_searches_the_connections_mailboxes(tool, indexer, i
     assert "UID: `2`" in out
 
 
+async def test_the_tool_returns_as_many_hits_as_asked(tool, indexer, index, box):
+    await indexer.run_once()
+    index.add(box.account_id, "INBOX", [
+        Document(uid=1000 + n, date=None, subject=f"Note {n}", sender="", recipients="",
+                 body="jeudi", attachments="", message_id="", size=0)
+        for n in range(150)
+    ])
+    out = await tool(query="jeudi", limit=200)  # no ceiling of the gateway's own
+    assert "151 of 151 indexed message(s)" in out
+    assert out.count("Folder: INBOX | UID: `") == 151
+
+
 async def test_the_tool_says_when_a_mailbox_has_no_index(tool):
     out = await tool(query="jeudi", account="plain@example.test")
     assert out.startswith("Error:")

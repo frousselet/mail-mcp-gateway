@@ -15,8 +15,6 @@ from typing import Any
 from mail_mcp.accounts import MailAccount
 from mail_mcp.message import ParsedMessage, decode_value, display_address, html_to_text
 
-MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
-
 
 class ComposeError(ValueError):
     """Raised when an outgoing message cannot be built from the arguments."""
@@ -96,8 +94,10 @@ def _bare(address: str) -> str:
 
 
 def attach_files(message: EmailMessage, attachments: list[dict[str, Any]] | None) -> None:
-    """Attach ``[{filename, content_base64, content_type?}, ...]`` to a message."""
-    total = 0
+    """Attach ``[{filename, content_base64, content_type?}, ...]`` to a message.
+
+    The gateway sets no size of its own: the SMTP server says the largest
+    message it takes (:func:`mail_mcp.smtp_client.send`)."""
     for item in attachments or []:
         if not isinstance(item, dict):
             raise ComposeError(
@@ -114,11 +114,6 @@ def attach_files(message: EmailMessage, attachments: list[dict[str, Any]] | None
             payload = base64.b64decode(str(encoded), validate=False)
         except (binascii.Error, ValueError) as e:
             raise ComposeError(f"Attachment {filename!r} is not valid base64.") from e
-        total += len(payload)
-        if total > MAX_ATTACHMENT_BYTES:
-            raise ComposeError(
-                f"Attachments exceed the {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB limit."
-            )
         content_type = str(
             item.get("content_type")
             or mimetypes.guess_type(filename)[0]
@@ -197,12 +192,11 @@ def build_message(
     )
 
 
-def _quote_body(original: ParsedMessage, limit: int = 8000) -> str:
+def _quote_body(original: ParsedMessage) -> str:
     """Quote the original body the way a mail client does."""
     when = original.date.strftime("%d %b %Y at %H:%M") if original.date else "an earlier date"
     lines = [f"On {when}, {original.from_ or 'the sender'} wrote:"]
-    body = original.body[:limit]
-    lines += [f"> {line}" for line in body.splitlines()]
+    lines += [f"> {line}" for line in original.body.splitlines()]
     return "\n".join(lines)
 
 

@@ -192,7 +192,7 @@ CREATE INDEX IF NOT EXISTS attached_doc ON attached (doc_id);
 """
 NO_FILE = -1
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
-FUSED = 100  # candidates taken from each ranking
+FUSED = 100  # candidates taken from each ranking, at least; twice the results asked for
 
 
 class QueryError(ValueError):
@@ -1470,7 +1470,8 @@ class MailIndex:
         if filters is None:
             return []
         clause, params = filters
-        by_meaning = [doc_id for doc_id, _ in self.nearest(vector, clause, params, FUSED)]
+        candidates = max(FUSED, 2 * limit)
+        by_meaning = [doc_id for doc_id, _ in self.nearest(vector, clause, params, candidates)]
         by_words: list[int] = []
         snippets: dict[int, tuple[str, str]] = {}
         try:
@@ -1485,7 +1486,7 @@ class MailIndex:
                     "snippet(fts, 5, '**', '**', '…', 24) "
                     "FROM fts CROSS JOIN docs d ON d.id = fts.rowid "
                     f"WHERE fts MATCH ? AND {clause} ORDER BY bm25(fts, {weights}) LIMIT ?",
-                    [expression, *params, FUSED],
+                    [expression, *params, candidates],
                 ):
                     by_words.append(int(doc_id))
                     snippets[int(doc_id)] = (text or "", files or "")

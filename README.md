@@ -111,6 +111,11 @@ change, and returns the new UID. A draft keeps its Bcc recipients in the
 message, the way mail clients do; `send_draft` honours them in the envelope and
 strips them from what goes out.
 
+The gateway sets no size of its own for attachments: the SMTP server says the
+largest message it takes (`SIZE` in its EHLO answer, RFC 1870; 20 MB at iCloud),
+and a message above it is refused before it is sent, with both sizes. A reply
+quotes the whole original.
+
 `edit_message` does the same for any other message, in any folder: subject,
 recipients, body or attachments. The modified version keeps the original's
 Message-ID (it stays in its conversation), date, flags and every other header,
@@ -231,7 +236,7 @@ imported cards are written by others.
 
 `list_subscriptions` reads only header fields (From, List-Id, List-Unsubscribe,
 List-Unsubscribe-Post, Precedence, Message-ID) of what arrived over the last
-30 days, or up to 180: the inbox, archives and the person's own folders, not
+30 days, or as many days as asked: the inbox, archives and the person's own folders, not
 Junk, Trash, Sent or Drafts. Bulk mail (List-Unsubscribe, List-Id or
 `Precedence: bulk`) is grouped by List-Id, else by sender, and the lists that
 sent the most come first, with how many of their messages are still unread
@@ -287,7 +292,9 @@ that the script on the server already holds may stay, if they come back
 exactly as they were, conditions included, and use no variables; that is
 what lets the agent add a rule to a script that also holds the owner's
 automatic reply. The server checks every script (`CHECKSCRIPT`) before it is
-saved, and `set_filter` returns the previous version. Only one script runs at
+saved, and `set_filter` returns the previous version. The size of a script is
+the server's to limit (`QUOTA/MAXSIZE`, RFC 5804; 1 MiB by default in Dovecot):
+its refusal is passed on as it is. Only one script runs at
 a time: activating another one stops the one that ran, and the tool says so.
 With *Read only*, the agent can read the filters but not change them.
 
@@ -296,15 +303,16 @@ With *Read only*, the agent can read the filters but not change them.
 | Tool        | Description                                                        |
 | ----------- | ------------------------------------------------------------------ |
 | `get_rules` | The rules, how the gateway watches the inbox, what they did lately |
-| `set_rules` | Replace the rules; `dry_run` tries them on the 20 newest messages  |
+| `set_rules` | Replace the rules; `dry_run` tries them on the whole inbox         |
 
 Many services give a client no filters to write (iCloud, Gmail, and every
 server without ManageSieve). Tick **Apply rules in the gateway** in a
 mailbox's settings and the gateway sorts the mail itself: it watches the
 inbox, reads each new message's header (without marking it read), runs the
 rules and carries out what they decide with IMAP. You write the rules on the
-mailbox's **Filters** page (with a button to try them on the 20 newest
-messages first), or the agent writes them with `set_rules`.
+mailbox's **Filters** page (with a button to try them on the whole inbox
+first: it runs in the background, the page shows how far it has read, then
+the messages the rules would act on), or the agent writes them with `set_rules`.
 
 - **When**: with IMAP IDLE, on a second connection to the server, the gateway
   hears of new mail the moment it arrives; a server without IDLE is asked at
@@ -625,7 +633,7 @@ the mail received (Sent, Drafts, Junk and Trash left out).
   Logement, Travail, Développement, Serveurs, Lettres d'information,
   Promotions, Sécurité des comptes and so on), each with a few French and
   English words that describe it. **Edit the themes**, under the cloud, opens
-  it: one theme a line, `Name : words ; more words`, 60 at most. Each person
+  it: one theme a line, `Name : words ; more words`, as many as you like. Each person
   has their own list; **Use the default list** brings the gateway's back.
 - **The groups**: the messages are grouped by meaning and by the words of
   their subjects, weighed alike (spherical k-means, as many groups as the
@@ -705,13 +713,13 @@ describes (**Edit settings**).
   Otherwise these cover the last 30 days, read from the mail server itself:
   one `SEARCH SINCE` per folder, then the envelope, flags and structure of each
   message found, never a body. Received mail counts the inbox, archives and
-  folders of one's own (40 at most, the newest 3,000 messages of each), a
+  folders of one's own (every folder, every message of the 30 days), a
   message under several Gmail labels once.
-- **Calendar accounts**: the past year and the next 90 days of every calendar,
+- **Calendar accounts**: every past event and the next 90 days of every calendar,
   recurring events expanded: events in the next 7 and 30 days and the past 30
-  with the hours booked, invitations waiting for an answer, events per month,
-  hours booked per week, when events start, events by calendar and the people
-  met most.
+  with the hours booked, invitations waiting for an answer, events per month
+  (per year past three years), hours booked per week, when events start,
+  events by calendar and the people met most.
 - **Who stays private**: names (senders, recipients, attendees) are shown to
   the mailbox's own user only, never on the admin pages, and are kept in
   memory, never written to disk. Readings run in the background, three at a

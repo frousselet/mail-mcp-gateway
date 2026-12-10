@@ -22,8 +22,6 @@ from typing import Any
 from mail_mcp import bodystructure
 
 WINDOW_DAYS = 30
-FOLDER_LIMIT = 3000  # newest messages read per folder
-MAX_FOLDERS = 40  # folders read for received mail, the inbox first
 TOP = 10
 
 # Folders whose mail was not received: what you wrote, threw away or was
@@ -210,9 +208,7 @@ class RecentMail:
     files_out: Files = field(default_factory=Files)
     has_junk: bool = False
     has_sent: bool = False
-    capped: bool = False  # some folder held more than FOLDER_LIMIT new messages
     folders_read: int = 0
-    folders_skipped: int = 0
     mailboxes: int = 1
 
     @property
@@ -267,8 +263,6 @@ async def collect(
     *,
     now: float | None = None,
     days: int = WINDOW_DAYS,
-    limit: int = FOLDER_LIMIT,
-    max_folders: int = MAX_FOLDERS,
 ) -> RecentMail:
     """Read the last ``days`` days of one mailbox from its server."""
     keys = window(now, days)
@@ -285,14 +279,12 @@ async def collect(
         return None if index is None else (index, moment)
 
     received = _received_folders(folders)
-    stats.folders_skipped = max(0, len(received) - max_folders)
     # Gmail shows one message under each of its labels: a Message-ID seen
     # once is not counted again.
     seen: set[str] = set()
-    for folder in received[:max_folders]:
-        messages, total = await client.arrivals_since(folder.raw_name, first, limit=limit)
+    for folder in received:
+        messages, _ = await client.arrivals_since(folder.raw_name, first)
         stats.folders_read += 1
-        stats.capped = stats.capped or total > len(messages)
         for entry in messages:
             found = day_of(entry)
             if found is None:
@@ -322,8 +314,7 @@ async def collect(
     junk = next((f for f in folders if f.selectable and f.role == "junk"), None)
     if junk is not None:
         stats.has_junk = True
-        messages, total = await client.arrivals_since(junk.raw_name, first, limit=limit)
-        stats.capped = stats.capped or total > len(messages)
+        messages, _ = await client.arrivals_since(junk.raw_name, first)
         for entry in messages:
             found = day_of(entry)
             if found is None:
@@ -336,8 +327,7 @@ async def collect(
     sent = next((f for f in folders if f.selectable and f.role == "sent"), None)
     if sent is not None:
         stats.has_sent = True
-        messages, total = await client.arrivals_since(sent.raw_name, first, limit=limit)
-        stats.capped = stats.capped or total > len(messages)
+        messages, _ = await client.arrivals_since(sent.raw_name, first)
         for entry in messages:
             found = day_of(entry)
             if found is None:
@@ -387,9 +377,7 @@ def combine(parts: Iterable[RecentMail | None]) -> RecentMail | None:
         out.files_out.merge(part.files_out)
         out.has_junk = out.has_junk or part.has_junk
         out.has_sent = out.has_sent or part.has_sent
-        out.capped = out.capped or part.capped
         out.folders_read += part.folders_read
-        out.folders_skipped += part.folders_skipped
         out.mailboxes += part.mailboxes
     return out
 

@@ -70,6 +70,13 @@ def _connect(account: MailAccount, context: ssl.SSLContext) -> smtplib.SMTP:
     return server
 
 
+def largest_message(server: smtplib.SMTP) -> int:
+    """The largest message the server takes, in bytes, from the SIZE keyword
+    of its EHLO answer (RFC 1870); 0 when it names none."""
+    value = str(server.esmtp_features.get("size", "")).strip()
+    return int(value) if value.isdigit() else 0
+
+
 def _authenticate(
     server: smtplib.SMTP, account: MailAccount, access_token: str | None
 ) -> None:
@@ -130,6 +137,17 @@ async def send(
         except smtplib.SMTPException as e:
             server.close()
             raise SmtpError(tr("SMTP authentication failed."), detail=str(e)) from e
+        largest = largest_message(server)
+        if largest and len(message) > largest:
+            try:
+                server.quit()
+            except smtplib.SMTPException:
+                server.close()
+            raise SmtpError(
+                f"The message is {len(message)} bytes; {account.smtp_host} takes "
+                f"{largest} bytes at most (SIZE in its EHLO answer, RFC 1870). "
+                "Send smaller attachments, or a link to the file.",
+            )
         try:
             refused = server.sendmail(envelope_from, recipients, message)
         except smtplib.SMTPRecipientsRefused as e:

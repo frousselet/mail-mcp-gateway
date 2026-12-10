@@ -175,7 +175,7 @@ async def test_the_last_30_days_of_a_mailbox(account, mailbox_month):
     assert {kind for kind, _, _ in stats.files_in.by_kind()} == {"PDF", "Images"}
     assert stats.files_out.by_kind()[0][:2] == ("Documents", 1)
     assert stats.files_in.largest > 0 and stats.bytes_received > 0
-    assert not stats.capped and stats.folders_read == 2
+    assert stats.folders_read == 2
 
 
 async def test_a_mailbox_without_junk_has_no_spam_share(account, imap_server):

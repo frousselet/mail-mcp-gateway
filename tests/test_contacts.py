@@ -205,6 +205,14 @@ async def test_search_contacts_lists_people_with_their_uid(tools):
     assert (await tools.search_contacts(query="  ")).startswith("Error:")
 
 
+async def test_search_contacts_returns_as_many_people_as_asked(tools, carddav_server):
+    for n in range(130):
+        carddav_server.book.put(f"m{n}", vcard(f"M-{n}", f"Martin {n}", f"EMAIL:m{n}@example.test"))
+    out = await tools.search_contacts(query="martin", limit=200)  # no ceiling of its own
+    assert "131 of 131 contact(s) matching `martin`" in out
+    assert out.count("UID: `") == 131
+
+
 async def test_group_cards_are_not_people(tools, carddav_server):
     carddav_server.book.put(
         "family", "BEGIN:VCARD\nVERSION:3.0\nUID:G1\nFN:Elise family\n"

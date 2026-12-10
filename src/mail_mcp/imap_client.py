@@ -966,11 +966,11 @@ class ImapClient:
         return out
 
     async def arrivals_since(
-        self, raw: str, since: date, *, limit: int = 3000, chunk: int = 500
+        self, raw: str, since: date, *, limit: int | None = None, chunk: int = 500
     ) -> tuple[list[dict[str, Any]], int]:
         """What a folder received since a day: ``(newest messages, how many in all)``.
 
-        For each of the newest ``limit`` messages: its UID, when the server
+        For each message (the newest ``limit`` when one is given): its UID, when the server
         received it (INTERNALDATE, as a timestamp), its size, flags, envelope
         and MIME structure, as parsed lists. Bodies are not downloaded and
         nothing is marked read.
@@ -993,7 +993,8 @@ class ImapClient:
             )
         uids = sorted(int(u) for u in (data[0] or b"").split() if u.isdigit())
         total = len(uids)
-        uids = uids[-max(0, limit):] if limit else []
+        if limit is not None:
+            uids = uids[-max(0, limit):] if limit else []
         out: list[dict[str, Any]] = []
         for start in range(0, len(uids), max(1, chunk)):
             batch = uids[start : start + chunk]
@@ -1063,12 +1064,12 @@ class ImapClient:
         return _dates_reply(data)
 
     async def headers_since(
-        self, raw: str, since: date, fields: str, *, limit: int = 3000, chunk: int = 500
+        self, raw: str, since: date, fields: str, *, limit: int | None = None, chunk: int = 500
     ) -> tuple[list[dict[str, Any]], int]:
         """Some header fields of what a folder received since a day.
 
-        ``(newest messages, how many in all)``; for each of the newest
-        ``limit``: its UID, flags, INTERNALDATE (a timestamp) and the raw
+        ``(messages, how many in all)``; for each (the newest ``limit`` when
+        one is given): its UID, flags, INTERNALDATE (a timestamp) and the raw
         ``fields`` (``"FROM LIST-ID"``). Nothing is marked read.
         """
         day = f"{since.day:02d}-{_MONTHS[since.month - 1]}-{since.year:04d}"
@@ -1089,7 +1090,8 @@ class ImapClient:
             )
         uids = sorted(int(u) for u in (data[0] or b"").split() if u.isdigit())
         total = len(uids)
-        uids = uids[-max(0, limit):] if limit else []
+        if limit is not None:
+            uids = uids[-max(0, limit):] if limit else []
         spec = f"(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS ({fields})])"
         out: list[dict[str, Any]] = []
         for start in range(0, len(uids), max(1, chunk)):

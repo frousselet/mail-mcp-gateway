@@ -1,4 +1,4 @@
-"""What a calendar account holds: the past year and the next 90 days.
+"""What a calendar account holds: every past event and the next 90 days.
 
 One time-range query per calendar, recurring events expanded the way the
 agent's tools expand them, then counted in the account's time zone. Like the
@@ -24,7 +24,10 @@ from mail_mcp.events import zone
 
 logger = logging.getLogger("mail-mcp.calstats")
 
-PAST_DAYS = 365
+# The past is read whole, from 1970. The future needs an end: an event that
+# repeats with neither COUNT nor UNTIL has no last occurrence (RFC 5545,
+# 3.3.10), and the page looks three months ahead.
+EARLIEST = datetime.date(1970, 1, 1)
 AHEAD_DAYS = 90
 COUNT_TIMEOUT = 180.0  # per calendar account
 LONGEST_COUNTED = 24 * 60  # minutes: a week-long event is not 168 hours of meetings
@@ -41,10 +44,10 @@ class CalendarStats:
     unreadable: list[str] = field(default_factory=list)  # calendars that failed
     months: Counter = field(default_factory=Counter)  # YYYY-MM: events starting then
     weeks: Counter = field(default_factory=Counter)  # Monday's date: hours booked
-    days: Counter = field(default_factory=Counter)  # YYYY-MM-DD: events, past year
+    days: Counter = field(default_factory=Counter)  # YYYY-MM-DD: events, in the past
     grid: list[list[int]] = field(default_factory=lambda: [[0] * 24 for _ in range(7)])
     by_calendar: Counter = field(default_factory=Counter)
-    people: Counter = field(default_factory=Counter)  # attendees met, past year
+    people: Counter = field(default_factory=Counter)  # attendees met, in the past
     durations: list[int] = field(default_factory=list)  # minutes, timed events
     past_30: int = 0
     next_7: int = 0
@@ -155,7 +158,7 @@ async def collect(client: Any, account: Any, *, now: float | None = None) -> Cal
     tz = zone(account.timezone)
     moment = datetime.datetime.fromtimestamp(now if now is not None else time.time(), tz)
     today = datetime.datetime.combine(moment.date(), datetime.time(0, 0), tzinfo=tz)
-    start = today - datetime.timedelta(days=PAST_DAYS)
+    start = datetime.datetime.combine(EARLIEST, datetime.time(0, 0), tzinfo=tz)
     end = today + datetime.timedelta(days=AHEAD_DAYS + 1)
     stats = CalendarStats(zone=account.timezone or "UTC")
     own = {value.strip().lower() for value in (account.address, account.username) if value}

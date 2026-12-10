@@ -1100,14 +1100,14 @@ async def test_a_person_edits_their_list_of_themes(client, gateway):
     page = await client.get("/themes")
     assert page.status_code == 200
     assert "Factures : facture, montant à payer" in page.text  # the default list
-    assert "20 / 60" in page.text
+    assert 'title="Themes listed">' in page.text and "20</span>" in page.text
     assert "Use the default list" not in page.text
 
     saved = await client.post("/themes", data={"themes": "Jardin : potager\r\nVélo", "action": "save"})
     assert saved.status_code == 303 and saved.headers["location"] == "/themes?notice=themes_saved"
     assert gateway.store.get_user(gateway.owner)["themes"] == "Jardin : potager\nVélo"
     page = await client.get("/themes?notice=themes_saved")
-    assert "Themes saved." in page.text and "2 / 60" in page.text
+    assert "Themes saved." in page.text and "2</span>" in page.text
     assert "Use the default list" in page.text
     assert "themes" not in gateway.store.get_user(gateway.bob)  # one person's list only
 
