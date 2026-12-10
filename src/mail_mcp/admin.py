@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mail_mcp import growth, mailstats
+from mail_mcp import growth, jobs, mailstats
 from mail_mcp.accounts import MailAccount
 from mail_mcp.calendars import CalendarAccount
 from mail_mcp.imap_client import ImapClient
@@ -183,6 +183,8 @@ class MailHistory:
 class MailCounter:
     """Counts the mail of each mailbox in the background and keeps the result."""
 
+    kind = jobs.COUNT  # its tasks on the Tasks page
+
     def __init__(
         self,
         client_factory: Callable[[MailAccount], ImapClient] | None = None,
@@ -212,6 +214,8 @@ class MailCounter:
         self._dates: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {}
         self._semaphore: asyncio.Semaphore | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        # When every mailbox is counted again (the housekeeping sets it), for the Tasks page.
+        self.next_round_at = 0.0
 
     def result(self, account: MailAccount) -> MailCount | None:
         """The last count of this mailbox, unless its server or login changed since."""
@@ -244,6 +248,7 @@ class MailCounter:
                 continue
             task = asyncio.get_running_loop().create_task(self._run(account))
             self._tasks[account.account_id] = task
+            jobs.BOARD.job(self.kind, account.account_id, subject=account.address).queue()
             task.add_done_callback(
                 lambda _t, account_id=account.account_id: self._tasks.pop(account_id, None)
             )
@@ -262,6 +267,7 @@ class MailCounter:
 
     def forget(self, account_ids: Iterable[str]) -> None:
         for account_id in account_ids:
+            jobs.BOARD.forget(self.kind, account_id)
             self._results.pop(account_id, None)
             self._dates.pop(account_id, None)
             task = self._tasks.pop(account_id, None)
@@ -275,11 +281,27 @@ class MailCounter:
         return self._semaphore
 
     async def _run(self, account: Any) -> None:
-        async with self._limit():
-            result = await self.count(account)
+        job = jobs.BOARD.job(self.kind, account.account_id, subject=account.address)
+        try:
+            async with self._limit():  # a few at a time: the others wait their turn
+                job.start()
+                result = await self.count(account)
+        except asyncio.CancelledError:
+            job.stop()
+            raise
+        next_at = self.next_round_at if self.next_round_at > time.time() else 0.0
+        if result.error:
+            job.fail(result.error, next_at=next_at)
+        else:
+            job.finish(next_at=next_at, **self.figures(result))
         self._results[account.account_id] = (self.identity(account), result)
         if self.history is not None:
             self.history.record(account.account_id, self.identity(account), result)
+
+    @staticmethod
+    def figures(result: Any) -> dict[str, int]:
+        """What a count found, for its task."""
+        return {"messages": result.total}
 
     async def count(self, account: MailAccount) -> MailCount:
         """Ask the server; never raises (a failure is kept as the result's error)."""

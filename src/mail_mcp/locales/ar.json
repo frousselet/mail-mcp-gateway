@@ -1617,5 +1617,121 @@
   "many": "نُقلت {count} رسالة إلى البريد غير المرغوب فيه.",
   "other": "نُقلت {count} رسالة إلى البريد غير المرغوب فيه."
  },
- "Nothing was moved: {error}": "لم يُنقل شيء: {error}"
+ "Nothing was moved: {error}": "لم يُنقل شيء: {error}",
+ "Background tasks": "المهام في الخلفية",
+ "Mail index": "فهرس البريد",
+ "Search by meaning": "البحث بالمعنى",
+ "Inbox watch": "مراقبة البريد الوارد",
+ "Inbox scan with the lists": "فحص البريد الوارد بالقوائم",
+ "Rules tried on the inbox": "تجربة القواعد على البريد الوارد",
+ "Mail count": "إحصاء البريد",
+ "Calendar count": "إحصاء التقويمات",
+ "Server check": "فحص الخادم",
+ "List download": "تنزيل قائمة",
+ "Housekeeping": "الصيانة",
+ "Running": "قيد التشغيل",
+ "Queued": "في قائمة الانتظار",
+ "Scheduled": "مجدولة",
+ "Finished": "منتهية",
+ "Waits for new mail": "ينتظر بريدًا جديدًا",
+ "Listening for new mail": "يترقب البريد الجديد",
+ "When the dashboard is opened, at most once an hour": "عند فتح لوحة المعلومات، مرة واحدة في الساعة على الأكثر",
+ "When a page shows its figures, at most once an hour": "عندما تعرض صفحة أرقامه، مرة واحدة في الساعة على الأكثر",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "تحتفظ البوابة بهذه القائمة في الذاكرة: تبدأ فارغة من جديد عند إعادة تشغيل البوابة.",
+ "Everything the gateway does in the background, for every user.": "كل ما تفعله البوابة في الخلفية، لكل المستخدمين.",
+ "What the gateway does in the background for your mailboxes and calendars.": "ما تفعله البوابة في الخلفية لصناديق بريدك وتقويماتك.",
+ "Started {age}": "بدأت {age}",
+ "{count} new message indexed": {
+  "zero": "لم تُفهرَس أي رسالة جديدة",
+  "one": "فُهرِست رسالة جديدة واحدة",
+  "two": "فُهرِست رسالتان جديدتان",
+  "few": "فُهرِست {count} رسائل جديدة",
+  "many": "فُهرِست {count} رسالة جديدة",
+  "other": "فُهرِست {count} رسالة جديدة"
+ },
+ "Naming {count} group": {
+  "zero": "تسمية {count} مجموعة",
+  "one": "تسمية مجموعة واحدة",
+  "two": "تسمية مجموعتين",
+  "few": "تسمية {count} مجموعات",
+  "many": "تسمية {count} مجموعة",
+  "other": "تسمية {count} مجموعة"
+ },
+ "Waiting for its turn": "ينتظر دوره",
+ "{count} event or task read": {
+  "zero": "لم يُقرأ أي حدث أو مهمة",
+  "one": "قُرئ حدث أو مهمة واحدة",
+  "two": "قُرئ حدثان أو مهمتان",
+  "few": "قُرئت {count} أحداث أو مهام",
+  "many": "قُرئ {count} حدثًا أو مهمة",
+  "other": "قُرئ {count} حدث أو مهمة"
+ },
+ "{done} of {total}": "{done} من {total}",
+ "Waiting for {duration}": "ينتظر منذ {duration}",
+ "Next try at {time}": "المحاولة التالية في {time}",
+ "See the result": "عرض النتيجة",
+ "No task here right now.": "لا توجد مهمة هنا حاليًا.",
+ "Last run {age}": "آخر تشغيل {age}",
+ "Stopped {age}": "توقفت {age}",
+ "Finished {age}": "انتهت {age}",
+ "{count} entry": {
+  "zero": "{count} إدخال",
+  "one": "إدخال واحد",
+  "two": "إدخالان",
+  "few": "{count} إدخالات",
+  "many": "{count} إدخالًا",
+  "other": "{count} إدخال"
+ },
+ "Next run at {time}": "التشغيل التالي في {time}",
+ "unchanged since the last download": "دون تغيير منذ آخر تنزيل",
+ "{count} theme": {
+  "zero": "{count} موضوع",
+  "one": "موضوع واحد",
+  "two": "موضوعان",
+  "few": "{count} مواضيع",
+  "many": "{count} موضوعًا",
+  "other": "{count} موضوع"
+ },
+ "Due now": "مستحق الآن",
+ "{count} message read": {
+  "zero": "لم تُقرأ أي رسالة",
+  "one": "قُرئت رسالة واحدة",
+  "two": "قُرئت رسالتان",
+  "few": "قُرئت {count} رسائل",
+  "many": "قُرئت {count} رسالة",
+  "other": "قُرئت {count} رسالة"
+ },
+ "took {duration}": "استغرق {duration}",
+ "{count} caught": {
+  "zero": "لم تُلتقَط أي رسالة",
+  "one": "التُقطت رسالة واحدة",
+  "two": "التُقطت رسالتان",
+  "few": "التُقطت {count} رسائل",
+  "many": "التُقطت {count} رسالة",
+  "other": "التُقطت {count} رسالة"
+ },
+ "{count} the rules act on": {
+  "zero": "لا تنطبق القواعد على أي رسالة",
+  "one": "تنطبق القواعد على رسالة واحدة",
+  "two": "تنطبق القواعد على رسالتين",
+  "few": "تنطبق القواعد على {count} رسائل",
+  "many": "تنطبق القواعد على {count} رسالة",
+  "other": "تنطبق القواعد على {count} رسالة"
+ },
+ "{count} message sorted since the gateway started": {
+  "zero": "لم تُفرَز أي رسالة منذ بدء البوابة",
+  "one": "فُرِزت رسالة واحدة منذ بدء البوابة",
+  "two": "فُرِزت رسالتان منذ بدء البوابة",
+  "few": "فُرِزت {count} رسائل منذ بدء البوابة",
+  "many": "فُرِزت {count} رسالة منذ بدء البوابة",
+  "other": "فُرِزت {count} رسالة منذ بدء البوابة"
+ },
+ "{count} moved to Junk": {
+  "zero": "لم تُنقَل أي رسالة إلى البريد غير المرغوب فيه",
+  "one": "نُقلت رسالة واحدة إلى البريد غير المرغوب فيه",
+  "two": "نُقلت رسالتان إلى البريد غير المرغوب فيه",
+  "few": "نُقلت {count} رسائل إلى البريد غير المرغوب فيه",
+  "many": "نُقلت {count} رسالة إلى البريد غير المرغوب فيه",
+  "other": "نُقلت {count} رسالة إلى البريد غير المرغوب فيه"
+ }
 }

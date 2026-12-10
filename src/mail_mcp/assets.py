@@ -753,6 +753,28 @@ tbody:first-of-type tr.day th { padding-top: var(--s2); }
 .row-sub.wrap { white-space: normal; }
 .row-end { display: flex; align-items: center; gap: var(--s3); flex: none; color: var(--ink-3); font-size: var(--t-sm); }
 .rows a.row-title:hover { color: var(--accent); }
+
+/* Tasks: what the gateway does in the background. */
+.jobs-board > .tile { margin-bottom: var(--s5); }
+.jobs > li { align-items: flex-start; }
+.jobs > li > .ico { margin-top: 2px; }
+.jobs .row-end { padding-top: 2px; text-align: end; }
+.job-of { color: var(--ink-3); font-weight: 600; }
+.job-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s2); margin-top: 4px; font-size: var(--t-sm); color: var(--ink-2); }
+.job-detail .progress { flex: 1 1 10rem; margin: 0; }
+.job-now { font-variant-numeric: tabular-nums; }
+.job-last + .job-last::before { content: "·"; margin-inline-end: var(--s2); color: var(--ink-3); }
+.job-error { color: var(--ink-2); overflow-wrap: anywhere; }
+.job-link { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; }
+.job-link .i { width: .9rem; height: .9rem; }
+@media (max-width: 40rem) {
+  .rows.jobs > li { flex-wrap: wrap; row-gap: 2px; }
+  .rows.jobs > li > .row-main { flex: 1 1 calc(100% - 1.85rem - var(--s3)); }
+  .rows.jobs > li > .row-end { flex: 1 1 100%; margin: 0; padding: 0; padding-inline-start: calc(1.85rem + var(--s3)); justify-content: flex-start; text-align: start; }
+  .rows.jobs .row-title { white-space: normal; }
+  .rows.jobs .job-last { flex: 1 1 100%; }
+  .rows.jobs .job-last + .job-last::before { content: none; }
+}
 .empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3);
   padding: var(--s6) var(--s4); color: var(--ink-3); text-align: center; font-weight: 600;
@@ -1978,6 +2000,8 @@ function localiseTimestamps(root) {
       cell.textContent = moment.toLocaleDateString(PAGE_LANG, { day: 'numeric', month: 'long', year: 'numeric' });
     } else if (part === 'time') {
       cell.textContent = moment.toLocaleTimeString(PAGE_LANG, { hour: '2-digit', minute: '2-digit' });
+    } else if (part === 'weekday-time') {
+      cell.textContent = moment.toLocaleString(PAGE_LANG, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
     } else {
       cell.textContent = moment.toLocaleString(PAGE_LANG);
     }

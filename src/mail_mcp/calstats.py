@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from mail_mcp import jobs
 from mail_mcp.admin import COUNT_CONCURRENCY, COUNT_MAX_AGE, MailCounter
 from mail_mcp.events import zone
 
@@ -207,6 +208,8 @@ def combine(parts: Iterable[CalendarStats | None]) -> CalendarStats | None:
 class CalendarCounter(MailCounter):
     """Reads each calendar account in the background and keeps the result."""
 
+    kind = jobs.CALENDAR_COUNT
+
     def __init__(
         self,
         client_factory: Callable[[Any], Any] | None = None,
@@ -223,6 +226,10 @@ class CalendarCounter(MailCounter):
     @staticmethod
     def identity(account: Any) -> str:
         return _identity(account)
+
+    @staticmethod
+    def figures(result: Any) -> dict[str, int]:
+        return {"calendars": result.calendars}
 
     async def count(self, account: Any) -> CalendarStats:  # type: ignore[override]
         """Ask the server; never raises (a failure is kept as the result's error)."""

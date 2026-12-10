@@ -1287,5 +1287,71 @@
  "{count} message moved to Junk.": {
   "other": "已把 {count} 封邮件移到垃圾邮件。"
  },
- "Nothing was moved: {error}": "没有移动任何邮件：{error}"
+ "Nothing was moved: {error}": "没有移动任何邮件：{error}",
+ "Background tasks": "后台任务",
+ "Mail index": "邮件索引",
+ "Search by meaning": "按含义搜索",
+ "Inbox watch": "收件箱监视",
+ "Inbox scan with the lists": "用列表扫描收件箱",
+ "Rules tried on the inbox": "在收件箱上试用规则",
+ "Mail count": "邮件统计",
+ "Calendar count": "日历统计",
+ "Server check": "服务器检查",
+ "List download": "列表下载",
+ "Housekeeping": "维护",
+ "Running": "运行中",
+ "Queued": "排队中",
+ "Scheduled": "已计划",
+ "Finished": "已完成",
+ "Waits for new mail": "等待新邮件",
+ "Listening for new mail": "正在监听新邮件",
+ "When the dashboard is opened, at most once an hour": "打开仪表板时，最多每小时一次",
+ "When a page shows its figures, at most once an hour": "页面显示其数据时，最多每小时一次",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "网关将此列表保存在内存中：网关重启后，列表从空开始。",
+ "Everything the gateway does in the background, for every user.": "网关在后台为所有用户所做的一切。",
+ "What the gateway does in the background for your mailboxes and calendars.": "网关在后台为你的邮箱和日历所做的事。",
+ "Started {age}": "{age}开始",
+ "{count} new message indexed": {
+  "other": "新索引 {count} 封邮件"
+ },
+ "Naming {count} group": {
+  "other": "正在为 {count} 个分组命名"
+ },
+ "Waiting for its turn": "等待轮到它",
+ "{count} event or task read": {
+  "other": "读取了 {count} 个事件或任务"
+ },
+ "{done} of {total}": "{done} / {total}",
+ "Waiting for {duration}": "已等待 {duration}",
+ "Next try at {time}": "下次重试：{time}",
+ "See the result": "查看结果",
+ "No task here right now.": "目前这里没有任务。",
+ "Last run {age}": "上次运行：{age}",
+ "Stopped {age}": "{age}停止",
+ "Finished {age}": "{age}完成",
+ "{count} entry": {
+  "other": "{count} 个条目"
+ },
+ "Next run at {time}": "下次运行：{time}",
+ "unchanged since the last download": "自上次下载以来未变",
+ "{count} theme": {
+  "other": "{count} 个主题"
+ },
+ "Due now": "即将运行",
+ "{count} message read": {
+  "other": "读取了 {count} 封邮件"
+ },
+ "took {duration}": "用时 {duration}",
+ "{count} caught": {
+  "other": "拦下 {count} 封"
+ },
+ "{count} the rules act on": {
+  "other": "规则作用于 {count} 封"
+ },
+ "{count} message sorted since the gateway started": {
+  "other": "网关启动以来分拣了 {count} 封邮件"
+ },
+ "{count} moved to Junk": {
+  "other": "{count} 封移至垃圾邮件"
+ }
 }

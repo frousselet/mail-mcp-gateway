@@ -1353,5 +1353,81 @@
   "one": "{count} messaggio spostato in Indesiderata.",
   "other": "{count} messaggi spostati in Indesiderata."
  },
- "Nothing was moved: {error}": "Nulla è stato spostato: {error}"
+ "Nothing was moved: {error}": "Nulla è stato spostato: {error}",
+ "Background tasks": "Attività in background",
+ "Mail index": "Indice della posta",
+ "Search by meaning": "Ricerca per significato",
+ "Inbox watch": "Sorveglianza della posta in arrivo",
+ "Inbox scan with the lists": "Analisi della posta in arrivo con le liste",
+ "Rules tried on the inbox": "Prova delle regole sulla posta in arrivo",
+ "Mail count": "Conteggio della posta",
+ "Calendar count": "Conteggio dei calendari",
+ "Server check": "Controllo del server",
+ "List download": "Download della lista",
+ "Housekeeping": "Manutenzione",
+ "Running": "In corso",
+ "Queued": "In coda",
+ "Scheduled": "Pianificate",
+ "Finished": "Terminate",
+ "Waits for new mail": "Attende nuova posta",
+ "Listening for new mail": "In ascolto di nuova posta",
+ "When the dashboard is opened, at most once an hour": "All'apertura della dashboard, al massimo una volta all'ora",
+ "When a page shows its figures, at most once an hour": "Quando una pagina ne mostra i dati, al massimo una volta all'ora",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "Il gateway tiene questa lista in memoria: riparte vuota quando il gateway si riavvia.",
+ "Everything the gateway does in the background, for every user.": "Tutto ciò che il gateway fa in background, per ogni utente.",
+ "What the gateway does in the background for your mailboxes and calendars.": "Ciò che il gateway fa in background per le tue caselle e i tuoi calendari.",
+ "Started {age}": "Avviata {age}",
+ "{count} new message indexed": {
+  "one": "{count} nuovo messaggio indicizzato",
+  "other": "{count} nuovi messaggi indicizzati"
+ },
+ "Naming {count} group": {
+  "one": "Denominazione di {count} gruppo",
+  "other": "Denominazione di {count} gruppi"
+ },
+ "Waiting for its turn": "Attende il suo turno",
+ "{count} event or task read": {
+  "one": "{count} evento o attività letto",
+  "other": "{count} eventi o attività letti"
+ },
+ "{done} of {total}": "{done} di {total}",
+ "Waiting for {duration}": "In attesa da {duration}",
+ "Next try at {time}": "Nuovo tentativo alle {time}",
+ "See the result": "Vedi il risultato",
+ "No task here right now.": "Nessuna attività qui per ora.",
+ "Last run {age}": "Ultima esecuzione {age}",
+ "Stopped {age}": "Fermata {age}",
+ "Finished {age}": "Terminata {age}",
+ "{count} entry": {
+  "one": "{count} voce",
+  "other": "{count} voci"
+ },
+ "Next run at {time}": "Prossima esecuzione alle {time}",
+ "unchanged since the last download": "invariata dall'ultimo download",
+ "{count} theme": {
+  "one": "{count} tema",
+  "other": "{count} temi"
+ },
+ "Due now": "Prevista adesso",
+ "{count} message read": {
+  "one": "{count} messaggio letto",
+  "other": "{count} messaggi letti"
+ },
+ "took {duration}": "durata {duration}",
+ "{count} caught": {
+  "one": "{count} intercettato",
+  "other": "{count} intercettati"
+ },
+ "{count} the rules act on": {
+  "one": "{count} interessato dalle regole",
+  "other": "{count} interessati dalle regole"
+ },
+ "{count} message sorted since the gateway started": {
+  "one": "{count} messaggio smistato dall'avvio del gateway",
+  "other": "{count} messaggi smistati dall'avvio del gateway"
+ },
+ "{count} moved to Junk": {
+  "one": "{count} spostato in Indesiderata",
+  "other": "{count} spostati in Indesiderata"
+ }
 }

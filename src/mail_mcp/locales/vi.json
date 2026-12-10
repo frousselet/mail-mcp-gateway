@@ -1287,5 +1287,71 @@
  "{count} message moved to Junk.": {
   "other": "Đã chuyển {count} thư vào Thư rác."
  },
- "Nothing was moved: {error}": "Không có gì được chuyển: {error}"
+ "Nothing was moved: {error}": "Không có gì được chuyển: {error}",
+ "Background tasks": "Tác vụ nền",
+ "Mail index": "Chỉ mục thư",
+ "Search by meaning": "Tìm theo ý nghĩa",
+ "Inbox watch": "Theo dõi hộp thư đến",
+ "Inbox scan with the lists": "Quét hộp thư đến bằng các danh sách",
+ "Rules tried on the inbox": "Thử quy tắc trên hộp thư đến",
+ "Mail count": "Đếm thư",
+ "Calendar count": "Đếm lịch",
+ "Server check": "Kiểm tra máy chủ",
+ "List download": "Tải danh sách",
+ "Housekeeping": "Bảo trì",
+ "Running": "Đang chạy",
+ "Queued": "Đang xếp hàng",
+ "Scheduled": "Đã lên lịch",
+ "Finished": "Đã xong",
+ "Waits for new mail": "Chờ thư mới",
+ "Listening for new mail": "Đang lắng nghe thư mới",
+ "When the dashboard is opened, at most once an hour": "Khi mở bảng điều khiển, tối đa mỗi giờ một lần",
+ "When a page shows its figures, at most once an hour": "Khi một trang hiển thị số liệu, tối đa mỗi giờ một lần",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "Cổng giữ danh sách này trong bộ nhớ: danh sách bắt đầu lại từ trống khi cổng khởi động lại.",
+ "Everything the gateway does in the background, for every user.": "Mọi việc cổng làm ở chế độ nền, cho mọi người dùng.",
+ "What the gateway does in the background for your mailboxes and calendars.": "Những việc cổng làm ở chế độ nền cho hộp thư và lịch của bạn.",
+ "Started {age}": "Bắt đầu {age}",
+ "{count} new message indexed": {
+  "other": "{count} thư mới được lập chỉ mục"
+ },
+ "Naming {count} group": {
+  "other": "Đang đặt tên {count} nhóm"
+ },
+ "Waiting for its turn": "Đang chờ đến lượt",
+ "{count} event or task read": {
+  "other": "Đã đọc {count} sự kiện hoặc công việc"
+ },
+ "{done} of {total}": "{done} / {total}",
+ "Waiting for {duration}": "Đã chờ {duration}",
+ "Next try at {time}": "Thử lại lúc {time}",
+ "See the result": "Xem kết quả",
+ "No task here right now.": "Hiện không có tác vụ nào ở đây.",
+ "Last run {age}": "Lần chạy cuối {age}",
+ "Stopped {age}": "Đã dừng {age}",
+ "Finished {age}": "Đã xong {age}",
+ "{count} entry": {
+  "other": "{count} mục"
+ },
+ "Next run at {time}": "Lần chạy tới lúc {time}",
+ "unchanged since the last download": "không đổi kể từ lần tải trước",
+ "{count} theme": {
+  "other": "{count} chủ đề"
+ },
+ "Due now": "Sắp chạy",
+ "{count} message read": {
+  "other": "Đã đọc {count} thư"
+ },
+ "took {duration}": "mất {duration}",
+ "{count} caught": {
+  "other": "Bắt được {count}"
+ },
+ "{count} the rules act on": {
+  "other": "{count} thư chịu tác động của quy tắc"
+ },
+ "{count} message sorted since the gateway started": {
+  "other": "Đã phân loại {count} thư kể từ khi cổng khởi động"
+ },
+ "{count} moved to Junk": {
+  "other": "Đã chuyển {count} vào Thư rác"
+ }
 }

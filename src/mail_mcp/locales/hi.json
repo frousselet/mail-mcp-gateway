@@ -1353,5 +1353,81 @@
   "one": "{count} संदेश जंक में ले जाया गया।",
   "other": "{count} संदेश जंक में ले जाए गए।"
  },
- "Nothing was moved: {error}": "कुछ नहीं ले जाया गया: {error}"
+ "Nothing was moved: {error}": "कुछ नहीं ले जाया गया: {error}",
+ "Background tasks": "बैकग्राउंड कार्य",
+ "Mail index": "मेल इंडेक्स",
+ "Search by meaning": "अर्थ से खोज",
+ "Inbox watch": "इनबॉक्स की निगरानी",
+ "Inbox scan with the lists": "सूचियों से इनबॉक्स की जाँच",
+ "Rules tried on the inbox": "इनबॉक्स पर नियम आज़माना",
+ "Mail count": "मेल की गिनती",
+ "Calendar count": "कैलेंडर की गिनती",
+ "Server check": "सर्वर जाँच",
+ "List download": "सूची डाउनलोड",
+ "Housekeeping": "रखरखाव",
+ "Running": "चल रहे",
+ "Queued": "कतार में",
+ "Scheduled": "निर्धारित",
+ "Finished": "पूरे हुए",
+ "Waits for new mail": "नए मेल की प्रतीक्षा",
+ "Listening for new mail": "नए मेल पर नज़र",
+ "When the dashboard is opened, at most once an hour": "डैशबोर्ड खोलने पर, ज़्यादा से ज़्यादा घंटे में एक बार",
+ "When a page shows its figures, at most once an hour": "जब कोई पेज इसके आँकड़े दिखाए, ज़्यादा से ज़्यादा घंटे में एक बार",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "गेटवे यह सूची मेमोरी में रखता है: गेटवे फिर से शुरू होने पर यह खाली से शुरू होती है।",
+ "Everything the gateway does in the background, for every user.": "गेटवे हर उपयोगकर्ता के लिए बैकग्राउंड में जो कुछ करता है।",
+ "What the gateway does in the background for your mailboxes and calendars.": "गेटवे आपके मेलबॉक्स और कैलेंडर के लिए बैकग्राउंड में जो करता है।",
+ "Started {age}": "{age} शुरू हुआ",
+ "{count} new message indexed": {
+  "one": "{count} नया संदेश इंडेक्स हुआ",
+  "other": "{count} नए संदेश इंडेक्स हुए"
+ },
+ "Naming {count} group": {
+  "one": "{count} समूह को नाम दे रहे हैं",
+  "other": "{count} समूहों को नाम दे रहे हैं"
+ },
+ "Waiting for its turn": "अपनी बारी की प्रतीक्षा में",
+ "{count} event or task read": {
+  "one": "{count} इवेंट या कार्य पढ़ा गया",
+  "other": "{count} इवेंट या कार्य पढ़े गए"
+ },
+ "{done} of {total}": "{total} में से {done}",
+ "Waiting for {duration}": "{duration} से प्रतीक्षा में",
+ "Next try at {time}": "अगला प्रयास {time} पर",
+ "See the result": "परिणाम देखें",
+ "No task here right now.": "अभी यहाँ कोई कार्य नहीं है।",
+ "Last run {age}": "पिछली बार {age} चला",
+ "Stopped {age}": "{age} रुका",
+ "Finished {age}": "{age} पूरा हुआ",
+ "{count} entry": {
+  "one": "{count} प्रविष्टि",
+  "other": "{count} प्रविष्टियाँ"
+ },
+ "Next run at {time}": "अगली बार {time} पर",
+ "unchanged since the last download": "पिछले डाउनलोड के बाद से कोई बदलाव नहीं",
+ "{count} theme": {
+  "one": "{count} विषय",
+  "other": "{count} विषय"
+ },
+ "Due now": "अभी होना है",
+ "{count} message read": {
+  "one": "{count} संदेश पढ़ा गया",
+  "other": "{count} संदेश पढ़े गए"
+ },
+ "took {duration}": "{duration} लगे",
+ "{count} caught": {
+  "one": "{count} पकड़ा गया",
+  "other": "{count} पकड़े गए"
+ },
+ "{count} the rules act on": {
+  "one": "{count} पर नियम लागू",
+  "other": "{count} पर नियम लागू"
+ },
+ "{count} message sorted since the gateway started": {
+  "one": "गेटवे शुरू होने के बाद {count} संदेश छाँटा गया",
+  "other": "गेटवे शुरू होने के बाद {count} संदेश छाँटे गए"
+ },
+ "{count} moved to Junk": {
+  "one": "{count} जंक में ले जाया गया",
+  "other": "{count} जंक में ले जाए गए"
+ }
 }

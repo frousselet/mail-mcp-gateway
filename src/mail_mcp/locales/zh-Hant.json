@@ -1287,5 +1287,71 @@
  "{count} message moved to Junk.": {
   "other": "已把 {count} 封郵件移到垃圾郵件。"
  },
- "Nothing was moved: {error}": "沒有移動任何郵件：{error}"
+ "Nothing was moved: {error}": "沒有移動任何郵件：{error}",
+ "Background tasks": "背景工作",
+ "Mail index": "郵件索引",
+ "Search by meaning": "依語意搜尋",
+ "Inbox watch": "收件匣監視",
+ "Inbox scan with the lists": "以清單掃描收件匣",
+ "Rules tried on the inbox": "在收件匣上試用規則",
+ "Mail count": "郵件統計",
+ "Calendar count": "行事曆統計",
+ "Server check": "伺服器檢查",
+ "List download": "清單下載",
+ "Housekeeping": "維護",
+ "Running": "執行中",
+ "Queued": "排隊中",
+ "Scheduled": "已排程",
+ "Finished": "已完成",
+ "Waits for new mail": "等待新郵件",
+ "Listening for new mail": "正在監聽新郵件",
+ "When the dashboard is opened, at most once an hour": "開啟儀表板時，最多每小時一次",
+ "When a page shows its figures, at most once an hour": "頁面顯示其數據時，最多每小時一次",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "閘道將此清單保存在記憶體中：閘道重新啟動後，清單從空開始。",
+ "Everything the gateway does in the background, for every user.": "閘道在背景為所有使用者所做的一切。",
+ "What the gateway does in the background for your mailboxes and calendars.": "閘道在背景為你的信箱和行事曆所做的事。",
+ "Started {age}": "{age}開始",
+ "{count} new message indexed": {
+  "other": "新索引 {count} 封郵件"
+ },
+ "Naming {count} group": {
+  "other": "正在為 {count} 個群組命名"
+ },
+ "Waiting for its turn": "等待輪到它",
+ "{count} event or task read": {
+  "other": "讀取了 {count} 個活動或待辦事項"
+ },
+ "{done} of {total}": "{done} / {total}",
+ "Waiting for {duration}": "已等待 {duration}",
+ "Next try at {time}": "下次重試：{time}",
+ "See the result": "查看結果",
+ "No task here right now.": "目前這裡沒有工作。",
+ "Last run {age}": "上次執行：{age}",
+ "Stopped {age}": "{age}停止",
+ "Finished {age}": "{age}完成",
+ "{count} entry": {
+  "other": "{count} 個項目"
+ },
+ "Next run at {time}": "下次執行：{time}",
+ "unchanged since the last download": "自上次下載以來未變",
+ "{count} theme": {
+  "other": "{count} 個主題"
+ },
+ "Due now": "即將執行",
+ "{count} message read": {
+  "other": "讀取了 {count} 封郵件"
+ },
+ "took {duration}": "費時 {duration}",
+ "{count} caught": {
+  "other": "攔下 {count} 封"
+ },
+ "{count} the rules act on": {
+  "other": "規則作用於 {count} 封"
+ },
+ "{count} message sorted since the gateway started": {
+  "other": "閘道啟動以來分揀了 {count} 封郵件"
+ },
+ "{count} moved to Junk": {
+  "other": "{count} 封移至垃圾郵件"
+ }
 }

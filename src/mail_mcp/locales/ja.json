@@ -1287,5 +1287,71 @@
  "{count} message moved to Junk.": {
   "other": "{count} 通を迷惑メールに移動しました。"
  },
- "Nothing was moved: {error}": "何も移動していません：{error}"
+ "Nothing was moved: {error}": "何も移動していません：{error}",
+ "Background tasks": "バックグラウンドタスク",
+ "Mail index": "メールのインデックス",
+ "Search by meaning": "意味による検索",
+ "Inbox watch": "受信トレイの監視",
+ "Inbox scan with the lists": "リストによる受信トレイのスキャン",
+ "Rules tried on the inbox": "受信トレイでのルールの試行",
+ "Mail count": "メールの集計",
+ "Calendar count": "カレンダーの集計",
+ "Server check": "サーバーの確認",
+ "List download": "リストのダウンロード",
+ "Housekeeping": "メンテナンス",
+ "Running": "実行中",
+ "Queued": "順番待ち",
+ "Scheduled": "予定",
+ "Finished": "完了",
+ "Waits for new mail": "新着メールを待機",
+ "Listening for new mail": "新着メールを監視中",
+ "When the dashboard is opened, at most once an hour": "ダッシュボードを開いたとき（最大で1時間に1回）",
+ "When a page shows its figures, at most once an hour": "ページに数値を表示するとき（最大で1時間に1回）",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "ゲートウェイはこの一覧をメモリに保持します。ゲートウェイが再起動すると、一覧は空から始まります。",
+ "Everything the gateway does in the background, for every user.": "すべてのユーザーについて、ゲートウェイがバックグラウンドで行っていること。",
+ "What the gateway does in the background for your mailboxes and calendars.": "あなたのメールボックスとカレンダーのために、ゲートウェイがバックグラウンドで行っていること。",
+ "Started {age}": "開始：{age}",
+ "{count} new message indexed": {
+  "other": "新着メール {count} 通をインデックスに追加"
+ },
+ "Naming {count} group": {
+  "other": "{count} グループに名前を付けています"
+ },
+ "Waiting for its turn": "順番を待っています",
+ "{count} event or task read": {
+  "other": "予定またはタスク {count} 件を読み込み"
+ },
+ "{done} of {total}": "{done} / {total}",
+ "Waiting for {duration}": "待機中（{duration}）",
+ "Next try at {time}": "次の再試行：{time}",
+ "See the result": "結果を見る",
+ "No task here right now.": "現在、ここにタスクはありません。",
+ "Last run {age}": "前回の実行：{age}",
+ "Stopped {age}": "停止：{age}",
+ "Finished {age}": "完了：{age}",
+ "{count} entry": {
+  "other": "{count} 件"
+ },
+ "Next run at {time}": "次の実行：{time}",
+ "unchanged since the last download": "前回のダウンロードから変更なし",
+ "{count} theme": {
+  "other": "テーマ {count} 件"
+ },
+ "Due now": "まもなく実行",
+ "{count} message read": {
+  "other": "{count} 通を読み込み"
+ },
+ "took {duration}": "所要時間 {duration}",
+ "{count} caught": {
+  "other": "{count} 通を検出"
+ },
+ "{count} the rules act on": {
+  "other": "ルールの対象 {count} 通"
+ },
+ "{count} message sorted since the gateway started": {
+  "other": "ゲートウェイ起動後に {count} 通を振り分け"
+ },
+ "{count} moved to Junk": {
+  "other": "{count} 通を迷惑メールに移動"
+ }
 }

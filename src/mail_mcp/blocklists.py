@@ -43,6 +43,7 @@ from html import unescape
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from mail_mcp import jobs
 from mail_mcp.i18n import N_
 
 logger = logging.getLogger("mail-mcp.blocklists")
@@ -518,11 +519,32 @@ class Blocklists:
         self._task = asyncio.create_task(self.refresh(wanted))
 
     async def refresh(self, keys: Iterable[str]) -> None:
+        keys = [key for key in dict.fromkeys(keys) if key in BY_KEY]
+        for key in keys:  # one list at a time: the others wait their turn
+            jobs.BOARD.job(jobs.BLOCKLIST, name=key, subject=BY_KEY[key].name).queue()
         async with self._lock:
             for key in keys:
-                await self._refresh_one(key)
+                job = jobs.BOARD.job(jobs.BLOCKLIST, name=key, subject=BY_KEY[key].name)
+                job.start()
+                try:
+                    changed = await self._refresh_one(key)
+                except asyncio.CancelledError:
+                    job.stop()
+                    raise
+                except Exception as e:
+                    job.fail(str(e) or type(e).__name__, next_at=self._now() + RETRY_SECONDS)
+                    raise
+                state = self.state(key)
+                if state.error:
+                    job.fail(state.error, next_at=state.tried_at + RETRY_SECONDS)
+                else:
+                    job.finish(
+                        next_at=state.fetched_at + REFRESH_SECONDS,
+                        entries=state.count, changed=int(changed),
+                    )
 
-    async def _refresh_one(self, key: str) -> None:
+    async def _refresh_one(self, key: str) -> bool:
+        """Download one list; True when it changed since the last download."""
         source = BY_KEY[key]
         state = self._states.setdefault(key, ListState())
         state.tried_at = self._now()
@@ -534,14 +556,14 @@ class Blocklists:
             state.error = str(e) or type(e).__name__
             logger.warning("Could not download the list %s: %s", source.name, state.error)
             self._save_states()
-            return
+            return False
         if body is not None:
             text = body.decode("utf-8", errors="replace")
             entries = await asyncio.to_thread(parse, source, text)
             if not len(entries):
                 state.error = "the list came back empty"
                 self._save_states()
-                return
+                return False
             _write(path, text.encode("utf-8"))
             self._entries[key] = entries
             state.count = len(entries)
@@ -550,6 +572,7 @@ class Blocklists:
         state.fetched_at = self._now()
         state.error = ""
         self._save_states()
+        return body is not None
 
     async def stop(self) -> None:
         task, self._task = self._task, None

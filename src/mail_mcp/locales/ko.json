@@ -1287,5 +1287,71 @@
  "{count} message moved to Junk.": {
   "other": "메시지 {count}개를 스팸함으로 옮겼습니다."
  },
- "Nothing was moved: {error}": "아무것도 옮기지 않았습니다: {error}"
+ "Nothing was moved: {error}": "아무것도 옮기지 않았습니다: {error}",
+ "Background tasks": "백그라운드 작업",
+ "Mail index": "메일 색인",
+ "Search by meaning": "의미 검색",
+ "Inbox watch": "받은편지함 감시",
+ "Inbox scan with the lists": "목록으로 받은편지함 검사",
+ "Rules tried on the inbox": "받은편지함에서 규칙 시험",
+ "Mail count": "메일 집계",
+ "Calendar count": "캘린더 집계",
+ "Server check": "서버 확인",
+ "List download": "목록 내려받기",
+ "Housekeeping": "유지 관리",
+ "Running": "실행 중",
+ "Queued": "대기 중",
+ "Scheduled": "예약됨",
+ "Finished": "완료됨",
+ "Waits for new mail": "새 메일을 기다림",
+ "Listening for new mail": "새 메일 수신 대기 중",
+ "When the dashboard is opened, at most once an hour": "대시보드를 열 때, 최대 한 시간에 한 번",
+ "When a page shows its figures, at most once an hour": "페이지에 수치가 표시될 때, 최대 한 시간에 한 번",
+ "The gateway keeps this list in memory: it starts again empty when the gateway restarts.": "게이트웨이는 이 목록을 메모리에 보관합니다. 게이트웨이가 다시 시작되면 빈 목록부터 다시 시작합니다.",
+ "Everything the gateway does in the background, for every user.": "모든 사용자에 대해 게이트웨이가 백그라운드에서 하는 일.",
+ "What the gateway does in the background for your mailboxes and calendars.": "게이트웨이가 내 메일함과 캘린더를 위해 백그라운드에서 하는 일.",
+ "Started {age}": "시작: {age}",
+ "{count} new message indexed": {
+  "other": "새 메시지 {count}개 색인됨"
+ },
+ "Naming {count} group": {
+  "other": "그룹 {count}개 이름 짓는 중"
+ },
+ "Waiting for its turn": "차례를 기다리는 중",
+ "{count} event or task read": {
+  "other": "일정 또는 할 일 {count}개 읽음"
+ },
+ "{done} of {total}": "{done} / {total}",
+ "Waiting for {duration}": "{duration} 동안 대기 중",
+ "Next try at {time}": "다음 재시도: {time}",
+ "See the result": "결과 보기",
+ "No task here right now.": "지금은 여기에 작업이 없습니다.",
+ "Last run {age}": "마지막 실행: {age}",
+ "Stopped {age}": "중지됨: {age}",
+ "Finished {age}": "완료됨: {age}",
+ "{count} entry": {
+  "other": "항목 {count}개"
+ },
+ "Next run at {time}": "다음 실행: {time}",
+ "unchanged since the last download": "지난 내려받기 이후 변경 없음",
+ "{count} theme": {
+  "other": "주제 {count}개"
+ },
+ "Due now": "곧 실행",
+ "{count} message read": {
+  "other": "메시지 {count}개 읽음"
+ },
+ "took {duration}": "소요 시간 {duration}",
+ "{count} caught": {
+  "other": "{count}개 걸러냄"
+ },
+ "{count} the rules act on": {
+  "other": "규칙 적용 대상 {count}개"
+ },
+ "{count} message sorted since the gateway started": {
+  "other": "게이트웨이 시작 후 메시지 {count}개 분류됨"
+ },
+ "{count} moved to Junk": {
+  "other": "스팸함으로 {count}개 이동됨"
+ }
 }
