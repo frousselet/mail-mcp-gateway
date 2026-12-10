@@ -372,7 +372,9 @@ written as Roundcube writes it, `# rule:[Name]`, so both read the same names.
 
 The **Blocklists** part of a mailbox's Filters page checks each new message of
 the inbox against community lists of fraudulent domains, much as a DNS filter
-does for web pages. Each list is turned on per mailbox:
+does for web pages. Each list is turned on per mailbox. The page shows them by
+category (Phishing, Scams, Gambling, Throwaway addresses); a category only groups the lists, and
+a message caught does the same whatever its list:
 
 | List | What it holds | Checked against | Licence |
 | ---- | ------------- | --------------- | ------- |
@@ -380,6 +382,8 @@ does for web pages. Each list is turned on per mailbox:
 | [HaGeZi Threat Intelligence Feeds](https://github.com/hagezi/dns-blocklists#tifmedium), medium version | Domains used for phishing, malware and scams (about 260,000) | sender and links | GPL-3.0 |
 | [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | Domains used for phishing, still active (about 390,000) | sender and links | MIT |
 | [OpenPhish](https://openphish.com/) community feed | Phishing links of the last days, updated every 12 hours | sender and links | free for non-commercial use |
+| [HaGeZi Fake](https://github.com/hagezi/dns-blocklists#fake) | Fake shops and streaming sites, rip-offs, subscription traps (about 10,000) | sender and links | GPL-3.0 |
+| [HaGeZi Gambling](https://github.com/hagezi/dns-blocklists#gamblingmedium), medium version | Gambling sites found on the lists of most visited sites (about 117,000) | sender and links | GPL-3.0 |
 | [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) | Throwaway address services (about 10,000) | sender only | CC0 |
 
 - **What is checked**: the domains of `From`, `Sender` and `Reply-To`, and

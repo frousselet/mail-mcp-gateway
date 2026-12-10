@@ -4446,10 +4446,13 @@ def _blocklists(view: dict[str, Any]) -> str:
         parts.append(_notice(view["lists_notice"], "ok"))
     if view.get("lists_error"):
         parts.append(_notice(view["lists_error"], "error"))
-    choices = []
+    groups: dict[str, list[str]] = {}  # the lists by category, in the order given
+    names: dict[str, str] = {}
     for item in view.get("lists") or []:
         licence = tr("Licence: {licence}", licence=tr(item["licence"]))
-        choices.append(
+        category = item.get("category") or ""
+        names.setdefault(category, item.get("category_name") or "")
+        groups.setdefault(category, []).append(
             '<div class="list-choice">'
             + _switch(f"list-{item['key']}", esc(item["name"]), name="list", value=item["key"],
                       checked=" checked" if item["key"] in chosen else "")
@@ -4457,6 +4460,11 @@ def _blocklists(view: dict[str, Any]) -> str:
             f'<a href="{esc(item["home"])}" rel="noopener noreferrer" target="_blank">'
             f'{esc(licence)}</a>. {_list_status(item, now)}</p></div>'
         )
+    choices = [
+        f'<fieldset class="list-group"><legend>{esc(tr(names[category]))}</legend>'
+        f'{"".join(group)}</fieldset>' if names[category] else "".join(group)
+        for category, group in groups.items()
+    ]
     action = view.get("blocklist_action") or "junk"
     note = tr("The phishing lists also give the message the {keyword} keyword. Your rules see "
               "which list caught it in the header {header}, for example {example}.",

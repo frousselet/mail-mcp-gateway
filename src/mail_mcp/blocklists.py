@@ -73,7 +73,17 @@ class Source:
     kind: str = "domains"  # "domains": a domain a line; "links": a link a line
     phishing: bool = True  # a hit gives the message $Phishing
     links: bool = True  # checked against the links too, not only the sender
+    category: str = "phishing"  # a key of CATEGORIES, for the Filters page
 
+
+# The groups the Filters page shows the lists in, in this order. A category
+# only groups the lists on the page: a hit does the same whatever its list.
+CATEGORIES: dict[str, str] = {
+    "phishing": N_("Phishing"),
+    "scams": N_("Scams"),
+    "gambling": N_("Gambling"),
+    "disposable": N_("Throwaway addresses"),
+}
 
 SOURCES: tuple[Source, ...] = (
     Source(
@@ -113,6 +123,28 @@ SOURCES: tuple[Source, ...] = (
         kind="links",
     ),
     Source(
+        "hagezi-fake",
+        "HaGeZi Fake",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+        "fake-onlydomains.txt",
+        "https://github.com/hagezi/dns-blocklists#fake",
+        "GPL-3.0",
+        N_("Fake shops and streaming sites, rip-offs and subscription traps."),
+        phishing=False,
+        category="scams",
+    ),
+    Source(
+        "hagezi-gambling",
+        "HaGeZi Gambling (medium)",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+        "gambling.medium-onlydomains.txt",
+        "https://github.com/hagezi/dns-blocklists#gamblingmedium",
+        "GPL-3.0",
+        N_("Gambling sites found on the lists of most visited sites."),
+        phishing=False,
+        category="gambling",
+    ),
+    Source(
         "disposable",
         "disposable-email-domains",
         "https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/"
@@ -122,6 +154,7 @@ SOURCES: tuple[Source, ...] = (
         N_("Throwaway address services: checked against the sender only."),
         phishing=False,
         links=False,
+        category="disposable",
     ),
 )
 BY_KEY = {source.key: source for source in SOURCES}
