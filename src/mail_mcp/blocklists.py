@@ -125,7 +125,11 @@ SHARED = frozenset({
 })
 
 _NAME = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63})+$")
-_LINK = re.compile(r"""(?i)\bhttps?://[^\s<>"'`]+""")
+# A link ends at a bracket, as in Markdown (``[text](https://...)``), except
+# around an IPv6 address (``https://[2001:db8::1]/``).
+_LINK = re.compile(
+    r"""(?i)\bhttps?://(?:\[[0-9a-f:.]+\][^\s<>"'`\[\]]*|[^\s<>"'`\[\]]+)"""
+)
 
 
 def host_of(value: str) -> str:
@@ -144,9 +148,19 @@ def host_of(value: str) -> str:
 
 
 def _link_key(url: str) -> str:
-    """A link without its scheme and its final slash, for comparing two links."""
-    parts = urlsplit(url.strip())
-    host = host_of(parts.hostname or "")
+    """A link without its scheme and its final slash, for comparing two links;
+    "" for a link that is not one.
+
+    ``urlsplit`` refuses some text that the link pattern takes: a host in
+    brackets that is not an IPv6 address (``https://[gitlab.com]/``), or a
+    Markdown link glued to its address (``https://gitlab.com](https://...``).
+    Such a link is skipped, rather than stopping the reading of the message.
+    """
+    try:
+        parts = urlsplit(url.strip())
+        host = host_of(parts.hostname or "")
+    except ValueError:
+        return ""
     if not host:
         return ""
     rest = parts.path.rstrip("/")

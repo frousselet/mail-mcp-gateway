@@ -88,6 +88,26 @@ def test_the_sender_and_the_links_are_read():
     assert bl.read_message(raw, with_links=False).links == []
 
 
+def test_links_in_brackets_neither_stop_the_reading_nor_hide_a_link():
+    # urlsplit refused these ("'gitlab.com' does not appear to be an IPv4 or
+    # IPv6 address", "Invalid IPv6 URL"), which stopped a scan of the inbox.
+    raw = (b"From: a@b.example\r\nTo: c@d.example\r\n\r\n"
+           b"See https://[gitlab.com]/group/project and [https://gitlab.com/x]"
+           b"(https://login-bank.example/secure) or https://[1.2.3]/ and "
+           b"https://[2001:db8::1]/admin\r\n")
+    seen = bl.read_message(raw)
+    assert seen.links == [
+        "https://gitlab.com/x", "https://login-bank.example/secure",
+        "https://[1.2.3]/", "https://[2001:db8::1]/admin",
+    ]
+    assert bl._link_key("https://[gitlab.com]/group") == ""
+    assert bl._link_key("https://[1.2.3]/") == ""
+    lists = _lists(phishing_database="login-bank.example\n2001:db8::1\n")
+    assert {hit.entry for hit in bl.match(seen, lists)} == {"login-bank.example", "2001:db8::1"}
+    links = bl.parse(OPENPHISH, "https://[gitlab.com]/x\nhttps://evil.example/a\n")
+    assert links.domains == frozenset({"evil.example"})
+
+
 def test_a_message_cut_short_is_read_as_far_as_it_goes():
     raw = _html('<a href="https://login-bank.example/">x</a>' * 3)
     seen = bl.read_message(raw[: len(raw) - 7])
