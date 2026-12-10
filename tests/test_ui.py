@@ -276,26 +276,101 @@ def test_connectors_page_shows_last_use_and_flags_an_unfinished_connector():
 
 def test_the_home_page_is_a_dashboard():
     html = _home([_connection()])
-    for expected in (
-        "Calls, 24 hours", "Servers", "Response time",
-        "Calls per day", "Last 14 days", "Latest calls", "Manage",
-    ):
-        assert expected in html, expected
+    title = html.split("<h1>", 1)[1].split("</h1>", 1)[0]
+    assert title == "Dashboard"
+    # What the agents changed, in words; the rest as one count.
+    changes = html.split('id="changes"', 1)[1].split("</section>", 1)[0]
+    assert "Sent a message" in changes and "search_messages" not in changes
+    assert "Reads and searches this week: 16. They changed nothing." in changes
+    assert "Agent actions" in html and "in 7 days: sent messages 14" in html
+    # Nothing about the machinery: no call counts, no response time.
+    for gone in ("Calls, 24 hours", "Response time", "Calls per day", "Latest calls",
+                 "Everything is working."):
+        assert gone not in html, gone
     assert 'aria-current="page"><svg' in html.split('aria-label="Main"', 1)[1]
 
 
 def test_failed_calls_stay_in_the_activity_log():
     # _overview() has failed calls, and the connector failed one this week.
     html = _home([_connection()])
-    title = html.split("<h1>", 1)[1].split("</h1>", 1)[0]
-    assert title == "Everything is working."
     assert "IMAP login rejected" not in html
     assert "Needs attention" not in html and "Some calls failed" not in html
-    assert 'class="seg seg-alert' not in html  # one series: calls
 
     unfinished = _home([_connection(), _connection(label="Empty", accounts=[])])
-    assert "<h1>1 connector needs your attention.</h1>" in unfinished
-    assert 'class="orb tone-warn"' in unfinished
+    attention = unfinished.split('id="attention"', 1)[1].split("</section>", 1)[0]
+    assert "Empty" in attention and "Attach a mailbox" in attention
+    assert 'class="ico sm tone-warn"' in unfinished
+
+
+def test_the_dashboard_says_what_the_agents_changed_in_words():
+    import tempfile
+    from pathlib import Path
+
+    from mail_mcp.activity import ActivityEntry, ActivityLog, overview
+
+    log = ActivityLog(str(Path(tempfile.mkdtemp()) / "a.jsonl"), retention="1y")
+    calls = [
+        ("send_message", {"to": "bob@example.test", "subject": "Devis <b>", "body": "x"}, "ok"),
+        ("move_messages", {"uids": [4, 5, 6], "destination": "Archives"}, "ok"),
+        ("move_messages", {"uids": [str(n) for n in range(20)], "destination": "Old"}, "ok"),
+        ("delete_messages", {"uids": [9]}, "ok"),
+        ("set_filter", {"name": "spam", "script": "...", "dry_run": True}, "ok"),  # shown only
+        ("send_message", {"to": "x@example.test", "subject": "Lost"}, "error"),  # failed
+        ("search_messages", {"query": "invoice"}, "ok"),
+        ("unsubscribe", {"uid": 12}, "ok"),
+        ("create_event", {"summary": "Lunch"}, "ok"),
+    ]
+    for index, (tool, arguments, status) in enumerate(calls):
+        log.append(ActivityEntry(ts=NOW - 100 * (len(calls) - index), tool=tool, status=status,
+                                 owner_id="u", account="ada@example.test", arguments=arguments))
+    log.append(ActivityEntry(ts=NOW - 8 * 86400, tool="delete_messages", owner_id="u",
+                             arguments={"uids": [1]}))  # older than a week
+    o = overview(log, "u", now=NOW)
+    assert o.change_counts == {"sent": 1, "moved": 2, "deleted": 1, "unsubscribed": 1, "events": 1}
+    assert o.reads_7d == 3  # the search, the dry run and the failed send
+    html = ui.home_page("owner@example.test", connections=[_connection()], overview=o, now=NOW)
+    changes = html.split('id="changes"', 1)[1].split("</section>", 1)[0]
+    assert "Sent “Devis &lt;b&gt;” to bob@example.test" in changes
+    assert "Moved 3 messages to Archives" in changes and "Moved 20+ messages to Old" in changes
+    assert "Deleted 1 message" in changes and "Created the event “Lunch”" in changes
+    assert "Asked to unsubscribe from a mailing list" in changes
+    assert "spam" not in changes and "Lost" not in changes and "x\"" not in changes
+    assert "Reads and searches this week: 3." in changes
+    # The latest first.
+    assert changes.index("Lunch") < changes.index("Devis")
+    assert "in 7 days: moves 2, deletions 1, calendar changes 1" in html
+
+
+def test_the_dashboard_shows_the_next_events_and_what_is_late():
+    from mail_mcp import calstats
+
+    calendar = calstats.CalendarStats(
+        invitations=1,
+        coming=[
+            calstats.Coming(start=NOW - 600, end=NOW + 600, summary="Started"),
+            calstats.Coming(start=NOW + 3600, end=NOW + 7200, summary="Board", calendar="Work",
+                            invitation=True),
+            calstats.Coming(start=NOW + 86400, all_day=True, summary="Holiday"),
+        ],
+        todo=[
+            calstats.Todo(summary="Pay the bill", due=NOW - 86400 * 2, due_day="2026-09-19"),
+            calstats.Todo(summary="Call back", due=NOW - 60),
+            calstats.Todo(summary="Plan", due=NOW + 86400 * 3),
+            calstats.Todo(summary="Someday"),
+        ],
+    )
+    figures = {"mailboxes": 0, "calendars": 1, "calendar": calendar, "pending": False}
+    html = _home([_connection()], figures=figures)
+    agenda = html.split('id="agenda"', 1)[1].split("</section>", 1)[0]
+    assert "Started" not in agenda  # under way: no longer to come
+    assert "Board" in agenda and "To answer" in agenda and "All day" in agenda
+    assert agenda.index("Board") < agenda.index("Holiday")
+    assert 'data-ts-part="relday"' in agenda and 'data-ts-part="time"' in agenda
+    assert agenda.count("Overdue, due") == 2 and "No due date" in agenda
+    kpis = html.split('class="bento home-kpis"', 1)[1].split('<section', 1)[0]
+    assert "Invitations to answer" in kpis and "Board" in kpis
+    assert "Overdue tasks" in kpis and "Pay the bill, Call back" in kpis
+    assert "Unread" not in kpis  # no mailbox
 
 
 def _services(**down):
@@ -313,25 +388,26 @@ def _services(**down):
 
 def test_a_server_that_does_not_answer_comes_first():
     html = _home([_connection()], services=_services(smtp="Cannot reach the SMTP server."))
-    assert "<h1>A server is not answering.</h1>" in html
     outage = html.split('id="outage"', 1)[1].split("</section>", 1)[0]
+    assert html.index('id="outage"') < html.index('class="bento home-kpis"')
     assert "smtp.example.test:587" in outage and "Outgoing mail of ada@example.test" in outage
     assert "Cannot reach the SMTP server." in outage and "15 min" in outage
     assert "imap.example.test" not in outage
     assert "k=smtp" in outage  # the way to fix it
-    assert "2/3" in html  # the servers that answer
 
     two = _home([_connection()], services=_services(smtp="x", caldav="y"))
-    assert "<h1>2 servers are not answering.</h1>" in two
+    assert two.split('id="outage"', 1)[1].count("<li>") >= 2
 
+    # When every server answers, the page says nothing about them.
     fine = _home([_connection()], services=_services())
-    assert 'id="outage"' not in fine and "3/3" in fine
-    assert "<h1>Everything is working.</h1>" in fine
+    assert 'id="outage"' not in fine and "3/3" not in fine
+    assert "Everything is working." not in fine
 
 
 def test_the_dashboard_names_what_each_connector_needs():
     html = _home([_connection(label="Empty", accounts=[])])
-    assert "Not finished" in html and "Attach a mailbox, a calendar or an address book" in html
+    attention = html.split('id="attention"', 1)[1].split("</section>", 1)[0]
+    assert "Empty" in attention and "Attach a mailbox, a calendar or an address book" in attention
     assert "/connections/con_1" in html
 
 

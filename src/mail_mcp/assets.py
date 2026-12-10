@@ -992,44 +992,44 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 }
 
 /* ------------------------------------------------------------ dashboard */
-/* The home page: one grid whose areas follow the width. A phone reads the
-   tiles one under the other; from a laptop on, the connectors and the latest
-   calls come right under the year of mail, the charts after them; a big
-   screen puts the latest calls down the side. */
-.home { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin: 0 0 var(--s4); align-items: start; }
+/* The home page: what asks for the user, the year of mail, then the agenda
+   and what the agents changed side by side from a tablet on. */
+.home { display: flex; flex-direction: column; gap: var(--s4); margin: 0 0 var(--s4); }
 .home > * { min-width: 0; margin: 0; }
 .home > .bento { margin: 0; }
-.home > .part { margin-top: var(--s5); }
-.home > .tile, .home > .stack, .home > .panel { align-self: stretch; }
-.recent-rows > li:nth-child(n+7) { display: none; }
-@media (min-width: 64rem) {
-  .home {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    grid-template-areas: "kpis kpis" "year year" "conn recent" "trend side" "themes themes";
-  }
+.home-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.home-pair > .tile { margin: 0; }
+@media (min-width: 52.5rem) {
+  .home-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 100rem) {
-  .home {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    grid-template-areas:
-      "kpis kpis kpis kpis"
-      "year year year recent"
-      "conn conn side recent"
-      "trend trend themes themes";
-    gap: var(--s5);
-  }
-  .home > .part { margin-top: var(--s3); }
-  .recent-rows > li:nth-child(n+7) { display: flex; }
-  .home > .home-recent { overflow: hidden; }
+  .home { gap: var(--s5); }
+  .home-pair { gap: var(--s5); }
 }
-@media (min-width: 64rem) {
-  .home-kpis { grid-area: kpis; }
-  .home-year { grid-area: year; }
-  .home-trend { grid-area: trend; }
-  .home-side { grid-area: side; }
-  .home-conn { grid-area: conn; }
-  .home-recent { grid-area: recent; }
-  .home-themes { grid-area: themes; }
+.recent-rows > li:nth-child(n+7) { display: none; }
+@media (min-width: 100rem) {
+  .recent-rows > li:nth-child(n+7) { display: flex; }
+}
+a.stat-link { color: inherit; text-decoration: none; }
+a.stat-link:hover { border-color: var(--line-2); }
+.stat-link .stat-foot span { color: var(--ink-3); font-weight: 600; }
+.agenda-rows .when {
+  flex: none; display: flex; flex-direction: column; width: 7.5rem;
+  font-size: var(--t-sm); font-weight: 650; color: var(--ink-2); font-variant-numeric: tabular-nums;
+}
+.agenda-rows .when-day { display: block; }
+.agenda-rows .when-day::first-letter, .change-rows .row-end > span::first-letter { text-transform: uppercase; }
+.agenda-rows .when-time { color: var(--ink-3); }
+.agenda-rows .row-title, .todo-rows .row-title, .change-rows .row-title { white-space: normal; overflow: visible; }
+.tile-sub { margin: var(--s5) 0 var(--s1); font-size: var(--t-sm); color: var(--ink-3); }
+.row-sub.late { color: var(--bad); font-weight: 650; }
+.change-rows .row-end > span { display: inline-block; white-space: nowrap; font-size: var(--t-sm); font-weight: 600; color: var(--ink-3); }
+.tile-note { margin: var(--s3) 0 0; font-size: var(--t-sm); color: var(--ink-3); }
+/* A phone: the moment of a change under its words, not beside them. */
+@media (max-width: 37.49rem) {
+  .change-rows > li { flex-wrap: wrap; }
+  .rows.change-rows > li > .row-end { order: 3; flex: 1 0 100%; justify-content: flex-start; margin-inline-start: calc(2rem + var(--s3)); margin-top: calc(-1 * var(--s2)); }
+  .agenda-rows .when { width: 6rem; }
 }
 /* Without a calendar or a mailbox, the areas they would take stay empty. */
 .home-themes { display: flex; flex-direction: column; }
@@ -2296,6 +2296,22 @@ async function copyValue(button) {
 }
 
 // --- timestamps ------------------------------------------------------------
+function daysFromToday(moment) {
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return Math.round((midnight(moment) - midnight(new Date())) / 86400000);
+}
+
+// Today, tomorrow and yesterday by name, a weekday within the week ahead, a
+// date beyond: in the language of the page and the reader's time zone.
+function relativeDay(moment) {
+  const days = daysFromToday(moment);
+  if (Math.abs(days) <= 1 && typeof Intl.RelativeTimeFormat === 'function') {
+    return new Intl.RelativeTimeFormat(PAGE_LANG, { numeric: 'auto' }).format(days, 'day');
+  }
+  if (days > 1 && days < 7) return moment.toLocaleDateString(PAGE_LANG, { weekday: 'long' });
+  return moment.toLocaleDateString(PAGE_LANG, { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
 // data-ts-part asks for one piece of the moment (the postmark prints the day,
 // the month and the time on separate lines); without it, the full date and time.
 function localiseTimestamps(root) {
@@ -2314,6 +2330,12 @@ function localiseTimestamps(root) {
       cell.textContent = moment.toLocaleTimeString(PAGE_LANG, { hour: '2-digit', minute: '2-digit' });
     } else if (part === 'weekday-time') {
       cell.textContent = moment.toLocaleString(PAGE_LANG, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    } else if (part === 'relday') {
+      cell.textContent = relativeDay(moment);
+    } else if (part === 'relday-time') {
+      // A moment this week: the hour alone today, the day and the hour before.
+      const clock = moment.toLocaleTimeString(PAGE_LANG, { hour: '2-digit', minute: '2-digit' });
+      cell.textContent = daysFromToday(moment) === 0 ? clock : relativeDay(moment) + ' ' + clock;
     } else {
       cell.textContent = moment.toLocaleString(PAGE_LANG);
     }

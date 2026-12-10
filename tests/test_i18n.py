@@ -121,7 +121,7 @@ def test_a_text_is_drawn_in_the_language_of_the_request(speak):
     assert i18n.tr("Sign out") == "Sign out"
     speak("ja")
     assert i18n.tr("Sign out") == "サインアウト"
-    assert i18n.tr("Last {days} days", days=7) == "過去 7 日間"
+    assert i18n.tr("Week of {date}", date="2026-12-07") == "2026-12-07 の週"
     assert i18n.tr("A text that no catalog holds") == "A text that no catalog holds"
 
 

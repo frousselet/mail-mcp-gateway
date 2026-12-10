@@ -35,6 +35,30 @@ AHEAD_DAYS = 90
 COUNT_TIMEOUT = 180.0  # per calendar account
 LONGEST_COUNTED = 24 * 60  # minutes: a week-long event is not 168 hours of meetings
 STATE_PURPOSE = b"mail-mcp calendar counts v1"
+COMING_KEPT = 8  # next occurrences kept for the dashboard's agenda
+TODO_KEPT = 50  # open tasks kept, the soonest due first
+
+
+@dataclass
+class Coming:
+    """One occurrence still to come, for the dashboard's agenda."""
+
+    start: float = 0.0
+    end: float | None = None
+    all_day: bool = False
+    summary: str = ""
+    calendar: str = ""
+    invitation: bool = False  # the user has not answered it yet
+
+
+@dataclass
+class Todo:
+    """One open task, for the dashboard: what is due, and what is late."""
+
+    summary: str = ""
+    due: float | None = None  # the moment it is due; a whole day is its midnight
+    due_day: str = ""  # YYYY-MM-DD when it is due on a day, not at a time
+    task_list: str = ""
 
 
 @dataclass
@@ -64,6 +88,8 @@ class CalendarStats:
     cancelled: int = 0
     invitations: int = 0  # coming events still waiting for an answer
     accounts: int = 1
+    coming: list[Coming] = field(default_factory=list)  # the next occurrences, soonest first
+    todo: list[Todo] = field(default_factory=list)  # open tasks, soonest due first
 
     @property
     def events(self) -> int:
@@ -153,8 +179,40 @@ def add_records(
             mine = next(
                 (a for a in record.attendees if a.email.strip().lower() in own), None
             )
-            if mine is not None and (mine.status or "").upper() == "NEEDS-ACTION":
+            invited = mine is not None and (mine.status or "").upper() == "NEEDS-ACTION"
+            if invited:
                 stats.invitations += 1
+            stats.coming.append(Coming(
+                start=start.timestamp(), end=end.timestamp() if end is not None else None,
+                all_day=bool(record.all_day or not isinstance(record.start, datetime.datetime)),
+                summary=record.summary or "", calendar=record.calendar or "",
+                invitation=invited,
+            ))
+    keep_soonest(stats)
+
+
+def keep_soonest(stats: CalendarStats) -> None:
+    """The next occurrences and the open tasks, trimmed to what the dashboard shows."""
+    stats.coming.sort(key=lambda item: (item.start, item.summary))
+    del stats.coming[COMING_KEPT:]
+    stats.todo.sort(key=lambda item: (item.due is None, item.due or 0.0, item.summary))
+    del stats.todo[TODO_KEPT:]
+
+
+def add_tasks(stats: CalendarStats, tasks: Iterable[Any], *, tz: Any) -> None:
+    """The open tasks of one task list."""
+    for task in tasks:
+        if task.done or (task.status or "").upper() == "CANCELLED":
+            continue
+        due = _local(task.due, tz)
+        whole_day = task.due is not None and not isinstance(task.due, datetime.datetime)
+        stats.todo.append(Todo(
+            summary=task.summary or "",
+            due=due.timestamp() if due is not None else None,
+            due_day=task.due.isoformat() if whole_day else "",
+            task_list=task.task_list or "",
+        ))
+    keep_soonest(stats)
 
 
 async def collect(client: Any, account: Any, *, now: float | None = None) -> CalendarStats:
@@ -178,6 +236,22 @@ async def collect(client: Any, account: Any, *, now: float | None = None) -> Cal
             stats.unreadable.append(calendar.name)
             continue
         add_records(stats, records, own=own, now=moment)
+    try:
+        task_lists = await client.list_task_lists()
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # a server without task lists still has its events
+        logger.info("Listing the task lists of %s failed: %s", account.address, e)
+        task_lists = []
+    for task_list in task_lists:
+        try:
+            tasks, _ = await client.tasks_in(task_list.href)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.info("Reading task list %s of %s failed: %s", task_list.name, account.address, e)
+            continue
+        add_tasks(stats, tasks, tz=tz)
     stats.counted_at = time.time()
     return stats
 
@@ -205,6 +279,9 @@ def combine(parts: Iterable[CalendarStats | None]) -> CalendarStats | None:
                      "hours_next_7", "timed", "all_day", "recurring", "cancelled",
                      "invitations", "accounts"):
             setattr(out, name, getattr(out, name) + getattr(part, name))
+        out.coming += part.coming
+        out.todo += part.todo
+    keep_soonest(out)
     return out
 
 
