@@ -398,12 +398,32 @@ async def test_keywords_a_server_refuses_do_not_keep_the_message_in_the_inbox(
 
 def test_the_lists_are_named_with_their_licence():
     assert [source.key for source in bl.SOURCES] == [
-        "phishing-database", "openphish", "disposable",
+        "phishing-army", "hagezi-tif", "phishing-database", "openphish", "disposable",
     ]
     assert {source.licence for source in bl.SOURCES} == {
-        "MIT", "CC0", "Free for non-commercial use",
+        "Free, under the terms of its sources", "GPL-3.0", "MIT", "CC0",
+        "Free for non-commercial use",
     }
     assert all(source.url.startswith("https://") for source in bl.SOURCES)
+    assert [source.key for source in bl.SOURCES if not source.phishing] == ["disposable"]
+
+
+def test_the_phishing_army_and_hagezi_lists_are_read_as_they_are_written():
+    # Headers as the two projects write them (2026-12-10), then one name a line.
+    army = bl.parse(bl.BY_KEY["phishing-army"], "\n".join([
+        "#", "# Title: Phishing Army | Community phishing domain blocklist",
+        "# Expires: 4 hours", "#", "login-bank.example", "phish.no-ip.example",
+    ]))
+    assert army.domains == frozenset({"login-bank.example", "phish.no-ip.example"})
+    hagezi = bl.parse(bl.BY_KEY["hagezi-tif"], "\n".join([
+        "# Title: HaGeZi's Threat Intelligence Feeds - medium version",
+        "# Syntax: Domains (without subdomains)", "# Number of entries: 2", "#",
+        "evil.example", "scam.example.net",
+    ]))
+    assert hagezi.domains == frozenset({"evil.example", "scam.example.net"})
+    # "Domains (without subdomains)": each name stands for its subdomains too.
+    seen = bl.read_message(b"From: a@mail.evil.example\r\nTo: b@c.d\r\n\r\nhi")
+    assert [hit.entry for hit in bl.match(seen, {"hagezi-tif": hagezi})] == ["evil.example"]
 
 
 def test_an_empty_store_of_lists_is_fine(tmp_path):

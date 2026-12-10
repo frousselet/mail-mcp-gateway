@@ -68,10 +68,11 @@ async def test_the_filters_page_offers_the_lists_off(client, imap_server):
     )
     assert page.status_code == 200
     assert 'action="/mailboxes/blocklists"' in page.text
-    for key in ("phishing-database", "openphish", "disposable"):
+    for key in ("phishing-army", "hagezi-tif", "phishing-database", "openphish", "disposable"):
         assert f'name="list" value="{key}">' in page.text  # none checked
     assert "Licence: MIT" in page.text and "Licence: CC0" in page.text
     assert "Free for non-commercial use" in page.text
+    assert "Licence: GPL-3.0" in page.text and "Free, under the terms of its sources" in page.text
     assert "Downloaded once a mailbox turns it on, then every day." in page.text
     assert "Nothing caught since the gateway started." in page.text
     # The lists come first on the page.

@@ -78,6 +78,24 @@ class Source:
 
 SOURCES: tuple[Source, ...] = (
     Source(
+        "phishing-army",
+        "Phishing Army",
+        "https://phishing.army/download/phishing-army-domains.txt",
+        "https://phishing.army/",
+        N_("Free, under the terms of its sources"),
+        N_("Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). "
+           "A shared platform is never listed whole."),
+    ),
+    Source(
+        "hagezi-tif",
+        "HaGeZi Threat Intelligence Feeds (medium)",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+        "tif.medium-onlydomains.txt",
+        "https://github.com/hagezi/dns-blocklists#tifmedium",
+        "GPL-3.0",
+        N_("Domains used for phishing, malware and scams, from common threat feeds."),
+    ),
+    Source(
         "phishing-database",
         "Phishing.Database",
         "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/"
