@@ -1353,5 +1353,20 @@
   "one": "{count} messaggio spostato in Indesiderata.",
   "other": "{count} messaggi spostati in Indesiderata."
  },
- "Nothing was moved: {error}": "Nulla è stato spostato: {error}"
+ "Nothing was moved: {error}": "Nulla è stato spostato: {error}",
+ "Sieve test": "Test Sieve",
+ "Sieve command": "Comando Sieve",
+ "For every message": "Per tutti i messaggi",
+ "or": "o",
+ "Remove this value": "Rimuovi questo valore",
+ "Add a value": "Aggiungi un valore",
+ "Else if": "Altrimenti se",
+ "Otherwise": "Altrimenti",
+ "Remove this branch": "Rimuovi questo ramo",
+ "Comment": "Commento",
+ "Add “Else if”": "Aggiungi “Altrimenti se”",
+ "Add “Otherwise”": "Aggiungi “Altrimenti”",
+ "Rule {number}: this Sieve command cannot be read.": "Regola {number}: questo comando Sieve non è leggibile.",
+ "Rule {number}: this Sieve test cannot be read.": "Regola {number}: questo test Sieve non è leggibile.",
+ "Rule {number}: give one size.": "Regola {number}: indica una sola dimensione."
 }

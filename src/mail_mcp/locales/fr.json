@@ -1353,5 +1353,20 @@
   "one": "{count} message déplacé dans Indésirables.",
   "other": "{count} messages déplacés dans Indésirables."
  },
- "Nothing was moved: {error}": "Rien n'a été déplacé : {error}"
+ "Nothing was moved: {error}": "Rien n'a été déplacé : {error}",
+ "Sieve test": "Test Sieve",
+ "Sieve command": "Commande Sieve",
+ "For every message": "Pour tous les messages",
+ "or": "ou",
+ "Remove this value": "Retirer cette valeur",
+ "Add a value": "Ajouter une valeur",
+ "Else if": "Sinon si",
+ "Otherwise": "Sinon",
+ "Remove this branch": "Retirer cette branche",
+ "Comment": "Commentaire",
+ "Add “Else if”": "Ajouter « Sinon si »",
+ "Add “Otherwise”": "Ajouter « Sinon »",
+ "Rule {number}: this Sieve command cannot be read.": "Règle {number} : cette commande Sieve est illisible.",
+ "Rule {number}: this Sieve test cannot be read.": "Règle {number} : ce test Sieve est illisible.",
+ "Rule {number}: give one size.": "Règle {number} : indiquez une seule taille."
 }

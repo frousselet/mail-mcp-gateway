@@ -1287,5 +1287,20 @@
  "{count} message moved to Junk.": {
   "other": "{count} 通を迷惑メールに移動しました。"
  },
- "Nothing was moved: {error}": "何も移動していません：{error}"
+ "Nothing was moved: {error}": "何も移動していません：{error}",
+ "Sieve test": "Sieve テスト",
+ "Sieve command": "Sieve コマンド",
+ "For every message": "すべてのメッセージ",
+ "or": "または",
+ "Remove this value": "この値を削除",
+ "Add a value": "値を追加",
+ "Else if": "上記以外の条件",
+ "Otherwise": "上記以外",
+ "Remove this branch": "この分岐を削除",
+ "Comment": "コメント",
+ "Add “Else if”": "「上記以外の条件」を追加",
+ "Add “Otherwise”": "「上記以外」を追加",
+ "Rule {number}: this Sieve command cannot be read.": "ルール {number}：この Sieve コマンドを読み取れません。",
+ "Rule {number}: this Sieve test cannot be read.": "ルール {number}：この Sieve テストを読み取れません。",
+ "Rule {number}: give one size.": "ルール {number}：サイズは 1 つだけ指定してください。"
 }

@@ -1485,5 +1485,20 @@
   "few": "{count} kemennadenn dilec'hiet da Lastez.",
   "other": "{count} kemennadenn dilec'hiet da Lastez."
  },
- "Nothing was moved: {error}": "Netra n'eo bet dilec'hiet: {error}"
+ "Nothing was moved: {error}": "Netra n'eo bet dilec'hiet: {error}",
+ "Sieve test": "Amprouadenn Sieve",
+ "Sieve command": "Urzhiad Sieve",
+ "For every message": "Evit an holl gemennadennoù",
+ "or": "pe",
+ "Remove this value": "Lemel an talvoud-mañ",
+ "Add a value": "Ouzhpennañ un talvoud",
+ "Else if": "Anez, mar",
+ "Otherwise": "Anez",
+ "Remove this branch": "Lemel ar skourr-mañ",
+ "Comment": "Evezhiadenn",
+ "Add “Else if”": "Ouzhpennañ “Anez, mar”",
+ "Add “Otherwise”": "Ouzhpennañ “Anez”",
+ "Rule {number}: this Sieve command cannot be read.": "Reolenn {number}: n'haller ket lenn an urzhiad Sieve-mañ.",
+ "Rule {number}: this Sieve test cannot be read.": "Reolenn {number}: n'haller ket lenn an amprouadenn Sieve-mañ.",
+ "Rule {number}: give one size.": "Reolenn {number}: roit ur ment hepken."
 }
