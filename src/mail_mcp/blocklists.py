@@ -22,6 +22,11 @@ Shared hosts: a list sometimes names a whole service where anybody publishes
 every message with a Google Docs link would be caught; such an entry is set
 aside (:data:`SHARED`). A list of links keeps, on those hosts, the link itself:
 a message is caught only when it holds that very link.
+
+The full-text index keeps, for each message of an inbox it holds, what the
+lists look at (:func:`digest`): the sender's domains, the hosts of the links,
+and the links themselves on shared hosts only. The scan of an inbox matches
+that (:func:`match_digest`) without reading the mail again.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ import asyncio
 import contextlib
 import email
 import email.policy
+import hashlib
 import ipaddress
 import json
 import logging
@@ -353,13 +359,25 @@ def match(
     seen: Seen, lists: dict[str, Entries], allow: Iterable[str] = ()
 ) -> list[Hit]:
     """What of a message is on the lists, one hit per list and domain."""
-    exempt = frozenset(allow)
-    hits: dict[tuple[str, str], Hit] = {}
     hosts: list[tuple[str, str, str]] = [(host, "", "sender") for host in sorted(seen.senders)]
     for link in seen.links:
         key = _link_key(link)
         if key:
-            hosts.append((key.split("/", 1)[0].split("?", 1)[0], key, "link"))
+            hosts.append((_key_host(key), key, "link"))
+    return _match_hosts(hosts, lists, allow)
+
+
+def _key_host(key: str) -> str:
+    """The host a link key starts with (see :func:`_link_key`)."""
+    return key.split("/", 1)[0].split("?", 1)[0]
+
+
+def _match_hosts(
+    hosts: list[tuple[str, str, str]], lists: dict[str, Entries], allow: Iterable[str]
+) -> list[Hit]:
+    """``hosts`` are ``(host, link key or "", "sender" or "link")``."""
+    exempt = frozenset(allow)
+    hits: dict[tuple[str, str], Hit] = {}
     for host, link, where in hosts:
         if allowed(host, exempt):
             continue
@@ -379,6 +397,53 @@ def match(
             if entry and (list_key, entry) not in hits:
                 hits[(list_key, entry)] = Hit(list_key, entry, where)
     return list(hits.values())
+
+
+# ---------------------------------------------------------------------------
+# What the index keeps of a message
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Digest:
+    """What the lists look at in a message, small enough to keep in the index.
+
+    ``links`` holds the host of each link, in the order of the text, except
+    on a shared host (:data:`SHARED`), where it holds the link without its
+    scheme (:func:`_link_key`): the lists name a link only on those hosts.
+    :func:`match_digest` gives the same hits as :func:`match` on the message.
+    """
+
+    senders: tuple[str, ...] = ()
+    links: tuple[str, ...] = ()
+
+
+# How a digest is made: when this changes (a host becomes shared, the limits
+# move), the digests kept in the index are made again.
+READING = hashlib.sha256(
+    "\n".join([str(MAX_LINKS), str(MAX_PARTS), *sorted(SHARED)]).encode()
+).hexdigest()[:16]
+
+
+def digest(raw: bytes) -> Digest:
+    """What the lists look at in a message (or the start of one)."""
+    seen = read_message(raw)
+    links: dict[str, None] = {}
+    for link in seen.links:
+        key = _link_key(link)
+        if key:
+            host = _key_host(key)
+            links[key if host in SHARED else host] = None
+    return Digest(tuple(sorted(seen.senders)), tuple(links))
+
+
+def match_digest(
+    found: Digest, lists: dict[str, Entries], allow: Iterable[str] = ()
+) -> list[Hit]:
+    """:func:`match`, on what the index kept of a message."""
+    hosts = [(host, "", "sender") for host in found.senders]
+    hosts += [(_key_host(key), key, "link") for key in found.links]
+    return _match_hosts(hosts, lists, allow)
 
 
 def flags_for(hits: Iterable[Hit]) -> tuple[str, ...]:
@@ -485,11 +550,15 @@ class Blocklists:
         self._entries[key] = found
         return found
 
+    def ready(self, keys: Iterable[str]) -> dict[str, Entries]:
+        """The lists ``keys`` that are downloaded, ready to match."""
+        return {key: entries for key in keys if (entries := self.entries(key)) is not None}
+
     def check(
         self, raw: bytes, keys: Iterable[str], allow: Iterable[str] = ()
     ) -> list[Hit]:
         """What of a message is on the lists ``keys``: none of a list not downloaded yet."""
-        lists = {key: entries for key in keys if (entries := self.entries(key)) is not None}
+        lists = self.ready(keys)
         if not lists:
             return []
         with_links = any(BY_KEY[key].links for key in lists)

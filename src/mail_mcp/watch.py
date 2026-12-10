@@ -21,6 +21,9 @@ never sorted twice.
 Before the rules, a mailbox may have new mail checked against community
 lists of fraudulent domains (:mod:`mail_mcp.blocklists`): a message caught
 goes to Junk, or stays for the rules, which then see which list caught it.
+The scan of the mail already in the inbox reads, for the messages the
+full-text index holds, the domains it keeps (:meth:`Watcher.start_scan`), and
+asks the server only for the others.
 
 What the rules did lately stays in memory, for the mailbox's Filters page and
 for ``get_rules``: who sent it, its subject and where it went. What the lists
@@ -53,6 +56,7 @@ logger = logging.getLogger("mail-mcp.watch")
 
 POLL_SECONDS = 120  # between two looks at an inbox without IDLE, until its habits are known
 BATCH = 50  # messages read per FETCH
+SCAN_CHUNK = 1000  # messages of a scan taken together when the index holds them
 RECENT = 50  # actions remembered per mailbox
 MAX_WAITING = 64  # mailboxes waiting with IDLE at once; the others are polled
 NO_IDLE_RETRY = 6 * 3600  # how long a server without IDLE is polled before asking again
@@ -103,6 +107,7 @@ class Scan:
     error: str = ""
     validity: int = 0
     found: list[dict[str, Any]] = field(default_factory=list)  # newest first
+    from_index: int = 0  # of the messages read, those read in the full-text index
     moved: int = 0
     problem: str = ""  # of the last move
 
@@ -159,9 +164,13 @@ class Watcher:
         habits: Habits | None = None,
         on_mail=None,
         blocklists: listbook.Blocklists | None = None,
+        index: Any = None,
     ):
         self._store = store
         self.blocklists = blocklists
+        # The full-text index (mail_mcp.fulltext.MailIndex): the scan reads
+        # the domains it keeps of the inbox instead of the mail.
+        self.index = index
         self.habits = habits
         self._on_mail = on_mail
         self._seeded: dict[str, float] = {}
@@ -711,31 +720,47 @@ class Watcher:
             scan.validity, uids = await client.folder_uids("INBOX")
             picked = sorted(uids, reverse=True)  # the whole inbox, newest first
             scan.total = len(picked)
+            kept = self._kept(account, scan.validity)
+            lists = self.blocklists.ready(scan.lists)
             links = any(listbook.BY_KEY[key].links for key in scan.lists)
-            for start in range(0, len(picked), BATCH):
-                batch = picked[start : start + BATCH]
-                items = await client.fetch_for_rules(
-                    "INBOX", batch, body_bytes=listbook.BODY_BYTES if links else 0
+            step = SCAN_CHUNK if kept else BATCH
+            for start in range(0, len(picked), step):
+                chunk = picked[start : start + step]
+                known = [kept[uid] for uid in chunk if uid in kept]
+                found = (
+                    await asyncio.to_thread(_match_kept, known, lists, account.blocklist_allow)
+                    if known else []
                 )
-                for item in sorted(items, key=lambda i: -i["uid"]):
-                    hits = await asyncio.to_thread(
-                        self.blocklists.check, item.get("whole") or item["raw"], scan.lists,
-                        account.blocklist_allow,
+                scan.from_index += len(known)
+                scan.done += len(known)
+                missing = [uid for uid in chunk if uid not in kept]
+                for at in range(0, len(missing), BATCH):
+                    batch = missing[at : at + BATCH]
+                    items = await client.fetch_for_rules(
+                        "INBOX", batch, body_bytes=listbook.BODY_BYTES if links else 0
                     )
-                    if hits:
-                        message = rulebook.Message(item["raw"], item["size"])
-                        about = rulebook.summary(message)
-                        scan.found.append({
-                            "uid": item["uid"],
-                            "date": _date_of(message),
-                            "from": about["from"],
-                            "subject": about["subject"],
-                            "said": listbook.describe(hits),
-                            "flags": listbook.flags_for(hits),
-                        })
-                scan.done += len(batch)
-            logger.info("Scanned %d message(s) of %s with the lists: %d caught",
-                        scan.done, account.address, len(scan.found))
+                    for item in items:
+                        hits = await asyncio.to_thread(
+                            self.blocklists.check, item.get("whole") or item["raw"], scan.lists,
+                            account.blocklist_allow,
+                        )
+                        if hits:
+                            message = rulebook.Message(item["raw"], item["size"])
+                            about = rulebook.summary(message)
+                            found.append({
+                                "uid": item["uid"],
+                                "date": _date_of(message),
+                                "from": about["from"],
+                                "subject": about["subject"],
+                                "said": listbook.describe(hits),
+                                "flags": listbook.flags_for(hits),
+                            })
+                    scan.done += len(batch)
+                scan.found.extend(sorted(found, key=lambda one: -one["uid"]))
+            logger.info(
+                "Scanned %d message(s) of %s with the lists (%d in the index): %d caught",
+                scan.done, account.address, scan.from_index, len(scan.found),
+            )
         except asyncio.CancelledError:
             scan.error = "stopped"
             raise
@@ -747,6 +772,17 @@ class Watcher:
         finally:
             scan.finished_at = time.time()
             await _closed(client)
+
+    def _kept(self, account: MailAccount, validity: int) -> dict[int, Any]:
+        """What the index keeps of the inbox's messages, by UID; nothing for a
+        mailbox it does not index, or whose inbox the server renumbered."""
+        if self.index is None or not account.index:
+            return {}
+        try:
+            return self.index.inbox_kept(account.account_id, validity)
+        except Exception:  # the scan reads the server instead
+            logger.exception("Reading the domains of %s in the index failed", account.address)
+            return {}
 
     async def move_scanned(self, account: MailAccount, uids: Any) -> int:
         """Move to Junk the messages of the last scan named by ``uids``, with
@@ -795,6 +831,32 @@ class Watcher:
             return len(picked)
         finally:
             await client.close()
+
+
+def _match_kept(
+    kept: list[Any], lists: dict[str, listbook.Entries], allow: Any
+) -> list[dict[str, Any]]:
+    """The scan's findings among messages the index keeps (fulltext.Kept)."""
+    from email.utils import getaddresses
+
+    found = []
+    for item in kept:
+        hits = listbook.match_digest(item.digest, lists, allow)
+        if not hits:
+            continue
+        address = next(
+            (address for _, address in getaddresses([item.sender]) if "@" in address),
+            item.sender,
+        )
+        found.append({
+            "uid": item.uid,
+            "date": float(item.date or 0.0),
+            "from": address,
+            "subject": item.subject,
+            "said": listbook.describe(hits),
+            "flags": listbook.flags_for(hits),
+        })
+    return found
 
 
 def _date_of(message: rulebook.Message) -> float:

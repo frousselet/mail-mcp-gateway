@@ -526,7 +526,7 @@ def _build_mcp() -> MCPServer:
         )
         WATCHER = Watcher(
             STORE, habits=HABITS, on_mail=INDEXER.poke if INDEXER is not None else None,
-            blocklists=BLOCKLISTS,
+            blocklists=BLOCKLISTS, index=INDEX,
         )
 
         kwargs["auth_server_provider"] = OAUTH_PROVIDER
