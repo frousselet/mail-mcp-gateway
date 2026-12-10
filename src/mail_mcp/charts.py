@@ -440,14 +440,11 @@ def week_heatmap(
         )
         body.append(f'<tr><th scope="row">{_esc(day)}</th>{cells}</tr>')
     shades = "".join(f'<span class="h{level}"></span>' for level in range(1, 6))
-    busiest_day, busiest_hour = max(
-        ((d, h) for d in range(7) for h in range(24)), key=lambda dh: grid[dh[0]][dh[1]]
-    )
-    busiest = tr("Busiest: {when}", when=f"{days[busiest_day]} {busiest_hour:02d}:00")
+    # The darkest cell says when it is busiest: no sentence for it.
     return f"""
 <figure class="chart">
   {_caption(title, sub or tr("Hours in {zone}", zone=zone))}
-  <p class="legend"><span>{_esc(busiest)}</span>
+  <p class="legend">
     <span class="heat-key" aria-hidden="true">{_esc(tr("Fewer"))}{shades}{_esc(tr("More"))}</span>
   </p>
   <div class="table-wrap"><table class="heat">
@@ -515,17 +512,11 @@ def year_heatmap(days: dict[int, int], today: date, *, title: str) -> str:
             label = f'<span class="sr-only">{label}</span>'
         rows.append(f'<tr><th scope="row">{label}</th>{"".join(cells)}</tr>')
     shades = "".join(f'<span class="h{n}"></span>' for n in range(1, 6))
-    legend = ""
-    if total:
-        peak = max(range(len(counts)), key=lambda i: (counts[i], i))
-        day = date.fromordinal(first + peak)
-        when = full_date(day.day, day.month, day.year, day.weekday())
-        legend = _esc(tr("Busiest: {when}", when=when))
     sub = trn("{count} message in the last year", "{count} messages in the last year", total)
     return f"""
 <figure class="chart year-chart">
   {_caption(title, sub)}
-  <p class="legend"><span>{legend}</span>
+  <p class="legend">
     <span class="heat-key" aria-hidden="true">{_esc(tr("Fewer"))}{shades}{_esc(tr("More"))}</span>
   </p>
   <div class="table-wrap to-end"><table class="year">

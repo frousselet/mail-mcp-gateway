@@ -545,7 +545,7 @@ def account_page(
   <div class="row-main"><span class="row-title">{tr("Added {date}", date=f'<span data-ts="{esc(credential["created_at"])}" data-ts-part="date">{esc(credential["added"])}</span>')}</span>
   <span class="row-sub mono">{esc(credential["short_id"])}</span></div>
   <div class="row-end"><span class="mini" title="{tr("Last used")}">{icon("clock")}{esc(credential["last_used"] or tr("Never used"))}</span>
-  {_chip(tr("Only one"), "triangle-alert") if only else _icon_form("/account/passkeys/delete", {"credential_id": credential["credential_id"]}, "trash-2", tr("Remove"), cls="danger")}</div>
+  {"" if only else _icon_form("/account/passkeys/delete", {"credential_id": credential["credential_id"]}, "trash-2", tr("Remove"), cls="danger")}</div>
 </li>"""
         for credential in credentials
     )
@@ -575,7 +575,7 @@ def account_page(
     body = f"""
 <div class="hero">
   <span class="orb tone-accent">{icon("fingerprint")}</span>
-  <div><h1>{tr("Passkeys")}</h1><p class="hero-sub">{esc(trn("{count} passkey", "{count} passkeys", len(credentials)))}</p></div>
+  <div><h1>{tr("Passkeys")}</h1></div>
   <a class="btn" href="/register">{icon("plus")}{tr("Add a passkey")}</a>
 </div>
 {_notice(notice, "ok")}{warning}{registration}
@@ -640,8 +640,11 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
         query = f'connection_id={esc(cid)}&amp;account_id={esc(box["account_id"])}'
         sends_as = box.get("sends_as") or [box["address"]]
         extra = [a for a in sends_as if a != box["address"]]
+        # "Default" means something only beside another mailbox.
         default = (
-            _badge(tr("Default"), "default")
+            ""
+            if len(connection["accounts"]) < 2
+            else _badge(tr("Default"), "default")
             if box["is_default"]
             else (
                 '<form method="post" action="/mailboxes/default">'
@@ -649,10 +652,11 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
                 f'<button class="small secondary quiet" data-busy="{tr("Setting")}">{tr("Set as default")}</button></form>'
             )
         )
+        # The incoming server says which service it is; the outgoing one and
+        # the way it signs in are in its tooltip.
         chips = [
-            _server_chip("server", box["imap"].split(" ")[0], f"IMAP {box['imap']}"),
-            _server_chip("send", box["smtp"].split(" ")[0], f"SMTP {box['smtp']}"),
-            _server_chip("key-round", box["auth"], tr("Sign-in")),
+            _server_chip("server", box["imap"].split(" ")[0].rsplit(":", 1)[0],
+                         f"IMAP {box['imap']} · SMTP {box['smtp']} · {box['auth']}"),
         ]
         if extra:
             chips.append(_server_chip("at-sign", f"+{len(extra)}",
@@ -764,9 +768,6 @@ def _connector_card(connection: dict[str, Any]) -> str:
             f'<div class="picks">{picks}</div>'
         )
     can_send = connection.get("can_send", True)
-    sending = (
-        _badge(tr("Can send mail"), "write") if can_send else _badge(tr("Sending off"), "read")
-    )
     add_menu = _pop(
         f'{icon("plus")}{tr("Add")}{icon("chevron-down")}', "btn small secondary",
         "".join(f'<a href="{href}">{icon(name)}{label}</a>' for href, name, label, _ in adds),
@@ -801,7 +802,7 @@ def _connector_card(connection: dict[str, Any]) -> str:
   <div class="connector-head">
     {_avatar(name)}
     <h2 id="c-{connection_id}">{esc(name)}</h2>
-    <div class="vitals">{spark}{used}{sending}</div>
+    <div class="vitals">{spark}{used}</div>
   </div>
   {body}
   <div class="connector-foot">
@@ -912,14 +913,13 @@ def connectors_page(
     body = f"""
 <div class="hero">
   <span class="orb tone-accent">{icon("plug")}</span>
-  <div><h1>{tr('Connectors')}</h1>
-  <p class="hero-sub">{esc(trn("{count} connector", "{count} connectors", len(connections)))}</p></div>
+  <div><h1>{tr('Connectors')}</h1></div>
   <a class="btn" href="/connectors/new">{icon("plus")}{tr("New connector")}</a>
 </div>
 {_notice(error, "error")}{_notice(notice, "ok")}
 <div class="cards">{cards}{new}</div>
 """
-    return page(body, title=tr("Connectors"), email=email, current="connectors")
+    return page(body, title=tr("Connectors"), wide=True, email=email, current="connectors")
 
 
 # ---------------------------------------------------------------------------
@@ -1192,10 +1192,10 @@ def home_page(
         ), "warn", "triangle-alert"
     else:
         verdict, tone, mark = tr("Everything is working."), "good", "check"
+    # The calls of the last 24 hours are the first tile: no line under the title.
     headline = f"""<div class="hero">
   <span class="orb tone-{tone}">{icon(mark)}</span>
-  <div><h1>{esc(verdict)}</h1>
-  <p class="hero-sub">{esc(trn('{count} call in 24 hours', '{count} calls in 24 hours', o.last_24h))}</p></div>
+  <div><h1>{esc(verdict)}</h1></div>
   {tabs}
 </div>"""
 
@@ -1223,11 +1223,14 @@ def home_page(
         f'<span class="dot tone-{_TONES.get(kind, "idle")}" title="{esc(c["label"] or tr("Connector"))}: {esc(label)}"></span>'
         for c, label, kind, _hint in healths
     )
-    conn_tile = _stat(
-        "plug", tr("Connectors"), _number(len(connections)),
-        f'<span class="dots">{dots}</span><span>{esc(trn("{count} active", "{count} active", active))}</span>',
+    quiet = (
+        f'<span>{esc(trn("{count} active", "{count} active", active))}</span>'
+        if active < len(connections) else ""
     )
-    kpis = f'<div class="bento">{calls_tile}{rate_tile}{speed_tile}{conn_tile}</div>'
+    conn_tile = _stat(
+        "plug", tr("Connectors"), _number(len(connections)), f'<span class="dots">{dots}</span>{quiet}',
+    )
+    kpis = f'<div class="bento home-kpis">{calls_tile}{rate_tile}{speed_tile}{conn_tile}</div>'
 
     # --- charts
     days = [
@@ -1252,7 +1255,7 @@ def home_page(
             f"""<li>{_avatar(name)}
   <div class="row-main"><a class="row-title" href="/connectors#c-{esc(connection['connection_id'])}">{esc(name)}</a>
   <span class="row-sub">{_attached_chips(connection)}</span></div>
-  <div class="row-end">{spark}<span class="count" title="{tr('Calls in 7 days')}">{_number(activity.get('calls_7d', 0))}</span>{_badge(label, kind)}</div>
+  <div class="row-end">{spark}<span class="count" title="{tr('Calls in 7 days')}">{_number(activity.get('calls_7d', 0))}</span>{_badge(label, kind) if kind != "good" else ""}</div>
 </li>"""
         )
     health_list = f'<ul class="rows conn-rows">{"".join(rows)}</ul>'
@@ -1282,10 +1285,10 @@ def home_page(
   <div class="row-main"><span class="row-title"><code>{esc(entry.tool)}</code></span>
   <span class="row-sub">{esc(entry.account or entry.connection_label or '')}</span></div>
   <div class="row-end"><time title="{esc(_utc(entry.ts))}">{esc(_short_age(entry.ts, now))}</time>{_outcome_dot(entry.status)}</div></li>"""
-        for entry in o.recent[:6]
+        for entry in o.recent[:12]
     )
     recent_html = (
-        f'<ul class="rows">{feed}</ul>'
+        f'<ul class="rows recent-rows">{feed}</ul>'
         if feed
         else _empty("activity", tr("No call yet."))
     )
@@ -1298,32 +1301,37 @@ def home_page(
     if attention:
         # What needs doing first, the tools under it: one column, no empty tile.
         side = (
-            '<div class="span-4 stack">'
+            '<div class="stack home-side">'
             + _tile(f'<ul class="rows">{"".join(attention)}</ul>', title=tr("Needs attention"),
                     name="bell", tone="warn", ident="attention")
             + _tile(tools) + "</div>"
         )
     else:
-        side = _tile(tools, span="span-4")
+        side = _tile(tools, span="home-side")
     summary = _summary_blocks(figures) if figures else ""
     outage = _outage_tile(down, now) if down else ""
-    year = _tile(_year_chart(figures, now)) if figures and figures["mailboxes"] else ""
+    year = (
+        _tile(_year_chart(figures, now), span="home-year")
+        if figures and figures["mailboxes"] else ""
+    )
+    # One grid: its areas move with the width (.home in the stylesheet), from
+    # one column on a phone to four on a big screen.
     body = f"""
 {_notice(notice, "ok")}
 {headline}
 {outage}
-{kpis}
-<div class="bento">
+<div class="home">
+  {kpis}
   {year}
-  <section class="tile span-8">{trend}</section>
+  <section class="tile home-trend">{trend}</section>
   {side}
-  {_tile(health_list, title=tr("Connectors"), name="plug", span="span-8", ident="health",
+  {_tile(health_list, title=tr("Connectors"), name="plug", span="home-conn", ident="health",
          more=(tr("Manage"), "/connectors"))}
-  {_tile(recent_html, title=tr("Latest calls"), name="activity", span="span-4", ident="recent",
+  {_tile(recent_html, title=tr("Latest calls"), name="activity", span="home-recent", ident="recent",
          more=(tr("All"), "/logs"))}
+  {summary}
 </div>
 {poll}
-{summary}
 """
     return page(body, title=tr("Dashboard"), wide=True, email=email, current="home")
 
@@ -1475,10 +1483,10 @@ def _summary_blocks(figures: dict[str, Any]) -> str:
     if figures["mailboxes"]:
         out.append(_block(
             "mail", tr("Your mail"),
-            f'<dl class="figures" aria-label="{tr("Your mail")}">{_mail_kpis(figures)}</dl>'
-            + _panel(_themes_chart(figures)),
-            aside=_more(tr("Statistics"), "/?view=mail"), name="mail",
+            f'<dl class="figures" aria-label="{tr("Your mail")}">{_mail_kpis(figures)}</dl>',
+            name="mail", cls="home-mail",
         ))
+        out.append(f'<div class="panel home-themes">{_themes_chart(figures)}</div>')
     if figures["calendars"]:
         stats = figures["calendar"]
         inner = (
@@ -1486,18 +1494,17 @@ def _summary_blocks(figures: dict[str, Any]) -> str:
             if stats is not None
             else _empty("calendar", tr("Not read yet."))
         )
-        out.append(_block(
-            "calendars", tr("Your calendars"), inner,
-            aside=_more(tr("Statistics"), "/?view=calendars"), name="calendar",
-        ))
+        out.append(_block("calendars", tr("Your calendars"), inner, name="calendar",
+                          cls="home-cal"))
     return "".join(out)
 
 
 def _view_head(title: str, name: str, sub: str, tabs: str) -> str:
     """The head of a dashboard view: its icon, its title, the tabs."""
+    under = f'<p class="hero-sub">{sub}</p>' if sub else ""
     return (
         f'<div class="hero"><span class="orb tone-accent">{icon(name)}</span>'
-        f'<div><h1>{esc(title)}</h1><p class="hero-sub">{sub}</p></div>{tabs}</div>'
+        f'<div><h1>{esc(title)}</h1>{under}</div>{tabs}</div>'
     )
 
 
@@ -1533,9 +1540,9 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
     lead = f'<nav class="chips boxes" aria-label="{tr("Your mailboxes")}">{links}</nav>' if boxes else ""
     jump = _jump([(label, ident) for ident, label, _ in blocks]) if len(blocks) > 2 else ""
     return (
-        f'{_view_head(tr("Your mail"), "mail", esc(trn("{count} mailbox", "{count} mailboxes", len(boxes))), tabs)}'
+        f'{_view_head(tr("Your mail"), "mail", "" if boxes else esc(trn("{count} mailbox", "{count} mailboxes", 0)), tabs)}'
         f'{lead}<dl class="figures" aria-label="{tr("Key figures")}">{_mail_kpis(figures)}</dl>'
-        f'{jump}{"".join(html for _, _, html in blocks)}'
+        f'{jump}{_parts(blocks)}'
     )
 
 
@@ -2824,28 +2831,23 @@ def admin_page(
         f'<div class="state-card"><span class="orb tone-{signup_tone or "accent"}">'
         f"{icon(signup_icon)}</span><strong>{esc(signup_label)}</strong>"
         f"<p>{_env_names(signup_text)}</p></div>",
-        title=tr("Sign-up"), name="user-plus", span="span-4" if system else "span-12",
-        ident="signup",
+        title=tr("Sign-up"), name="user-plus",
+        span="span-4 xl-span-3" if system else "span-12", ident="signup",
     )
-    sub = (
-        f'<p class="hero-sub">{esc(tr("Version {version}, running for {duration}", version=system["version"], duration=_duration(system["uptime"])))}</p>'
-        if system
-        else ""
-    )
+    # The version and the uptime are in the System tile, the form to add a
+    # user beside the list: the head is the title alone.
     body = f"""
 <div class="hero">
   <span class="orb tone-accent">{icon("shield")}</span>
-  <div><h1>{tr('Administration')}</h1>
-  {sub}</div>
-  <a class="btn" href="#add-user">{icon("user-plus")}{tr("Add a user")}</a>
+  <div><h1>{tr('Administration')}</h1></div>
 </div>
 {_notice(notice, "ok")}
 <div class="bento">{users_tile}{boxes_tile}{messages_tile}{calls_tile}</div>
 {jump}
 <div class="bento">
-  {_tile(users_html, title=tr("Users"), name="users", span="span-8", ident="users",
+  {_tile(users_html, title=tr("Users"), name="users", span="span-8 xl-span-9", ident="users",
          action=count_again)}
-  {_tile(add_user, title=tr("Add a user"), name="user-plus", span="span-4", ident="add-user")}
+  {_tile(add_user, title=tr("Add a user"), name="user-plus", span="span-4 xl-span-3", ident="add-user")}
 </div>
 {index_sections(index, now, busy=index_busy)}
 <div class="bento">
@@ -2911,10 +2913,12 @@ def _user_messages(user: dict[str, Any]) -> str:
 
 
 def _counting_status(counting: bool) -> str:
+    """What reloads the page once the counts are in. The Messages tile and
+    the chip of each user already say it counts: read out, not shown."""
     if not counting:
         return ""
     return (
-        '<p class="status status-busy" role="status" data-poll="/admin/counts">'
+        '<p class="sr-only" role="status" data-poll="/admin/counts">'
         f'{tr("Counting the messages on the mail servers.")}</p>'
     )
 
@@ -2967,8 +2971,8 @@ def _activity_log_section(system: dict[str, Any], now: float) -> str:
   {_tip(tr("A shorter duration deletes the older calls once you confirm. None deletes the log and records nothing."))}
   </div>
 </form>"""
-    return _tile(f"{facts}{form}", title=tr("Activity log"), name="scroll-text", span="span-8",
-                 ident="activity-log", action=state)
+    return _tile(f"{facts}{form}", title=tr("Activity log"), name="scroll-text",
+                 span="span-8 xl-span-4", ident="activity-log", action=state)
 
 
 def _system_section(system: dict[str, Any], now: float) -> str:
@@ -2994,7 +2998,7 @@ def _system_section(system: dict[str, Any], now: float) -> str:
         for name, label, value in facts
     )
     return _tile(f'<dl class="facts">{facts_html}</dl>', title=tr("System"), name="server",
-                 span="span-12", ident="system")
+                 span="span-12 xl-span-5", ident="system")
 
 
 def _gauge(label: str, share: float | None, value: str, *, tone: str = "",
@@ -3082,56 +3086,64 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         state = _badge(tr("Up to date"), "good")
     stopped = bool(meaning.get("enabled") and not meaning.get("available"))
 
-    # --- the whole index, at a glance
+    # --- the whole index, at a glance: what it read, the files, the themes,
+    # what it takes. The detail of each figure is in its tooltip.
     total = index["messages"] + index["backlog"]
     if index["backlog"]:
         text_tip = trn("{count} message left to read", "{count} messages left to read",
                        index["backlog"])
     else:
         text_tip = tr("Every message read")
-    glance = [
+    reading = [
         _fact(_ring(index["messages"] / total if total else None,
                     pct(index["messages"] * 100 // total / 100) if total else "-",
                     tone="good" if not index["backlog"] else "", size="sm"),
-              _number(index["messages"]), tr("messages indexed")),
+              _number(index["messages"]), tr("Text"), title=text_tip),
     ]
     if meaning.get("enabled"):
         if not meaning["available"]:
-            glance.append(_fact(_ico("brain", "bad", "sm"), tr("Stopped"),
-                                meaning["problem"] or tr("no model")))
+            reading.append(_fact(_ico("brain", "bad", "sm"), tr("Stopped"), tr("Meaning"),
+                                 title=meaning["problem"] or tr("no model")))
         elif meaning["mailboxes"] and meaning["total"]:
             done, whole = meaning["done"], meaning["total"]
-            glance.append(_fact(
+            reading.append(_fact(
                 _ring(done / whole, pct(done * 100 // whole / 100),
                       tone="good" if done >= whole else "", size="sm"),
-                _number(done), tr("read by meaning")))
-    naming = index.get("naming") or {}
-    if naming.get("enabled"):
-        glance.append(_naming_fact(naming, now))
-    if files.get("mailboxes"):
-        glance.append(_fact(_ico("paperclip", "", "sm"), _number(files["files"]),
-                            tr("files read, {failed} failed", failed=_number(files["failed"]))))
-    if files.get("ocr_mailboxes"):
-        glance.append(_fact(_ico("scan-text", "", "sm"), _number(files["ocr"]),
-                            tr("scans with text")))
-    glance.append(_fact(_ico("memory-stick", "", "sm"), _size(index["memory_bytes"]),
-                        tr("in memory")))
+                _number(done), tr("Meaning"),
+                title=tr("{name}: {done} of {total}, {share}", name=tr("Meaning"),
+                         done=_number(done), total=_number(whole),
+                         share=pct(done * 100 // whole / 100))))
     if index["round_finished_at"]:
         took = _duration(index["round_seconds"])
-        glance.append(_fact(
+        reading.append(_fact(
             _ico("clock", "", "sm"), _short_age(index["round_finished_at"], now),
-            tr("last round, {took}, every {interval}", took=took,
-               interval=_duration(index["interval"]))
+            tr("last round"),
+            title=tr("last round, {took}, every {interval}", took=took,
+                     interval=_duration(index["interval"]))
             if index["interval"] else tr("last round, {took}", took=took)))
+    attached = []
+    if files.get("mailboxes"):
+        attached.append(_fact(_ico("paperclip", "", "sm"), _number(files["files"]), tr("Files"),
+                              title=tr("files read, {failed} failed",
+                                       failed=_number(files["failed"]))))
+    if files.get("ocr_mailboxes"):
+        attached.append(_fact(_ico("scan-text", "", "sm"), _number(files["ocr"]),
+                              tr("scans with text")))
+    naming = index.get("naming") or {}
+    named = [_naming_fact(naming, now)] if naming.get("enabled") else []
+    storage = [_fact(_ico("memory-stick", "", "sm"), _size(index["memory_bytes"]),
+                     tr("in memory"))]
     if index["snapshot_bytes"] is not None:
         saved = (tr("encrypted file, saved {age} ago", age=_short_age(index["saved_at"], now))
                  if index["saved_at"] else tr("encrypted file, saved"))
-        glance.append(_fact(_ico("lock", "", "sm"), _size(index["snapshot_bytes"]), saved))
+        storage.append(_fact(_ico("lock", "", "sm"), _size(index["snapshot_bytes"]),
+                             tr("on disk"), title=saved))
     else:
-        glance.append(_fact(_ico("lock", "idle", "sm"), tr("No file"), tr("Not written yet")))
-    strip = _strip(
-        *glance,
-        tip=text_tip + ". " + tr(
+        storage.append(_fact(_ico("lock", "idle", "sm"), tr("No file"), tr("Not written yet")))
+    strip = _fact_groups(
+        (tr("Messages"), reading), (tr("Attachments"), attached), (tr("Themes"), named),
+        (tr("Storage"), storage),
+        tip=tr(
             "Text: messages read, with their attachments as each mailbox asks. "
             "By meaning: newest first. Files: attached files that gave text. "
             "The encrypted file is saved at most once an hour, and when the gateway stops.")
@@ -3141,7 +3153,8 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
            if naming.get("enabled") else ""),
     )
 
-    # --- each mailbox
+    # --- each mailbox; whose it is only when they are not all one person's
+    owners = len({box["owner"] for box in boxes}) > 1
     rows = []
     for box in boxes:
         status, detail = box["status"], box["detail"]
@@ -3156,8 +3169,8 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
                  if box["attachments"] else tr("Messages only"))
         if detail:
             reads += f", {trn('{count} folder', '{count} folders', detail['folders'])}"
-        chips = [f'<span class="mini">{icon("user")}{esc(box["owner"])}</span>',
-                 f'<span class="mini">{icon("folder")}{esc(reads)}</span>']
+        chips = ([f'<span class="mini">{icon("user")}{esc(box["owner"])}</span>'] if owners else [])
+        chips.append(f'<span class="mini">{icon("folder")}{esc(reads)}</span>')
         if detail and detail["oldest"] and detail["newest"]:
             chips.append(
                 f'<span class="mini" title="{esc(tr("{start} to {end}", start=_date(detail["oldest"]), end=_date(detail["newest"])))}">'
@@ -3247,6 +3260,7 @@ def _calendar_index_section(
         state = _badge(tr("Reading"), "attn")
     else:
         state = _badge(tr("Up to date"), "good")
+    owners = len({row["owner"] for row in rows_data}) > 1
     rows = []
     for row in rows_data:
         status = row["status"]
@@ -3275,7 +3289,7 @@ def _calendar_index_section(
         rows.append(
             f"""<li>{_ico("calendar-days", "", "sm")}
   <div class="row-main"><span class="row-title">{esc(row["address"])}</span>
-  <span class="row-sub minis"><span class="mini">{icon("user")}{esc(row["owner"])}</span>{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
+  <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
   <div class="row-end gauges">{by_meaning}{updated}{badge}</div>
 </li>"""
         )
@@ -3309,9 +3323,10 @@ def _naming_fact(naming: dict[str, Any], now: float) -> str:
                      naming["problem"] or tr("no model"))
     if naming["last_at"]:
         return _fact(
-            _ico("sparkles", "", "sm"), _short_age(naming["last_at"], now),
-            trn("last naming: {count} theme in {took}", "last naming: {count} themes in {took}",
-                naming["last_groups"], took=_duration(naming["last_seconds"])),
+            _ico("sparkles", "", "sm"), _short_age(naming["last_at"], now), tr("last naming"),
+            title=trn("last naming: {count} theme in {took}",
+                      "last naming: {count} themes in {took}",
+                      naming["last_groups"], took=_duration(naming["last_seconds"])),
         )
     return _fact(_ico("sparkles", "idle", "sm"), tr("Idle"), tr("theme naming"))
 
@@ -3645,11 +3660,11 @@ def _panels(*items: str) -> str:
 
 
 def _block(ident: str, title: str, inner: str, *, aside: str = "", level: int = 2,
-           name: str = "") -> str:
+           name: str = "", cls: str = "") -> str:
     """A part of a long page: a heading, an optional link beside it, the content."""
     mark = _ico(name, "", "sm") if name else ""
     return (
-        f'<section class="part" aria-labelledby="{esc(ident)}">'
+        f'<section class="part{" " + cls if cls else ""}" aria-labelledby="{esc(ident)}">'
         f'<div class="part-head"><h{level} id="{esc(ident)}">{mark}{esc(title)}</h{level}>{aside}</div>'
         f"{inner}</section>"
     )
@@ -3697,12 +3712,27 @@ ROLE_ICONS = {
 }
 
 
-def _fact(visual: str, value: str, label: str) -> str:
-    """One fact of a strip: a picture (a ring, an icon), a figure, a word."""
+def _fact(visual: str, value: str, label: str, *, title: str = "") -> str:
+    """One fact of a strip: a picture (a ring, an icon), a figure, a word;
+    ``title`` gives the detail on hover."""
+    hover = f' title="{esc(title)}"' if title else ""
     return (
-        f'<div class="fact">{visual}<div><strong>{esc(value)}</strong>'
+        f'<div class="fact"{hover}>{visual}<div><strong>{esc(value)}</strong>'
         f"<span>{esc(label)}</span></div></div>"
     )
+
+
+def _fact_groups(*groups: tuple[str, list[str]], tip: str = "") -> str:
+    """Facts sorted under short headings, a column each: read by group
+    rather than as one long line."""
+    shown = "".join(
+        f'<div class="facts-group"><p class="facts-title">{esc(title)}</p>{"".join(facts)}</div>'
+        for title, facts in groups
+        if any(facts)
+    )
+    if not shown:
+        return ""
+    return f'<div class="facts-groups">{shown}{_tip(tip) if tip else ""}</div>'
 
 
 def _strip(*facts: str, tip: str = "") -> str:
@@ -3944,6 +3974,7 @@ def mail_blocks(
     if recent.has_junk:
         share = recent.spam_share
         lead = _strip(
+            "" if counted_above else
             _fact(_ring(share, pct(share) if share is not None else "-", tone="bad",
                         size="sm"),
                   _number(recent.total_spam), tr("spam, 30 days")),
@@ -3971,6 +4002,12 @@ def mail_blocks(
         received=tr("files received, 30 days"), empty=tr("None in 30 days."),
     ))
     return blocks
+
+
+def _parts(blocks: list[tuple[str, str, str]]) -> str:
+    """The sections of a statistics page: on a big screen two by two, the
+    first (the volume) across."""
+    return f'<div class="parts">{"".join(html for _, _, html in blocks)}</div>'
 
 
 def _spam_block(
@@ -4261,7 +4298,7 @@ def mailbox_stats_page(
 {poll}
 <dl class="figures" aria-label="{tr('Key figures')}">{"".join(kpis)}</dl>
 {jump}
-{"".join(html for _, _, html in blocks)}
+{_parts(blocks)}
 {index_note}
 """
     return page(body, title=box["address"], wide=True, email=email, current=current)
@@ -4326,7 +4363,7 @@ def mailbox_filters_page(email: str, view: dict[str, Any]) -> str:
     settings = f'<a class="btn secondary" href="/mailboxes/edit?{query}">{tr("Edit settings")}</a>'
     body = f"""
 {_header(tr("Filters"), settings, trail=trail)}
-{_block("blocklists", tr("Blocklists"), _blocklists(view))}
+{_block("blocklists", tr("Blocklists"), _blocklists(view), aside=_tip(tr("Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.")))}
 {_block("gateway", tr("Rules in the gateway"), _gateway_rules(view))}
 {_block("server", tr("Filters on the mail server"), _server_filters(view))}
 """
@@ -4417,16 +4454,48 @@ _LIST_ACTIONS = (
 )
 
 
+_LIST_ACTION_ICONS = {"junk": "shield-alert", "rules": "list-filter"}
+
+
 def _list_status(item: dict[str, Any], now: float) -> str:
-    """Where one list stands, as HTML: its size and age, or why it could not be
-    downloaded."""
+    """Where one list stands: its size and how old it is, as two chips with
+    the sentence on hover, or why it could not be downloaded."""
     if item.get("error"):
         failed = esc(tr("Download failed: {error}.", error=item["error"]))
-        return failed + (" " + esc(tr("The last copy stays in use.")) if item.get("count") else "")
+        kept = " " + esc(tr("The last copy stays in use.")) if item.get("count") else ""
+        return f'<span class="list-error">{icon("triangle-alert")}{failed}{kept}</span>'
     if item.get("fetched_at"):
-        return trn("{count} entry, downloaded {age}.", "{count} entries, downloaded {age}.",
-                   item["count"], age=_ago(item["fetched_at"], now))
-    return esc(tr("Downloaded once a mailbox turns it on, then every day."))
+        from mail_mcp.activity import humanise_age
+
+        said = trn("{count} entry, downloaded {age}.", "{count} entries, downloaded {age}.",
+                   item["count"], age=humanise_age(item["fetched_at"], now))
+        return (
+            f'<span class="mini" title="{esc(said)}">{icon("database")}{esc(_number(item["count"]))}</span>'
+            f'<span class="mini" title="{esc(said)}">{icon("clock")}'
+            f'{esc(_short_age(item["fetched_at"], now))}</span>'
+        )
+    return ""  # downloaded once a mailbox turns it on: nothing to show before
+
+
+def _list_card(item: dict[str, Any], chosen: set[str], now: float) -> str:
+    """One list: what it catches, the switch and its name, what it holds in
+    two lines at most, then its size, its age and its licence."""
+    ident = f"list-{item['key']}"
+    what = tr(item["what"])
+    licence = tr(item["licence"])
+    kind = item.get("category_name") or ""
+    return (
+        '<div class="list-card">'
+        + (f'<p class="facts-title">{esc(tr(kind))}</p>' if kind else "")
+        + f'<label class="check" for="{esc(ident)}"><input type="checkbox" id="{esc(ident)}" '
+        f'name="list" value="{esc(item["key"])}"{" checked" if item["key"] in chosen else ""}>'
+        f'<span class="list-name">{esc(item["name"])}</span></label>'
+        f'<p class="list-what" title="{esc(what)}">{esc(what)}</p>'
+        f'<div class="list-meta">{_list_status(item, now)}'
+        f'<a class="mini list-licence" href="{esc(item["home"])}" rel="noopener noreferrer" '
+        f'target="_blank" title="{esc(tr("Licence: {licence}", licence=licence))}">'
+        f'{icon("external-link")}{esc(licence)}</a></div></div>'
+    )
 
 
 def _blocklists(view: dict[str, Any]) -> str:
@@ -4441,61 +4510,67 @@ def _blocklists(view: dict[str, Any]) -> str:
         )
     now = view.get("now") or 0
     chosen = set(view.get("blocklists") or [])
-    parts = [f'<p class="lead">{tr("Each new message of the inbox is checked as it arrives: the domain of its sender and those of its links. A domain on a list catches its subdomains too.")}</p>']
+    parts = []
     if view.get("lists_notice"):
         parts.append(_notice(view["lists_notice"], "ok"))
     if view.get("lists_error"):
         parts.append(_notice(view["lists_error"], "error"))
-    groups: dict[str, list[str]] = {}  # the lists by category, in the order given
-    names: dict[str, str] = {}
-    for item in view.get("lists") or []:
-        licence = tr("Licence: {licence}", licence=tr(item["licence"]))
-        category = item.get("category") or ""
-        names.setdefault(category, item.get("category_name") or "")
-        groups.setdefault(category, []).append(
-            '<div class="list-choice">'
-            + _switch(f"list-{item['key']}", esc(item["name"]), name="list", value=item["key"],
-                      checked=" checked" if item["key"] in chosen else "")
-            + f'<p class="hint">{esc(tr(item["what"]))} '
-            f'<a href="{esc(item["home"])}" rel="noopener noreferrer" target="_blank">'
-            f'{esc(licence)}</a>. {_list_status(item, now)}</p></div>'
-        )
-    choices = [
-        f'<fieldset class="list-group"><legend>{esc(tr(names[category]))}</legend>'
-        f'{"".join(group)}</fieldset>' if names[category] else "".join(group)
-        for category, group in groups.items()
-    ]
+    # One grid of cards, in the order given (by category): each card says
+    # what its list catches, so no row is left half empty.
+    choices = (
+        '<div class="list-cards">'
+        + "".join(_list_card(item, chosen, now) for item in view.get("lists") or [])
+        + "</div>"
+    )
     action = view.get("blocklist_action") or "junk"
+    # What the phishing lists add to a message, for whoever writes rules: in
+    # the tip of the choice, as plain text.
     note = tr("The phishing lists also give the message the {keyword} keyword. Your rules see "
               "which list caught it in the header {header}, for example {example}.",
-              keyword="<code>$Phishing</code>", header="<code>X-Gateway-Blocklist</code>",
-              example='<code dir="ltr">header :is "X-Gateway-Blocklist" "openphish"</code>')
+              keyword="$Phishing", header="X-Gateway-Blocklist",
+              example='header :is "X-Gateway-Blocklist" "openphish"')
+    warning = ""
     if action == "rules" and not view.get("rules_on"):
-        note += " " + tr("Turn on <strong>Apply rules in the gateway</strong> in the mailbox "
-                         "settings for your rules to see it.")
+        warning = (
+            f'<p class="inactive-note">{icon("triangle-alert")}'
+            + tr("Turn on <strong>Apply rules in the gateway</strong> in the mailbox "
+                 "settings for your rules to see it.")
+            + "</p>"
+        )
+    cards = "".join(
+        f'<label class="check card" for="list-action-{key}">'
+        f'<input type="radio" id="list-action-{key}" name="action" value="{key}"'
+        f'{" checked" if key == action else ""}>'
+        f'<span class="card-body">{_ico(_LIST_ACTION_ICONS[key], "", "sm")}'
+        f"<strong>{esc(tr(label))}</strong></span></label>"
+        for key, label in _LIST_ACTIONS
+    )
     hidden = _hidden({"connection_id": view["connection_id"], "account_id": view["account_id"]})
     allow = "\n".join(view.get("blocklist_allow") or [])
     parts.append(f"""<form method="post" action="/mailboxes/blocklists" class="lists-form">
   {hidden}
-  <fieldset class="list-choices"><legend class="sr-only">{tr("Blocklists")}</legend>{"".join(choices)}</fieldset>
-  <label class="field" for="list-action">{_named(tr("When a message is on a list"))}
-    <select id="list-action" name="action">{_choices([(key, tr(label)) for key, label in _LIST_ACTIONS], action)}</select>
-  </label>
-  <p class="hint">{note}</p>
-  <label class="field" for="list-allow">{_named(tr("Never catch these domains"), tr("One a line. A domain covers its subdomains."))}
-    <textarea id="list-allow" class="short" name="allow" rows="3" dir="ltr" spellcheck="false" autocomplete="off" placeholder="example.com">{esc(allow)}</textarea>
-  </label>
-  <div class="actions">
+  <fieldset class="list-choices"><legend class="sr-only">{tr("Blocklists")}</legend>{choices}</fieldset>
+  <div class="lists-settings">
+    <fieldset class="list-action"><legend>{_named(tr("When a message is on a list"), note)}</legend>
+      <div class="choices">{cards}</div>{warning}
+    </fieldset>
+    <label class="field" for="list-allow">{_named(tr("Never catch these domains"), tr("One a line. A domain covers its subdomains."))}
+      <textarea id="list-allow" class="short" name="allow" rows="3" dir="ltr" spellcheck="false" autocomplete="off" placeholder="example.com">{esc(allow)}</textarea>
+    </label>
+  </div>
+  <div class="actions lists-foot">
     <button name="do" value="save" data-busy="{tr('Saving')}">{tr('Save')}</button>
   </div>
 </form>""")
-    parts.append(scan_panel(view))
     caught = (view.get("watch") or {}).get("caught") or []
-    parts.append(_rules_table(
-        "caught", tr("Caught lately"), caught,
-        empty=tr("Nothing caught since the gateway started."), when=True,
-    ))
-    return '<div class="panel">' + "\n".join(parts) + "</div>"
+    return (
+        '<div class="panel">' + "\n".join(parts) + "</div>"
+        + _panels(
+            _panel(scan_panel(view)),
+            _panel(_rules_table("caught", tr("Caught lately"), caught,
+                                empty=tr("Nothing caught since the gateway started."), when=True)),
+        )
+    )
 
 
 _SCAN_PROBLEMS = {
@@ -4519,7 +4594,10 @@ def scan_panel(view: dict[str, Any]) -> str:
     hidden = _hidden(ids)
     scan = view.get("scan")
     now = view.get("now") or 0
-    heading = f'<h3 class="panel-title">{tr("Mail already in the inbox")}</h3>'
+    heading = (
+        f'<h3 class="panel-title">{_ico("search", "", "sm")}{tr("Mail already in the inbox")}'
+        f'{_tip(tr("The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose."))}</h3>'
+    )
     attrs = 'class="scan" id="scan" aria-live="polite"'
     if scan and scan["running"]:
         attrs += f' data-refresh="/mailboxes/blocklists/scan?{_query(ids)}" data-every="3000"'
@@ -4533,10 +4611,7 @@ def scan_panel(view: dict[str, Any]) -> str:
     if not view.get("blocklists"):
         parts.append(f'<p class="hint">{tr("Turn a list on and save to scan the inbox.")}</p>')
     elif not scan:
-        parts.append(
-            f'<p class="hint">{tr("The lists check new mail as it arrives. Scan the inbox to find what is already there: nothing moves until you choose.")}</p>'
-            + button(tr("Scan the inbox"), tr("Scanning"))
-        )
+        parts.append(button(tr("Scan the inbox"), tr("Scanning")))
     elif scan["running"]:
         total = scan["total"]
         said = (trn("Scanning the inbox: {done} of {count} message read.",

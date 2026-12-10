@@ -182,7 +182,6 @@ def test_the_connector_card_says_whether_it_sends():
         "can_send": False,
     }
     html = ui._connector_card(view)
-    assert "Sending off" in html
     assert 'action="/connections/con_1/sending"' in html
     assert 'name="allow" value="1"' in html
     # One click on the card itself, not in the menu.
@@ -190,7 +189,7 @@ def test_the_connector_card_says_whether_it_sends():
     manage = html.split('class="actions manage"', 1)[1]
     assert manage.index("Allow sending") < manage.index('class="pop')
     html = ui._connector_card({**view, "can_send": True})
-    assert "Can send mail" in html and "Stop sending" in html
+    assert "Stop sending" in html  # no badge for the normal state
     assert "Allow sending" not in html
 
 

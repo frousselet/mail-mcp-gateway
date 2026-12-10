@@ -69,7 +69,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}: {ok} y {failed} en {span}, con un máximo de {peak} el {when}.",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}: {total} en {span}, el máximo en {when} con {peak}.",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}: de {first} el {first_when} a {last} el {last_when}, {change}.",
- "Busiest: {when}": "Pico: {when}",
  "{count} message": {
   "one": "{count} mensaje",
   "other": "{count} mensajes"
@@ -318,8 +317,6 @@
  "Add a calendar": "Añadir un calendario",
  "Add an address book": "Añadir una libreta de direcciones",
  "Address book": "Libreta de direcciones",
- "Can send mail": "Puede enviar correo",
- "Sending off": "Envío desactivado",
  "Add to this connector": "Añadir a este conector",
  "Connection details": "Datos de conexión",
  "New name": "Nuevo nombre",
@@ -484,7 +481,6 @@
  "Last round failed: {error}": "La última ronda falló: {error}",
  "Up to date": "Al día",
  "Unavailable": "No disponible",
- "messages indexed": "mensajes indexados",
  "in memory": "en memoria",
  "encrypted file, saved {age} ago": "archivo cifrado, guardado hace {age}",
  "encrypted file, saved": "archivo cifrado, guardado",
@@ -541,12 +537,7 @@
  "A second device, so losing one does not lock you out.": "Un segundo dispositivo, para que perder uno no te deje fuera.",
  "Create your account": "Crea tu cuenta",
  "Create an account": "Crear una cuenta",
- "{count} passkey": {
-  "one": "{count} llave de acceso",
-  "other": "{count} llaves de acceso"
- },
  "Default": "Predeterminado",
- "Sign-in": "Inicio de sesión",
  "Remove": "Quitar",
  "Time zone": "Zona horaria",
  "Nothing attached yet: an agent can do nothing with it.": "Todavía no hay nada conectado: un agente no puede hacer nada con él.",
@@ -823,7 +814,6 @@
   "one": "{count} usuario activo",
   "other": "{count} usuarios activos"
  },
- "Version {version}, running for {duration}": "Versión {version}, en marcha desde hace {duration}",
  "Last sign-in: {time}": "Último inicio de sesión: {time}",
  "{count} failing": {
   "one": "{count} con fallos",
@@ -832,6 +822,7 @@
  "Stopped": "Detenido",
  "last round, {took}, every {interval}": "última ronda, {took}, cada {interval}",
  "last round, {took}": "última ronda, {took}",
+ "last round": "última ronda",
  "{count} folder": {
   "one": "{count} carpeta",
   "other": "{count} carpetas"
@@ -885,7 +876,6 @@
  },
  "no mailbox counted": "ningún buzón contado",
  "no model": "sin modelo",
- "read by meaning": "leídos por significado",
  "{count} task": {
   "one": "{count} tarea",
   "other": "{count} tareas"
@@ -918,7 +908,6 @@
  "kept in the inbox": "conservado en la bandeja de entrada",
  "Unknown": "Desconocido",
  "(no subject)": "(sin asunto)",
- "Only one": "Solo uno",
  "Name a connector": "Pon nombre a un conector",
  "One per agent.": "Uno por agente.",
  "Attach a mailbox": "Conecta un buzón",
@@ -1170,6 +1159,7 @@
   "one": "último nombrado: {count} tema en {took}",
   "other": "último nombrado: {count} temas en {took}"
  },
+ "last naming": "último nombrado",
  "Recipients": "Destinatarios",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "Temas: un modelo de lenguaje pone nombre a los temas de la página de inicio, aparte del índice y con prioridad baja, en {threads} hilos.",
  "Top recipients": "Principales destinatarios",
@@ -1294,7 +1284,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "Nombres de host de phishing procedentes de varias fuentes (PhishTank, OpenPhish, CERT Polska...). Una plataforma compartida nunca aparece entera.",
  "Domains used for phishing, malware and scams, from common threat feeds.": "Dominios usados para phishing, malware y estafas, procedentes de fuentes de amenazas habituales.",
  "Free, under the terms of its sources": "Gratis, según las condiciones de sus fuentes",
- "Downloaded once a mailbox turns it on, then every day.": "Se descarga cuando un buzón la activa y luego cada día.",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "Las listas de phishing también dan al mensaje la palabra clave {keyword}. Tus reglas ven qué lista lo detectó en el encabezado {header}, por ejemplo {example}.",
  "the server refused the keywords": "el servidor rechazó las palabras clave",
  "Move it to Junk": "Moverlo a Correo no deseado",

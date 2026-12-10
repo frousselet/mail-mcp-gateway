@@ -237,7 +237,7 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
         await asyncio.sleep(0.05)
     page = await client.get("/admin")
     assert "Full-text index" in page.text
-    assert '<strong>3</strong><span>messages indexed</span>' in page.text
+    assert '<strong>3</strong><span>Text</span>' in page.text
     assert ui._badge("Up to date", "good") in page.text
     assert account.address in page.text
     assert "Text: all 3" in page.text  # the text read in full
@@ -249,7 +249,7 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
     part = await client.get("/admin/indexes")
     assert part.status_code == 200
     assert part.text.startswith('<div id="indexes" class="bento">')
-    assert '<strong>3</strong><span>messages indexed</span>' in part.text
+    assert '<strong>3</strong><span>Text</span>' in part.text
     assert re.search(r'action="/admin/index/round"><input type="hidden" name="csrf"', part.text)
 
     response = await client.post("/admin/index/round", data={})
@@ -308,7 +308,7 @@ def test_the_index_section_shows_how_far_each_step_has_read():
     assert admin.index_busy(view)
     html = ui.index_sections(view, time.time(), busy=True)
     # How far each mailbox has read, and the one not started yet.
-    assert "1,700" in html and "messages indexed" in html
+    assert '<strong>1,700</strong><span>Text</span>' in html
     assert "Waiting for its first round." in html
     assert ui._badge("Reading", "attn") in html
     # Each mailbox, each step: the text, then the meaning.
@@ -327,15 +327,15 @@ def test_the_index_section_shows_how_far_each_step_has_read():
                        status={"messages": 4000, "backlog": 0, "synced_at": 0, "error": ""})])
     assert not admin.index_busy(done)
     html = ui.index_sections(done, time.time(), busy=False)
-    assert '<strong>4,000</strong><span>messages indexed</span>' in html
+    assert '<strong>4,000</strong><span>Text</span>' in html
     assert ui._badge("Up to date", "good") in html
     assert "Text: all 4,000" in html and "Meaning: all 3,000" in html
     assert "data-refresh" not in html and "Updates by itself" not in html
 
     stopped = _view([_box()], meaning={"enabled": True, "available": False, "problem": "x"})
-    assert "<strong>Stopped</strong><span>x</span>" in ui.index_sections(
-        stopped, time.time(), busy=True
-    )
+    html = ui.index_sections(stopped, time.time(), busy=True)
+    assert '<div class="fact" title="x">' in html  # why, on hover
+    assert "<strong>Stopped</strong><span>Meaning</span>" in html
     # Never 100% before the end.
     assert "Text: 9,999 of 10,000, 99%" in ui._reading_gauge("Text", (9999, 10000))
 

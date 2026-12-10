@@ -77,7 +77,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}: {ok} ha {failed} e-pad {span}, ar muiañ: {peak} d'an {when}.",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}: {total} e-pad {span}, ar muiañ e {when} gant {peak}.",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}: eus {first} d'an {first_when} da {last} d'an {last_when}, {change}.",
- "Busiest: {when}": "Ar muiañ a labour: {when}",
  "{count} message": {
   "one": "{count} gemennadenn",
   "two": "{count} gemennadenn",
@@ -350,8 +349,6 @@
  "Add a calendar": "Ouzhpennañ un deiziadur",
  "Add an address book": "Ouzhpennañ ur c'harned chomlec'hioù",
  "Address book": "Karned chomlec'hioù",
- "Can send mail": "A c'hall kas postel",
- "Sending off": "Kas diweredekaet",
  "Add to this connector": "Ouzhpennañ d'ar c'hevreer-mañ",
  "Connection details": "Titouroù kevreañ",
  "New name": "Anv nevez",
@@ -524,7 +521,6 @@
  "Last round failed: {error}": "C'hwitet eo an tro diwezhañ: {error}",
  "Up to date": "Hizivaet",
  "Unavailable": "Dihegerz",
- "messages indexed": "kemennadenn ibiliet",
  "in memory": "er memor",
  "encrypted file, saved {age} ago": "restr enrineget, enrollet {age} zo",
  "encrypted file, saved": "restr enrineget, enrollet",
@@ -581,14 +577,7 @@
  "A second device, so losing one does not lock you out.": "Un eil trevnad, evit na vefec'h ket chomet er-maez o koll unan.",
  "Create your account": "Krouit ho kont",
  "Create an account": "Krouiñ ur gont",
- "{count} passkey": {
-  "one": "{count} alc'hwez-tremen",
-  "two": "{count} alc'hwez-tremen",
-  "few": "{count} alc'hwez-tremen",
-  "other": "{count} alc'hwez-tremen"
- },
  "Default": "Dre ziouer",
- "Sign-in": "Kevreadenn",
  "Remove": "Dilemel",
  "Time zone": "Takad-eur",
  "Nothing attached yet: an agent can do nothing with it.": "Netra stag c'hoazh: n'hall an ajant ober netra gantañ.",
@@ -901,7 +890,6 @@
   "few": "{count} implijer oberiant",
   "other": "{count} implijer oberiant"
  },
- "Version {version}, running for {duration}": "Stumm {version}, war-ober abaoe {duration}",
  "Last sign-in: {time}": "Kevreadenn ziwezhañ: {time}",
  "{count} failing": {
   "one": "{count} o c'hwitañ",
@@ -912,6 +900,7 @@
  "Stopped": "Paouezet",
  "last round, {took}, every {interval}": "tro ziwezhañ, {took}, bep {interval}",
  "last round, {took}": "tro ziwezhañ, {took}",
+ "last round": "tro ziwezhañ",
  "{count} folder": {
   "one": "{count} teuliad",
   "two": "{count} deuliad",
@@ -969,7 +958,6 @@
  },
  "no mailbox counted": "boest-lizheroù niveret ebet",
  "no model": "patrom ebet",
- "read by meaning": "lennet hervez ster",
  "{count} task": {
   "one": "{count} trevell",
   "two": "{count} drevell",
@@ -1004,7 +992,6 @@
  "kept in the inbox": "miret er voest degemer",
  "Unknown": "Dianav",
  "(no subject)": "(sujed ebet)",
- "Only one": "Unan hepken",
  "Name a connector": "Envel ur c'hevreer",
  "One per agent.": "Unan dre ajant.",
  "Attach a mailbox": "Stagañ ur voest-lizheroù",
@@ -1290,6 +1277,7 @@
   "few": "envel diwezhañ: {count} danvez e {took}",
   "other": "envel diwezhañ: {count} danvez e {took}"
  },
+ "last naming": "envel diwezhañ",
  "Recipients": "Resever",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "Danvezioù: ur patrom yezh a ro un anv da zanvezioù ar bajenn-degemer, a-ziforc'h d'an ibil ha gant ur briorelezh izel, war {threads} neudenn.",
  "Top recipients": "Resever pennañ",
@@ -1416,7 +1404,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "Anvioù ostiz phishing eus meur a vammenn (PhishTank, OpenPhish, CERT Polska...). Ur savenn rannet n'eo morse renablet en he fezh.",
  "Domains used for phishing, malware and scams, from common threat feeds.": "Domanioù implijet evit ar phishing, ar meziantoù droukyoulek hag an tromplerezhioù, eus lanvoù gourdrouz boutin.",
  "Free, under the terms of its sources": "Digoust, hervez divizoù he mammennoù",
- "Downloaded once a mailbox turns it on, then every day.": "Pellgarget kerkent ha ma vez gweredekaet gant ur voest-lizheroù, ha bemdez goude.",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "Ar rolloù phishing a ro ivez ar ger-alc'hwez {keyword} d'ar gemennadenn. Ho reolennoù a wel peseurt roll he deus he fakañ en talbenn {header}, da skouer {example}.",
  "the server refused the keywords": "nac'het eo bet ar gerioù-alc'hwez gant ar servijer",
  "Move it to Junk": "He dilec'hiañ da Lastez",

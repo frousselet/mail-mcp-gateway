@@ -69,7 +69,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}: {span} में {ok} और {failed}, सबसे ज़्यादा {when} को {peak}।",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}: {span} में {total}, सबसे ज़्यादा {when} में {peak}।",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}: {first_when} को {first} से {last_when} को {last} तक, {change}।",
- "Busiest: {when}": "सबसे व्यस्त: {when}",
  "{count} message": {
   "one": "{count} संदेश",
   "other": "{count} संदेश"
@@ -318,8 +317,6 @@
  "Add a calendar": "कैलेंडर जोड़ें",
  "Add an address book": "पता पुस्तिका जोड़ें",
  "Address book": "पता पुस्तिका",
- "Can send mail": "मेल भेज सकता है",
- "Sending off": "भेजना बंद",
  "Add to this connector": "इस कनेक्टर में जोड़ें",
  "Connection details": "कनेक्शन विवरण",
  "New name": "नया नाम",
@@ -484,7 +481,6 @@
  "Last round failed: {error}": "पिछला दौर विफल रहा: {error}",
  "Up to date": "अद्यतन",
  "Unavailable": "उपलब्ध नहीं",
- "messages indexed": "संदेश इंडेक्स किए गए",
  "in memory": "मेमोरी में",
  "encrypted file, saved {age} ago": "एन्क्रिप्टेड फ़ाइल, {age} पहले सहेजी गई",
  "encrypted file, saved": "एन्क्रिप्टेड फ़ाइल, सहेजी गई",
@@ -541,12 +537,7 @@
  "A second device, so losing one does not lock you out.": "दूसरा डिवाइस, ताकि एक खोने पर आप बाहर न रह जाएँ।",
  "Create your account": "अपना खाता बनाएँ",
  "Create an account": "खाता बनाएँ",
- "{count} passkey": {
-  "one": "{count} पासकी",
-  "other": "{count} पासकी"
- },
  "Default": "डिफ़ॉल्ट",
- "Sign-in": "साइन-इन",
  "Remove": "हटाएँ",
  "Time zone": "समय क्षेत्र",
  "Nothing attached yet: an agent can do nothing with it.": "अभी कुछ जुड़ा नहीं: एजेंट इससे कुछ नहीं कर सकता।",
@@ -823,7 +814,6 @@
   "one": "{count} उपयोगकर्ता सक्रिय",
   "other": "{count} उपयोगकर्ता सक्रिय"
  },
- "Version {version}, running for {duration}": "संस्करण {version}, {duration} से चल रहा है",
  "Last sign-in: {time}": "अंतिम साइन-इन: {time}",
  "{count} failing": {
   "one": "{count} विफल हो रहा",
@@ -832,6 +822,7 @@
  "Stopped": "रुका हुआ",
  "last round, {took}, every {interval}": "पिछला दौर, {took}, हर {interval}",
  "last round, {took}": "पिछला दौर, {took}",
+ "last round": "पिछला दौर",
  "{count} folder": {
   "one": "{count} फ़ोल्डर",
   "other": "{count} फ़ोल्डर"
@@ -885,7 +876,6 @@
  },
  "no mailbox counted": "कोई मेलबॉक्स नहीं गिना गया",
  "no model": "कोई मॉडल नहीं",
- "read by meaning": "अर्थ से पढ़े गए",
  "{count} task": {
   "one": "{count} कार्य",
   "other": "{count} कार्य"
@@ -918,7 +908,6 @@
  "kept in the inbox": "इनबॉक्स में रखा",
  "Unknown": "अज्ञात",
  "(no subject)": "(कोई विषय नहीं)",
- "Only one": "केवल एक",
  "Name a connector": "कनेक्टर को नाम दें",
  "One per agent.": "हर एजेंट के लिए एक।",
  "Attach a mailbox": "मेलबॉक्स जोड़ें",
@@ -1170,6 +1159,7 @@
   "one": "पिछला नामकरण: {took} में {count} विषय",
   "other": "पिछला नामकरण: {took} में {count} विषय"
  },
+ "last naming": "पिछला नामकरण",
  "Recipients": "प्राप्तकर्ता",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "विषय: एक भाषा मॉडल होम पेज के विषयों को नाम देता है, इंडेक्स से अलग और कम प्राथमिकता पर, {threads} थ्रेड पर।",
  "Top recipients": "शीर्ष प्राप्तकर्ता",
@@ -1294,7 +1284,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "कई स्रोतों (PhishTank, OpenPhish, CERT Polska...) से फ़िशिंग होस्ट नाम। किसी साझा प्लेटफ़ॉर्म को कभी पूरा सूची में नहीं डाला जाता।",
  "Domains used for phishing, malware and scams, from common threat feeds.": "फ़िशिंग, मैलवेयर और घोटालों में इस्तेमाल होने वाले डोमेन, आम ख़तरा फ़ीड से।",
  "Free, under the terms of its sources": "मुफ़्त, इसके स्रोतों की शर्तों के अनुसार",
- "Downloaded once a mailbox turns it on, then every day.": "किसी मेलबॉक्स के इसे चालू करते ही डाउनलोड होती है, फिर हर दिन।",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "फ़िशिंग सूचियाँ संदेश को {keyword} कीवर्ड भी देती हैं। आपके नियम हेडर {header} में देखते हैं कि किस सूची ने इसे पकड़ा, जैसे {example}।",
  "the server refused the keywords": "सर्वर ने कीवर्ड अस्वीकार किए",
  "Move it to Junk": "इसे जंक में ले जाएँ",

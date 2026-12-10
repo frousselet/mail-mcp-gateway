@@ -65,7 +65,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}：{span}內 {ok}，{failed}，{when} 達到峰值 {peak}。",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}：{span}內共 {total}，{when} 最多，為 {peak}。",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}：從 {first_when} 的 {first} 到 {last_when} 的 {last}，{change}。",
- "Busiest: {when}": "最忙：{when}",
  "{count} message": {
   "other": "{count} 封郵件"
  },
@@ -302,8 +301,6 @@
  "Add a calendar": "新增行事曆",
  "Add an address book": "新增通訊錄",
  "Address book": "通訊錄",
- "Can send mail": "可以傳送郵件",
- "Sending off": "傳送已關閉",
  "Add to this connector": "新增到此連接器",
  "Connection details": "連線資訊",
  "New name": "新名稱",
@@ -464,7 +461,6 @@
  "Last round failed: {error}": "上一輪失敗：{error}",
  "Up to date": "已是最新",
  "Unavailable": "不可用",
- "messages indexed": "封郵件已索引",
  "in memory": "記憶體中",
  "encrypted file, saved {age} ago": "加密檔案，{age}前儲存",
  "encrypted file, saved": "加密檔案，已儲存",
@@ -521,11 +517,7 @@
  "A second device, so losing one does not lock you out.": "第二臺裝置，這樣丟失一臺也不會被鎖在外面。",
  "Create your account": "建立你的帳號",
  "Create an account": "建立帳號",
- "{count} passkey": {
-  "other": "{count} 個密碼金鑰"
- },
  "Default": "預設",
- "Sign-in": "登入",
  "Remove": "移除",
  "Time zone": "時區",
  "Nothing attached yet: an agent can do nothing with it.": "尚未連線任何內容：代理無法用它做任何事。",
@@ -784,7 +776,6 @@
  "{count} user active": {
   "other": "{count} 位活躍使用者"
  },
- "Version {version}, running for {duration}": "版本 {version}，已執行 {duration}",
  "Last sign-in: {time}": "上次登入：{time}",
  "{count} failing": {
   "other": "{count} 個出錯"
@@ -792,6 +783,7 @@
  "Stopped": "已停止",
  "last round, {took}, every {interval}": "上一輪，{took}，每 {interval}",
  "last round, {took}": "上一輪，{took}",
+ "last round": "上一輪",
  "{count} folder": {
   "other": "{count} 個資料夾"
  },
@@ -843,7 +835,6 @@
  },
  "no mailbox counted": "未統計任何信箱",
  "no model": "無模型",
- "read by meaning": "已依語意讀取",
  "{count} task": {
   "other": "{count} 個待辦事項"
  },
@@ -875,7 +866,6 @@
  "kept in the inbox": "留在收件匣",
  "Unknown": "未知",
  "(no subject)": "（無主題）",
- "Only one": "只有一個",
  "Name a connector": "為連接器命名",
  "One per agent.": "每個代理一個。",
  "Attach a mailbox": "連線信箱",
@@ -1110,6 +1100,7 @@
  "last naming: {count} theme in {took}": {
   "other": "上次命名：{count} 個主題，用時 {took}"
  },
+ "last naming": "上次命名",
  "Recipients": "收件人",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "主題：由一個語言模型為首頁的主題命名，獨立於索引並以低優先順序執行，使用 {threads} 個執行緒。",
  "Top recipients": "主要收件人",
@@ -1233,7 +1224,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "來自多個來源（PhishTank、OpenPhish、CERT Polska 等）的釣魚主機名稱。共用平台從不整體列入。",
  "Domains used for phishing, malware and scams, from common threat feeds.": "用於網路釣魚、惡意軟體和詐騙的網域，來自常見的威脅情報來源。",
  "Free, under the terms of its sources": "免費，須遵守其來源的條款",
- "Downloaded once a mailbox turns it on, then every day.": "信箱開啟後下載，之後每天更新。",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "釣魚清單還會給郵件加上 {keyword} 關鍵字。你的規則可以在標頭 {header} 中看到是哪個清單發現了它，例如 {example}。",
  "the server refused the keywords": "伺服器拒絕了這些關鍵字",
  "Move it to Junk": "移到垃圾郵件",

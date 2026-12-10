@@ -57,7 +57,7 @@ def test_the_catalogs_hold_nothing_but_texts():
 def test_french_spaces_its_punctuation():
     catalog = i18n.catalog("fr")
     assert catalog["Sign out?"] == "Se déconnecter\u202f?"
-    assert "\u00a0:" in catalog["Busiest: {when}"]
+    assert "\u00a0:" in catalog["Last round failed: {error}"]
     for key, entry in catalog.items():
         for form in entry.values() if isinstance(entry, dict) else [entry]:
             assert " :" not in form and " ?" not in form and " !" not in form, key
