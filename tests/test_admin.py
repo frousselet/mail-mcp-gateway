@@ -238,7 +238,8 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
     page = await client.get("/admin")
     assert "Full-text index" in page.text
     assert '<strong>3</strong><span>Text</span>' in page.text
-    assert ui._badge("Up to date", "good") in page.text
+    table = page.text.split('class="index-table')[1].split("</table>")[0]
+    assert "badge" not in table  # up to date: the normal state needs no badge
     assert account.address in page.text
     assert "Text: all 3" in page.text  # the text read in full
     assert "Not written yet" in page.text  # no file for an in-memory index
@@ -961,7 +962,10 @@ async def test_your_mailbox_page_shows_the_month_and_who_writes(
     assert "data-poll" not in page.text
     assert "Last 30 days" in page.text and "Mail received per day" in page.text
     assert "Received in 30 days" in page.text
-    assert _heading(page.text, "h2", "Attachments", ident="files")
+    # How much of it was read and answered: key figures, not a line below.
+    assert "<dt>Read</dt>" in page.text and "<dt>Answered</dt>" in page.text
+    # No file in the last 30 days: no Attachments section at all.
+    assert not _heading(page.text, "h2", "Attachments", ident="files")
     assert "No Junk folder found." in page.text
     assert "Top senders" in page.text and "carol@example.test" in page.text
     assert "When mail arrives" in page.text  # not indexed: the month gives the hours
@@ -1026,15 +1030,15 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     await web.CAL_COUNTER.wait()
     page = await client.get("/")
     assert "data-poll" not in page.text
-    # The overview: four figures each, and the way to the rest.
-    assert _heading(page.text, "h2", "Your mail", ident="mail")
-    assert _heading(page.text, "h2", "Your calendars", ident="calendars")
-    # The same server twice: its 4 messages count for each mailbox.
-    assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in _bare(page.text)
-    # The year day by day, first thing under the key figures.
+    # The figures of the mail and of the calendars are in their own views,
+    # one tab away: the overview does not repeat them.
+    assert not _heading(page.text, "h2", "Your mail", ident="mail")
+    assert not _heading(page.text, "h2", "Your calendars", ident="calendars")
+    # The year day by day, first thing under the key figures; the connectors
+    # and the latest calls before the charts.
     kpis = page.text.index("Response time")
     year = page.text.index("<span>Mail activity</span>")
-    assert kpis < year < page.text.index("Calls per day")
+    assert kpis < year < page.text.index('id="health"') < page.text.index("Calls per day")
     assert '<table class="year">' in page.text and "8 messages in the last year" in page.text
     assert '<nav class="tabs" aria-label="Dashboard">' in page.text
     assert '<a href="/?view=mail">Mail</a>' in _bare(page.text)
@@ -1044,13 +1048,16 @@ async def test_the_dashboard_adds_up_your_mailboxes_and_calendars(
     mail = await client.get("/", params={"view": "mail"})
     assert '<a href="/?view=mail" aria-current="page">Mail</a>' in _bare(mail.text)
     assert _heading(mail.text, "h1", "Your mail") and "2 mailboxes" in mail.text
+    # The same server twice: its 4 messages count for each mailbox.
+    assert '<dt>Messages</dt><dd class="figure-value">8</dd>' in _bare(mail.text)
     # The curve, from the date of each message of both mailboxes: it ends on 8.
     assert "Messages in your mailboxes" in mail.text and 'class="c-line"' in mail.text
     assert "to 8 on" in mail.text
     assert "Top senders" in mail.text and "carol@example.test" in mail.text
     # A long page: an index of its sections.
     assert '<nav class="jump" aria-label="On this page">' in mail.text
-    assert '<a href="#volume">Volume</a><a href="#senders">Senders</a>' in mail.text
+    assert ('<a href="#volume">Volume</a><a href="#people">Senders and recipients</a>'
+            in mail.text)
 
     agenda = await client.get("/", params={"view": "calendars"})
     assert _heading(agenda.text, "h1", "Your calendars")

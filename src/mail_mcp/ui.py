@@ -173,6 +173,10 @@ def icon(name: str, label: str = "") -> str:
     return f'<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{shape}</svg>'
 
 
+# Tones that say something needs attention: their icon carries meaning.
+_ALERT = ("bad", "warn")
+
+
 def _ico(name: str, tone: str = "", size: str = "") -> str:
     """An icon in a tinted tile: what a tile or a row is about."""
     classes = " ".join(c for c in ("ico", size, f"tone-{tone}" if tone else "") if c)
@@ -203,23 +207,26 @@ def _avatar(text: str, size: str = "") -> str:
     return f'<span class="{classes}" aria-hidden="true">{esc(_initials(text))}</span>'
 
 
-def _ring(share: float | None, value: str, label: str = "", *, tone: str = "",
-          size: str = "") -> str:
-    """A share of a whole, drawn round, with its value in the middle."""
-    pct = 0.0 if share is None else max(0.0, min(100.0, round(share * 100, 1)))
-    classes = " ".join(c for c in ("ring", size, f"tone-{tone}" if tone else "") if c)
-    fill = (
-        f'<circle class="ring-fill" cx="50" cy="50" r="42" pathLength="100" '
-        f'stroke-dasharray="{pct:g} 100"/>'
-        if pct > 0
-        else ""
-    )
-    caption = f"<span>{esc(label)}</span>" if label and size != "sm" else ""
+def _level(share: float | None, value: str, label: str = "", *, tone: str = "",
+           size: str = "") -> str:
+    """A share of a whole: its figure, then a short bar under it.
+
+    A bar, not a ring: a length is read more exactly than an arc (NN/G,
+    "Dashboards: Making Charts and Graphs Easier to Understand").
+    """
+    width = 0 if share is None else max(0, min(100, round(share * 100)))
+    if share is not None and share > 0 and width == 0:
+        width = 1
+    classes = " ".join(c for c in ("level", size, f"tone-{tone}" if tone else "") if c)
+    fill = f'<span class="level-fill w{width}"></span>' if width > 0 else ""
+    track = f'<span class="level-track" aria-hidden="true">{fill}</span>'
+    if not value:
+        # The bar alone, beside a figure that already says it.
+        return f'<div class="{classes}" aria-hidden="true">{track}</div>'
+    caption = f'<span class="level-label">{esc(label)}</span>' if label and size not in ("sm", "md") else ""
     return (
         f'<div class="{classes}" role="img" aria-label="{esc(label + ": " if label else "")}{esc(value)}">'
-        f'<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">'
-        f'<circle class="ring-track" cx="50" cy="50" r="42"/>{fill}</svg>'
-        f'<div class="ring-text" aria-hidden="true"><strong>{esc(value)}</strong>{caption}</div></div>'
+        f'<strong aria-hidden="true">{esc(value)}</strong>{caption}{track}</div>'
     )
 
 
@@ -272,10 +279,12 @@ def _tip(text: str) -> str:
 def _tile(inner: str, *, title: str = "", name: str = "", span: str = "",
           more: tuple[str, str] | None = None, ident: str = "", tone: str = "",
           action: str = "") -> str:
-    """One tile of a grid: an icon and a title, then what it shows.
+    """One tile of a grid: a title, then what it shows.
 
     ``more`` is a link to the rest, ``action`` markup at the end of the head
-    (a badge, a button).
+    (a badge, a button). The icon ``name`` is drawn only for a state that
+    needs attention (``tone`` bad or warn): elsewhere it would only decorate
+    (NN/G: decorative icons add clutter and compete with the content).
     """
     head = ""
     if title:
@@ -288,7 +297,7 @@ def _tile(inner: str, *, title: str = "", name: str = "", span: str = "",
             link += f'<div class="tile-actions">{action}</div>'
         anchor = f' id="{esc(ident)}"' if ident else ""
         head = (
-            f'<div class="tile-head">{_ico(name, tone, "sm") if name else ""}'
+            f'<div class="tile-head">{_ico(name, tone, "sm") if name and tone in _ALERT else ""}'
             f"<h2{anchor}>{esc(title)}</h2>{link}</div>"
         )
     classes = " ".join(c for c in ("tile", span) if c)
@@ -329,11 +338,7 @@ def _masthead(email: str = "", current: str = "") -> str:
     links = [link(*item) for item in NAV]
     if IS_ADMIN.get():
         links.append(link("/admin", N_("Admin"), "admin", "shield"))
-    return f"""<header class="side masthead">
-  {brand}
-  <div class="pill">
-  <nav class="main" aria-label="{tr("Main")}">{"".join(links)}</nav>
-  <details class="who user-menu">
+    menu = f"""<details class="who user-menu">
     <summary title="{esc(email)}">{_avatar(email, "sm")}<span class="who-email">{esc(email)}</span>{icon("chevron-down")}</summary>
     <div class="menu">
       <p class="menu-who">{esc(email)}</p>
@@ -341,8 +346,16 @@ def _masthead(email: str = "", current: str = "") -> str:
       <a href="/account#language">{icon("languages")}{tr("Language")}</a>
       <form method="post" action="/logout"><button type="submit" class="menu-item">{icon("log-out")}{tr("Sign out")}</button></form>
     </div>
-  </details>
+  </details>"""
+    # The menu sits at the foot of the rail; on a phone, at the end of the top
+    # bar, which leaves the bottom bar to the sections (one is hidden by CSS).
+    return f"""<header class="side masthead">
+  {brand}
+  <div class="pill">
+  <nav class="main" aria-label="{tr("Main")}">{"".join(links)}</nav>
+  {menu}
   </div>
+  {menu}
 </header>"""
 
 
@@ -355,7 +368,7 @@ def _header(title: str, aside: str = "", *, trail: list[tuple[str, str]] | None 
     before the title, ``face`` the initials of an account.
     """
     crumbs = _crumbs(trail, title) if trail else ""
-    mark = _avatar(face, "lg") if face else _ico(name) if name else ""
+    mark = _avatar(face, "lg") if face else ""
     return f'{crumbs}<div class="page-head"><h1>{mark}{esc(title)}</h1>{aside}</div>'
 
 
@@ -575,7 +588,6 @@ def account_page(
     )
     body = f"""
 <div class="hero">
-  <span class="orb tone-accent">{icon("fingerprint")}</span>
   <div><h1>{tr("Passkeys")}</h1></div>
   <a class="btn" href="/register">{icon("plus")}{tr("Add a passkey")}</a>
 </div>
@@ -678,8 +690,8 @@ def _mailbox_rows(connection: dict[str, Any]) -> str:
         rows.append(
             f"""<li>{_ico("mail", "", "sm")}
   <div class="row-main"><div class="row-line"><a class="row-title" href="/mailboxes/stats?{query}">{esc(box["address"])}</a>{default}</div>
-  <span class="row-sub minis">{"".join(chips)}</span></div>
-  <div class="row-end">{access_badge(box["read_only"], box.get("drafts_only", False))}<span class="tools">{tools}</span></div>
+  <span class="row-sub minis">{access_badge(box["read_only"], box.get("drafts_only", False))}{"".join(chips)}</span></div>
+  <div class="row-end"><span class="tools">{tools}</span></div>
 </li>"""
         )
     return "".join(rows)
@@ -706,8 +718,8 @@ def _calendar_rows(connection: dict[str, Any]) -> str:
         rows.append(
             f"""<li>{_ico("calendar", "", "sm")}
   <div class="row-main"><a class="row-title" href="/calendars/stats?{query}">{esc(calendar["address"])}</a>
-  <span class="row-sub minis">{"".join(chips)}</span></div>
-  <div class="row-end">{calendar_badge(calendar["read_only"])}<span class="tools">{tools}</span></div>
+  <span class="row-sub minis">{calendar_badge(calendar["read_only"])}{"".join(chips)}</span></div>
+  <div class="row-end"><span class="tools">{tools}</span></div>
 </li>"""
         )
     return "".join(rows)
@@ -727,8 +739,8 @@ def _contacts_rows(connection: dict[str, Any]) -> str:
         rows.append(
             f"""<li>{_ico("book-user", "", "sm")}
   <div class="row-main"><span class="row-title">{esc(book["address"])}</span>
-  <span class="row-sub minis">{_server_chip("globe", host, f"CardDAV {book['url']}")}</span></div>
-  <div class="row-end">{_badge(tr("Read only"), "read")}<span class="tools">{tools}</span></div>
+  <span class="row-sub minis">{_badge(tr("Read only"), "read")}{_server_chip("globe", host, f"CardDAV {book['url']}")}</span></div>
+  <div class="row-end"><span class="tools">{tools}</span></div>
 </li>"""
         )
     return "".join(rows)
@@ -794,7 +806,7 @@ def _connector_card(connection: dict[str, Any]) -> str:
     allow_sending = "" if can_send else (
         f'<form method="post" action="/connections/{connection_id}/sending" class="inline">'
         f'{_hidden({"allow": "1"})}'
-        f'<button class="small" data-busy="{tr("Saving")}">{icon("send")}{tr("Allow sending")}'
+        f'<button class="small secondary" data-busy="{tr("Saving")}">{icon("send")}{tr("Allow sending")}'
         f"</button></form>"
     )
     name = connection["label"] or tr("Connector")
@@ -913,7 +925,6 @@ def connectors_page(
     )
     body = f"""
 <div class="hero">
-  <span class="orb tone-accent">{icon("plug")}</span>
   <div><h1>{tr('Connectors')}</h1></div>
   <a class="btn" href="/connectors/new">{icon("plus")}{tr("New connector")}</a>
 </div>
@@ -950,15 +961,15 @@ def connector_health(connection: dict[str, Any]) -> tuple[str, str, str]:
 
 def _kpi(label: str, value: str, note: str = "", *, alert: bool = False, name: str = "",
          extra: str = "") -> str:
-    """One figure: its icon and caption, the figure, and what it compares to.
+    """One figure: its caption, the figure, and what it compares to.
 
-    ``alert`` turns it red, for a figure that says something failed; ``extra``
-    is markup under it, a bar for instance.
+    ``alert`` turns it red, for a figure that says something failed, with its
+    icon ``name``; ``extra`` is markup under it, a bar for instance.
     """
     note_html = f'<dd class="figure-note">{esc(note)}</dd>' if note else ""
     if extra:
         note_html += f'<dd class="figure-extra">{extra}</dd>'
-    mark = _ico(name, "bad" if alert else "", "sm") if name else ""
+    mark = _ico(name, "bad", "sm") if name and alert else ""
     return (
         f'<div class="figure{" figure-alert" if alert else ""}"><dt>{mark}{esc(label)}</dt>'
         f'<dd class="figure-value">{esc(value)}</dd>'
@@ -968,11 +979,13 @@ def _kpi(label: str, value: str, note: str = "", *, alert: bool = False, name: s
 
 def _stat(name: str, label: str, value: str, foot: str = "", *, raw: bool = False,
           span: str = "span-3", tone: str = "") -> str:
-    """A figure tile: its icon and caption, the figure, then ``foot`` (markup)."""
+    """A figure tile: its caption, the figure, then ``foot`` (markup). The
+    icon ``name`` shows only with a tone that needs attention."""
     shown = value if raw else esc(value)
     foot_html = f'<div class="stat-foot">{foot}</div>' if foot else ""
+    mark = _ico(name, tone, "sm") if tone in _ALERT else ""
     return (
-        f'<div class="tile stat {span}"><div class="stat-top">{_ico(name, tone, "sm")}'
+        f'<div class="tile stat {span}"><div class="stat-top">{mark}'
         f'{esc(label)}</div><div class="stat-value">{shown}</div>{foot_html}</div>'
     )
 
@@ -1064,7 +1077,7 @@ def _service_dot(row: dict[str, Any]) -> str:
 
 
 def _servers_tile(servers: list[dict[str, Any]], enabled: bool) -> str:
-    """How many of the user's servers answer, as a ring and a dot each."""
+    """How many of the user's servers answer, as a figure and a dot each."""
     if not enabled:
         return _stat("server", tr("Servers"), tr("Not checked"),
                      _tip(tr("MAIL_HEALTH_INTERVAL is 0: the gateway does not check them.")))
@@ -1075,13 +1088,8 @@ def _servers_tile(servers: list[dict[str, Any]], enabled: bool) -> str:
     dots = f'<span class="dots">{"".join(_service_dot(row) for row in servers)}</span>'
     if not checked:
         return _stat("server", tr("Servers"), tr("Checking"), dots)
-    share = answering / len(checked)
-    return (
-        f'<div class="tile stat span-3"><div class="stat-top">{_ico("server", "", "sm")}'
-        f'{tr("Servers")}</div><div class="split">'
-        f'{_ring(share, f"{answering}/{len(checked)}", tr("answering"), tone="good", size="md")}'
-        f'<div class="split-side"><span class="split-label">{tr("answering")}</span>{dots}</div></div></div>'
-    )
+    return _stat("server", tr("Servers"), f"{answering}/{len(checked)}",
+                 f'<span class="split-label">{tr("answering")}</span>{dots}')
 
 
 def _outage_tile(down: list[dict[str, Any]], now: float) -> str:
@@ -1324,12 +1332,12 @@ def home_page(
 <div class="home">
   {kpis}
   {year}
-  <section class="tile home-trend">{trend}</section>
-  {side}
   {_tile(health_list, title=tr("Connectors"), name="plug", span="home-conn", ident="health",
          more=(tr("Manage"), "/connectors"))}
   {_tile(recent_html, title=tr("Latest calls"), name="activity", span="home-recent", ident="recent",
          more=(tr("All"), "/logs"))}
+  <section class="tile home-trend">{trend}</section>
+  {side}
   {summary}
 </div>
 {poll}
@@ -1387,6 +1395,18 @@ def _mail_kpis(figures: dict[str, Any]) -> str:
              if recent and recent.has_junk else "",
              name="shield-alert"),
     ])
+
+
+def _reading_kpis(recent: Any) -> list[str]:
+    """How much of the mail of the last 30 days was read and answered: two
+    key figures with their bar, beside the mail received."""
+    if recent is None or not recent.total_received:
+        return []
+    got = recent.total_received
+    return [
+        _kpi(tr("Read"), _share(recent.read, got), extra=_pct_level(recent.read, got)),
+        _kpi(tr("Answered"), _share(recent.answered, got), extra=_pct_level(recent.answered, got)),
+    ]
 
 
 def _themes_chart(figures: dict[str, Any]) -> str:
@@ -1478,33 +1498,19 @@ def themes_page(email: str, text: str, *, custom: bool, notice: str = "") -> str
 
 
 def _summary_blocks(figures: dict[str, Any]) -> str:
-    """Your mail and your calendars in four figures each, below the overview,
-    and the themes of the mail."""
-    out = []
+    """The themes of the mail, under the overview. The figures of the mail and
+    of the calendars are in their own views, one tab away: not twice."""
     if figures["mailboxes"]:
-        out.append(_block(
-            "mail", tr("Your mail"),
-            f'<dl class="figures" aria-label="{tr("Your mail")}">{_mail_kpis(figures)}</dl>',
-            name="mail", cls="home-mail",
-        ))
-        out.append(f'<div class="panel home-themes">{_themes_chart(figures)}</div>')
-    if figures["calendars"]:
-        stats = figures["calendar"]
-        inner = (
-            f'<dl class="figures" aria-label="{tr("Your calendars")}">{calendar_figures(stats)}</dl>'
-            if stats is not None
-            else _empty("calendar", tr("Not read yet."))
-        )
-        out.append(_block("calendars", tr("Your calendars"), inner, name="calendar",
-                          cls="home-cal"))
-    return "".join(out)
+        return f'<div class="panel home-themes">{_themes_chart(figures)}</div>'
+    return ""
 
 
 def _view_head(title: str, name: str, sub: str, tabs: str) -> str:
-    """The head of a dashboard view: its icon, its title, the tabs."""
+    """The head of a dashboard view: its title, the tabs (``name``, an icon,
+    is no longer drawn: the title says it)."""
     under = f'<p class="hero-sub">{sub}</p>' if sub else ""
     return (
-        f'<div class="hero"><span class="orb tone-accent">{icon(name)}</span>'
+        f'<div class="hero">'
         f'<div><h1>{esc(title)}</h1>{under}</div>{tabs}</div>'
     )
 
@@ -1527,7 +1533,7 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
         totals=figures.get("totals"),
         state=tr("Reading the last 30 days of your mailboxes.") if figures["reading"]
         else tr("The last 30 days of your mailboxes could not be read."),
-        counted_above=True, received=figures.get("received"),
+        received=figures.get("received"),
         period_form=received_period_form(
             "/", {"view": "mail"}, figures.get("received_key", "30d")
         ) if figures.get("index") else "",
@@ -1542,7 +1548,8 @@ def _mail_view(figures: dict[str, Any], *, now: float, zone: str, tabs: str = ""
     jump = _jump([(label, ident) for ident, label, _ in blocks]) if len(blocks) > 2 else ""
     return (
         f'{_view_head(tr("Your mail"), "mail", "" if boxes else esc(trn("{count} mailbox", "{count} mailboxes", 0)), tabs)}'
-        f'{lead}<dl class="figures" aria-label="{tr("Key figures")}">{_mail_kpis(figures)}</dl>'
+        f'{lead}<dl class="figures" aria-label="{tr("Key figures")}">{_mail_kpis(figures)}'
+        f'{"".join(_reading_kpis(figures["recent"]) if figures["total"] is not None else [])}</dl>'
         f'{jump}{_parts(blocks)}'
     )
 
@@ -1835,7 +1842,11 @@ def _named(label: str, tip: str = "") -> str:
 def _server_line(prefix: str, title: str, name: str, values: dict[str, Any] | None, *,
                  port: str, security: str, choices: list[tuple[str, str]] | None = None,
                  required: bool = True, placeholder: str = "", tip: str = "") -> str:
-    """One server: its host, port and security on one line."""
+    """One server: its host and port on one line, its security under them."""
+    options = [(v, tr(t)) for v, t in choices or SECURITY_CHOICES]
+    chosen = (values or {}).get(f"{prefix}_security") or security
+    if chosen not in {v for v, _ in options}:
+        chosen = options[0][0]  # as a list would have shown its first choice
     return f"""<fieldset class="server-group">
       <legend class="server-name">{icon(name)}{esc(title)}{_tip(tip) if tip else ""}</legend>
       <div class="server">
@@ -1843,10 +1854,21 @@ def _server_line(prefix: str, title: str, name: str, values: dict[str, Any] | No
           autocomplete="off" placeholder="{esc(placeholder)}" value="{_value(values, f'{prefix}_host')}"></label>
         <label class="field" for="{prefix}_port">{tr('Port')}<input id="{prefix}_port" name="{prefix}_port" type="number"
           min="1" max="65535" inputmode="numeric" value="{_value(values, f'{prefix}_port', port)}"></label>
-        <label class="field" for="{prefix}_security">{tr('Security')}<select id="{prefix}_security" name="{prefix}_security">
-          {_option_list([(v, tr(t)) for v, t in choices or SECURITY_CHOICES], (values or {}).get(f"{prefix}_security", security))}</select></label>
+        <div class="field field-choice"><span id="{prefix}_security_name">{tr('Security')}</span>
+          {_segmented(f"{prefix}_security", "", options, chosen, ident=f"{prefix}_security", labelled_by=f"{prefix}_security_name")}</div>
       </div>
     </fieldset>"""
+
+
+def _form_side(index: list[tuple[str, str]], actions: str) -> str:
+    """The buttons of a long form, with the list of its sections: on a wide
+    screen a column beside the form that stays in view, on a smaller one a
+    bar at the bottom (the stylesheet). ``index`` is ``(id, title)``."""
+    links = "".join(f'<a href="#{esc(ident)}">{esc(label)}</a>' for ident, label in index)
+    nav = (f'<nav class="form-index" aria-label="{tr("On this page")}">{links}</nav>'
+           if len(index) > 3 else "")
+    return (f'<div class="form-side">{nav}<div class="form-foot"><div class="actions">'
+            f"{actions}</div></div></div>")
 
 
 def mailbox_form_page(
@@ -2044,30 +2066,34 @@ def mailbox_form_page(
         if wizard
         else ""
     )
+    cancel = (f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>'
+              if editing else "")
+    actions = (
+        f'<button type="submit" data-busy="{tr("Checking and saving")}">{submit}</button>'
+        f'<button type="button" class="secondary" data-action="test-mailbox">{icon("zap")}'
+        f'{tr("Test connection")}</button>{cancel}{skip}{_tip(saved_note)}'
+    )
     body = f"""
 {head}
 {_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}" class="tiles-form">
+<form method="post" action="{esc(action)}" class="tiles-form side-form">
   {ids}
   <div class="bento">
-    {_tile(account, title=tr("Account"), name="at-sign", span="span-6")}
-    {_tile(servers, title=tr("Servers"), name="server", span="span-6")}
-    {_tile(_access_choices(values, connector_sends=connection.get("can_send", True)), title=tr("What the agent may do"), name="shield", span="span-12")}
-    {_tile(limits, title=tr("Sending limits"), name="gauge", span="span-6")}
-    {_tile(index, title=tr("Full-text index"), name="database", span="span-6")}
-    {_tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12")}
+    {_tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account")}
+    {_tile(servers, title=tr("Servers"), name="server", span="span-6", ident="f-servers")}
+    {_tile(_access_choices(values, connector_sends=connection.get("can_send", True)), title=tr("What the agent may do"), name="shield", span="span-12", ident="f-access")}
+    {_tile(limits, title=tr("Sending limits"), name="gauge", span="span-6", ident="f-limits")}
+    {_tile(index, title=tr("Full-text index"), name="database", span="span-6", ident="f-index")}
+    {_tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12", ident="f-rules")}
     {fold(identity, tr("Identity"), "user", "identity", identity_set)}
     {fold(advanced, tr("Advanced"), "sliders-horizontal", "advanced", advanced_set)}
   </div>
-  <div class="form-foot">
-    <div class="actions">
-      <button type="submit" data-busy="{tr('Checking and saving')}">{submit}</button>
-      <button type="button" class="secondary" data-action="test-mailbox">{icon("zap")}{tr("Test connection")}</button>
-      {f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>' if editing else ""}
-      {skip}
-      {_tip(saved_note)}
-    </div>
-  </div>
+  {_form_side([
+      ("f-account", tr("Account")), ("f-servers", tr("Servers")),
+      ("f-access", tr("What the agent may do")), ("f-limits", tr("Sending limits")),
+      ("f-index", tr("Full-text index")), ("f-rules", tr("Rules and filters")),
+      ("identity", tr("Identity")), ("advanced", tr("Advanced")),
+  ], actions)}
 </form>
 """
     return page(body, title=title, email=connection.get("email", ""), current="connectors")
@@ -2230,20 +2256,21 @@ def _dav_form(
                  "get_contact. It cannot add, change or delete a contact.") + "</span></div>",
             title=tr("What the agent may do"), name="shield", span="span-12",
         ))
+    cancel = (f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>'
+              if editing else "")
+    test = "test-calendar" if calendar else "test-contacts"
+    actions = (
+        f'<button type="submit" data-busy="{tr("Checking and saving")}">{submit}</button>'
+        f'<button type="button" class="secondary" data-action="{test}">{icon("zap")}'
+        f'{tr("Test connection")}</button>{cancel}{_tip(saved_note)}'
+    )
     body = f"""
 {_header(title, trail=_to_connector(connection["connection_id"], connection["label"]), name="calendar" if calendar else "book-user")}
 {_notice(error, "error")}{lost_password}
-<form method="post" action="{esc(action)}" class="tiles-form">
+<form method="post" action="{esc(action)}" class="tiles-form side-form">
   {ids}
   <div class="bento">{"".join(tiles)}</div>
-  <div class="form-foot">
-    <div class="actions">
-      <button type="submit" data-busy="{tr('Checking and saving')}">{submit}</button>
-      <button type="button" class="secondary" data-action="test-{'calendar' if calendar else 'contacts'}">{icon("zap")}{tr("Test connection")}</button>
-      {f'<a class="btn secondary quiet" href="/connectors">{tr("Cancel")}</a>' if editing else ""}
-      {_tip(saved_note)}
-    </div>
-  </div>
+  {_form_side([], actions)}
 </form>
 """
     return page(body, title=title, email=connection.get("email", ""), current="connectors")
@@ -2432,7 +2459,6 @@ def _activity_head(view: str, sub: str) -> str:
         + "</nav>"
     )
     return f"""<div class="hero">
-  <span class="orb tone-accent">{icon("activity")}</span>
   <div><h1>{tr('Activity')}</h1>{f'<p class="hero-sub">{esc(sub)}</p>' if sub else ""}</div>
   {tabs}
 </div>"""
@@ -2828,10 +2854,11 @@ def admin_page(
     )
     signup_icon = {"closed": "lock", "invite": "key-round"}.get(signup, "globe")
     signup_tone = _TONES.get(signup_kind, "")
+    # A state in one line: a big centred icon would weigh more than the
+    # retention form beside it.
     signup_tile = _tile(
-        f'<div class="state-card"><span class="orb tone-{signup_tone or "accent"}">'
-        f"{icon(signup_icon)}</span><strong>{esc(signup_label)}</strong>"
-        f"<p>{_env_names(signup_text)}</p></div>",
+        f'<div class="fact-line">{_ico(signup_icon, signup_tone, "sm")}<span>'
+        f"<strong>{esc(signup_label)}</strong> {_env_names(signup_text)}</span></div>",
         title=tr("Sign-up"), name="user-plus",
         span="span-4 xl-span-3" if system else "span-12", ident="signup",
     )
@@ -2839,7 +2866,6 @@ def admin_page(
     # user beside the list: the head is the title alone.
     body = f"""
 <div class="hero">
-  <span class="orb tone-accent">{icon("shield")}</span>
   <div><h1>{tr('Administration')}</h1></div>
 </div>
 {_notice(notice, "ok")}
@@ -2939,15 +2965,22 @@ _RETENTION_SHORT = {"off": N_("None"), "24h": N_("24 h"), "7d": N_("7 d"), "30d"
 
 
 def _segmented(name: str, legend: str, options: list[tuple[str, str]], current: str,
-               short: dict[str, str] | None = None) -> str:
-    """A choice among a few, as a row of buttons: radio buttons underneath."""
+               short: dict[str, str] | None = None, *, ident: str = "",
+               labelled_by: str = "") -> str:
+    """A choice among a few, as a row of buttons: radio buttons underneath.
+
+    ``ident`` names the group, so a script reads it as one field;
+    ``labelled_by`` points at a visible name instead of ``legend``."""
     items = "".join(
         f'<label title="{esc(label)}"><input type="radio" name="{esc(name)}" '
         f'value="{esc(value)}"{" checked" if value == current else ""}>'
         f"<span>{esc((short or {}).get(value, label))}</span></label>"
         for value, label in options
     )
-    return f'<div class="choice" role="radiogroup" aria-label="{esc(legend)}">{items}</div>'
+    named = (f' aria-labelledby="{esc(labelled_by)}"' if labelled_by
+             else f' aria-label="{esc(legend)}"')
+    mark = f' id="{esc(ident)}"' if ident else ""
+    return f'<div class="choice" role="radiogroup"{mark}{named}>{items}</div>'
 
 
 def _activity_log_section(system: dict[str, Any], now: float) -> str:
@@ -3007,7 +3040,7 @@ def _gauge(label: str, share: float | None, value: str, *, tone: str = "",
     """A small ring with its word under it, for a row of figures."""
     hover = f' title="{esc(title)}"' if title else ""
     return (
-        f'<div class="gauge"{hover}>{_ring(share, value, label, tone=tone, size="sm")}'
+        f'<div class="gauge"{hover}>{_level(share, value, label, tone=tone, size="sm")}'
         f"<span>{esc(label)}</span></div>"
     )
 
@@ -3096,7 +3129,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
     else:
         text_tip = tr("Every message read")
     reading = [
-        _fact(_ring(index["messages"] / total if total else None,
+        _fact(_level(index["messages"] / total if total else None,
                     pct(index["messages"] * 100 // total / 100) if total else "-",
                     tone="good" if not index["backlog"] else "", size="sm"),
               _number(index["messages"]), tr("Text"), title=text_tip),
@@ -3108,7 +3141,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         elif meaning["mailboxes"] and meaning["total"]:
             done, whole = meaning["done"], meaning["total"]
             reading.append(_fact(
-                _ring(done / whole, pct(done * 100 // whole / 100),
+                _level(done / whole, pct(done * 100 // whole / 100),
                       tone="good" if done >= whole else "", size="sm"),
                 _number(done), tr("Meaning"),
                 title=tr("{name}: {done} of {total}, {share}", name=tr("Meaning"),
@@ -3204,15 +3237,24 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
             f'{esc(_short_age(status["synced_at"], now))}</time>'
             if status and status["synced_at"] else ""
         )
+        # The normal state needs no badge: then the cell says when it last read.
+        status_cell = updated if badge == _badge(tr("Up to date"), "good") else f"{badge}{updated}"
         rows.append(
-            f"""<li>{_ico("mail", "", "sm")}
-  <div class="row-main"><a class="row-title" href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>
-  <span class="row-sub minis">{"".join(chips)}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
-  <div class="row-end gauges">{text}{by_meaning}{attached}{updated}{badge}</div>
-</li>"""
+            f"""<tr>
+  <td class="index-what"><a class="row-title" href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>
+  <span class="row-sub minis">{"".join(chips)}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
+  <td class="index-gauge"><span class="label">{tr("Text")}</span>{text}</td>
+  <td class="index-gauge"><span class="label">{tr("Meaning")}</span>{by_meaning}</td>
+  <td class="index-gauge"><span class="label">{tr("Files")}</span>{attached}</td>
+  <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
+</tr>"""
         )
     listing = (
-        f'<ul class="rows index-rows">{"".join(rows)}</ul>'
+        f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
+        f'<th scope="col">{tr("Mailbox")}</th><th scope="col">{tr("Text")}</th>'
+        f'<th scope="col">{tr("Meaning")}</th><th scope="col">{tr("Files")}</th>'
+        f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
         if rows
         else _empty("database", tr("No mailbox indexed. Turn it on in the settings of a mailbox."))
     )
@@ -3287,15 +3329,20 @@ def _calendar_index_section(
             f'{esc(_short_age(status["synced_at"], now))}</time>'
             if status and status["synced_at"] else ""
         )
+        status_cell = updated if badge == _badge(tr("Up to date"), "good") else f"{badge}{updated}"
         rows.append(
-            f"""<li>{_ico("calendar-days", "", "sm")}
-  <div class="row-main"><span class="row-title">{esc(row["address"])}</span>
-  <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
-  <div class="row-end gauges">{by_meaning}{updated}{badge}</div>
-</li>"""
+            f"""<tr>
+  <td class="index-what"><span class="row-title">{esc(row["address"])}</span>
+  <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
+  <td class="index-gauge"><span class="label">{tr("Meaning")}</span>{by_meaning}</td>
+  <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
+</tr>"""
         )
     listing = (
-        f'<ul class="rows index-rows">{"".join(rows)}</ul>'
+        f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
+        f'<th scope="col">{tr("Account")}</th><th scope="col">{tr("Meaning")}</th>'
+        f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
         if rows
         else _empty("calendar-days",
                     tr("No calendar account indexed. Turn it on in the settings of a calendar account."))
@@ -3662,8 +3709,9 @@ def _panels(*items: str) -> str:
 
 def _block(ident: str, title: str, inner: str, *, aside: str = "", level: int = 2,
            name: str = "", cls: str = "") -> str:
-    """A part of a long page: a heading, an optional link beside it, the content."""
-    mark = _ico(name, "", "sm") if name else ""
+    """A part of a long page: a heading, an optional link beside it, the content.
+    (``name``, an icon, is no longer drawn: the heading says it.)"""
+    mark = ""
     return (
         f'<section class="part{" " + cls if cls else ""}" aria-labelledby="{esc(ident)}">'
         f'<div class="part-head"><h{level} id="{esc(ident)}">{mark}{esc(title)}</h{level}>{aside}</div>'
@@ -3695,7 +3743,52 @@ def _ranked(
         marks = [_ico(icons.get(name, "file"), "", "sm") for name, _ in items]
     chart = charts.tool_usage_chart(items, title=title, unit=unit, sub=sub, notes=notes,
                                     marks=marks)
-    return chart or _empty_chart(title, empty, sub)
+    if chart:
+        return chart
+    return _empty_chart(title, empty, sub) if empty else ""
+
+
+# The buttons of a switched panel: which ranking it shows.
+_SWITCHES = {
+    "by": [("address", N_("Addresses")), ("domain", N_("Domains"))],
+    "p": [("30", N_("30 days")), ("all", N_("All"))],
+}
+
+
+def _switcher(ident: str, title: str, views: list[tuple[dict[str, str], str]], *,
+              bare: bool = False) -> str:
+    """Several rankings of the same people in one panel: a row of buttons picks
+    the one shown, by address or by domain, over 30 days or over all the
+    indexed mail. The stylesheet hides the others, with no script; each keeps
+    its caption for a screen reader. ``bare`` leaves out the panel and the
+    title, for a panel that already has them."""
+    views = [(keys, html) for keys, html in views if html]
+    if not views:
+        return ""
+    groups = []
+    for dim, options in _SWITCHES.items():
+        present = [(key, label) for key, label in options
+                   if any(keys.get(dim) == key for keys, _ in views)]
+        if len(present) < 2:
+            continue
+        items = "".join(
+            f'<label><input type="radio" class="sw-{dim}-{key}" name="{esc(ident)}-{dim}" '
+            f'value="{key}"{" checked" if not number else ""}><span>{esc(tr(label))}</span></label>'
+            for number, (key, label) in enumerate(present)
+        )
+        named = tr("Period") if dim == "p" else title
+        groups.append(f'<div class="choice" role="radiogroup" aria-label="{esc(named)}">{items}</div>')
+    shown = "".join(
+        f'<div class="sw-view {" ".join(f"v-{dim}-{key}" for dim, key in keys.items())}">{html}</div>'
+        for keys, html in views
+    )
+    controls = f'<div class="sw-controls">{"".join(groups)}</div>' if groups else ""
+    if bare:
+        return f'<div class="switcher">{controls}{shown}</div>'
+    return (
+        f'<div class="panel switcher"><div class="sw-head"><h3 class="panel-title">{esc(title)}</h3>'
+        f"{controls}</div>{shown}</div>"
+    )
 
 
 # Attached files by kind, as icons.
@@ -3714,9 +3807,13 @@ ROLE_ICONS = {
 
 
 def _fact(visual: str, value: str, label: str, *, title: str = "") -> str:
-    """One fact of a strip: a picture (a ring, an icon), a figure, a word;
-    ``title`` gives the detail on hover."""
+    """One fact of a strip: a picture (a bar, an icon), a figure, a word;
+    ``title`` gives the detail on hover. An icon is kept only when its tone
+    says something needs attention: otherwise it only decorates."""
     hover = f' title="{esc(title)}"' if title else ""
+    if visual.startswith('<span class="ico') and not any(
+            f"tone-{tone}" in visual.split(">", 1)[0] for tone in _ALERT):
+        visual = ""
     return (
         f'<div class="fact"{hover}>{visual}<div><strong>{esc(value)}</strong>'
         f"<span>{esc(label)}</span></div></div>"
@@ -3744,9 +3841,9 @@ def _strip(*facts: str, tip: str = "") -> str:
     return f'<div class="strip">{shown}{_tip(tip) if tip else ""}</div>'
 
 
-def _pct_ring(part: int, whole: int, tone: str = "") -> str:
-    share = part / whole if whole else None
-    return _ring(share, pct(share) if share is not None else "-", tone=tone, size="sm")
+def _pct_level(part: int, whole: int, tone: str = "") -> str:
+    """A bar for a share whose figure stands beside it."""
+    return _level(part / whole if whole else None, "", tone=tone, size="sm")
 
 
 def _sentence(*parts: str) -> str:
@@ -3822,14 +3919,13 @@ def mail_blocks(
     senders: Any = None,
     totals: Any = None,
     state: str = "",
-    counted_above: bool = False,
     received: dict[str, Any] | None = None,
     period_form: str = "",
 ) -> list[tuple[str, str, str]]:
     """The statistics of one mailbox or of several, as ``(id, label, html)``.
 
-    ``counted_above``: the page already shows the mail received and sent in
-    30 days in its figures, so the Volume section leaves them out.
+    The mail received, read and answered in 30 days are key figures of the
+    page (:func:`_reading_kpis`), not a line of the Volume section.
 
     ``people`` shows who writes and who is written to: only to the mailbox's
     own user. ``index`` and ``senders`` come from the full-text index, for
@@ -3844,8 +3940,9 @@ def mail_blocks(
     blocks: list[tuple[str, str, str]] = []
     month = tr("Last 30 days")
 
-    # --- volume
-    volume = [_panel(curve, wide=True)]
+    # --- volume: what arrives day by day first, across; then two by two the
+    # mail sent and the hours, the months and the folders; the long curve last.
+    volume = []
     if received is not None:  # another period than the last 30 days, from the index
         volume.append(_panel(period_form + _received_chart(received), wide=True))
     elif recent is None:
@@ -3896,119 +3993,128 @@ def mail_blocks(
             title=tr("Where your mail is"), unit="messages", sub=tr("All indexed mail"),
             empty=tr("No indexed mail."), icons={tr(name): mark for name, mark in ROLE_ICONS.items()},
         )))
-    if recent is not None:
-        got = recent.total_received
-        lead = _strip(
-            "" if counted_above else _fact(_ico("inbox"), _number(got), tr("received, 30 days")),
-            _fact(_pct_ring(recent.read, got), _share(recent.read, got), tr("read")) if got else "",
-            _fact(_pct_ring(recent.answered, got), _share(recent.answered, got), tr("answered"))
-            if got else "",
-            _fact(_ico("send"), _number(recent.total_sent), tr("sent"))
-            if recent.has_sent and not counted_above else "",
-        )
-    else:
-        lead = ""
-    blocks.append(("volume", tr("Volume"), _block("volume", tr("Volume"), lead + _panels(*volume),
+    # Two by two below the first: a lone panel at the end goes across.
+    halves = len(volume) - 1
+    volume.append(_panel(curve, wide=halves % 2 == 0))
+    blocks.append(("volume", tr("Volume"), _block("volume", tr("Volume"), _panels(*volume),
                                               name="chart-column")))
 
-    # --- who writes, who is written to
+    # --- who writes, who is written to: one panel each, its buttons pick the
+    # addresses or the domains, the last 30 days or all the indexed mail.
     if people:
         few = 6
-        pairs = [
-            _ranked(mailstats.top(recent.senders, few), title=tr("Top senders"), unit="messages",
-                    sub=month, empty=tr("No mail received in 30 days."), faces=True),
-            _ranked(mailstats.top(recent.domains, few), title=tr("Top sender domains"),
+        received_views: list[tuple[dict[str, str], str]] = []
+        if recent is not None:
+            received_views += [
+                ({"by": "address", "p": "30"}, _ranked(
+                    mailstats.top(recent.senders, few), title=tr("Top senders"), unit="messages",
+                    sub=month, empty=tr("No mail received in 30 days."), faces=True)),
+                ({"by": "domain", "p": "30"}, _ranked(
+                    mailstats.top(recent.domains, few), title=tr("Top sender domains"),
                     unit="messages", sub=month, empty=tr("No mail received in 30 days."),
-                    faces=True),
-        ] if recent is not None else []
+                    faces=True)),
+            ]
         if senders and senders[0]:
             by_address, by_domain = senders
-            pairs += [
-                _ranked(mailstats.top(by_address, few), title=tr("Top senders"), unit="messages",
-                        sub=tr("All indexed mail"), empty="", faces=True),
-                _ranked(mailstats.top(by_domain, few), title=tr("Top sender domains"),
-                        unit="messages", sub=tr("All indexed mail"), empty="", faces=True),
+            received_views += [
+                ({"by": "address", "p": "all"}, _ranked(
+                    mailstats.top(by_address, few), title=tr("Top senders"), unit="messages",
+                    sub=tr("All indexed mail"), empty="", faces=True)),
+                ({"by": "domain", "p": "all"}, _ranked(
+                    mailstats.top(by_domain, few), title=tr("Top sender domains"),
+                    unit="messages", sub=tr("All indexed mail"), empty="", faces=True)),
             ]
-        if pairs:
-            blocks.append(("senders", tr("Senders"), _block(
-                "senders", tr("Senders"), _panels(*(_panel(item) for item in pairs)), name="users"
-            )))
-        # The same for the mail sent: the last 30 days, then all of it.
-        written = [
-            _ranked(mailstats.top(recent.recipients, few), title=tr("Top recipients"),
-                    unit="messages", sub=month, empty=tr("No mail sent in 30 days."),
-                    faces=True),
-            _ranked(mailstats.top(recent.recipient_domains, few),
+        written: list[tuple[dict[str, str], str]] = []
+        if recent is not None and recent.has_sent:
+            written += [
+                ({"by": "address", "p": "30"}, _ranked(
+                    mailstats.top(recent.recipients, few), title=tr("Top recipients"),
+                    unit="messages", sub=month, empty="", faces=True)),
+                ({"by": "domain", "p": "30"}, _ranked(
+                    mailstats.top(recent.recipient_domains, few),
                     title=tr("Top recipient domains"), unit="messages", sub=month,
-                    empty=tr("No mail sent in 30 days."), faces=True),
-        ] if recent is not None and recent.has_sent else []
+                    empty="", faces=True)),
+            ]
+        sent_anywhere = bool(written) or bool(totals is not None and totals.has_sent)
         if totals is not None and totals.has_sent:
             written += [
-                _ranked(mailstats.top(totals.recipients, few), title=tr("Top recipients"),
-                        unit="messages", sub=tr("All indexed mail"),
-                        empty=tr("No sent mail indexed."), faces=True),
-                _ranked(mailstats.top(totals.recipient_domains, few),
-                        title=tr("Top recipient domains"), unit="messages",
-                        sub=tr("All indexed mail"), empty=tr("No sent mail indexed."),
-                        faces=True),
+                ({"by": "address", "p": "all"}, _ranked(
+                    mailstats.top(totals.recipients, few), title=tr("Top recipients"),
+                    unit="messages", sub=tr("All indexed mail"), empty="", faces=True)),
+                ({"by": "domain", "p": "all"}, _ranked(
+                    mailstats.top(totals.recipient_domains, few),
+                    title=tr("Top recipient domains"), unit="messages",
+                    sub=tr("All indexed mail"), empty="", faces=True)),
             ]
-        if written:
-            blocks.append(("recipients", tr("Recipients"), _block(
-                "recipients", tr("Recipients"), _panels(*(_panel(item) for item in written)),
-                name="send",
+        writers = _switcher("senders", tr("Top senders"), received_views)
+        readers = _switcher("recipients", tr("Top recipients"), written)
+        if not readers and sent_anywhere:
+            # Sent mail, but nobody in it the index could name: one line.
+            readers = (f'<div class="panel"><h3 class="panel-title">{tr("Top recipients")}</h3>'
+                       f'<p class="panel-empty">{tr("No sent mail indexed.")}</p></div>')
+        if writers or readers:
+            blocks.append(("people", tr("Senders and recipients"), _block(
+                "people", tr("Senders and recipients"), _panels(writers, readers), name="users",
+                cls="full part-people",
             )))
 
     if totals is not None:
         blocks.append(_spam_block(totals, junk=junk, junk_unseen=junk_unseen, people=people))
-        blocks.append(_files_block(
+        files = _files_block(
             totals.files_in, totals.files_out, sent=totals.has_sent, sub=tr("All indexed mail"),
             received=tr("files received"), empty=tr("No file in the indexed mail."),
             tip=tr("Files counted in {done} of {total} messages so far.",
                    done=num(totals.counted), total=num(totals.messages))
             if totals.counted < totals.messages else "",
-        ))
+        )
+        if files:
+            blocks.append(files)
         return blocks
     if recent is None:
         return blocks
 
-    # --- spam
+    # --- spam: what Junk holds now, then who sends it
     if recent.has_junk:
-        share = recent.spam_share
         lead = _strip(
-            "" if counted_above else
-            _fact(_ring(share, pct(share) if share is not None else "-", tone="bad",
-                        size="sm"),
-                  _number(recent.total_spam), tr("spam, 30 days")),
             _fact(_ico("shield-alert", "bad"), _number(junk), tr("in Junk now"))
             if junk is not None else "",
             _fact(_ico("mail", "warn"), _number(junk_unseen), tr("unread in Junk"))
             if junk_unseen is not None else "",
         )
-        tops = _panels(
-            _panel(_ranked(mailstats.top(recent.spam_senders, 6), title=tr("Top spam senders"),
-                           unit="messages", sub=month, empty=tr("No spam in 30 days."),
-                           faces=True)),
-            _panel(_ranked(mailstats.top(recent.spam_domains, 6), title=tr("Top spam domains"),
-                           unit="messages", sub=month, empty=tr("No spam in 30 days."),
-                           faces=True)),
-        ) if people else ""
-        spam = lead + tops
+        tops = _switcher("spam-people", tr("Top spam senders"), [
+            ({"by": "address"}, _ranked(
+                mailstats.top(recent.spam_senders, 6), title=tr("Top spam senders"),
+                unit="messages", sub=month, empty=tr("No spam in 30 days."), faces=True)),
+            ({"by": "domain"}, _ranked(
+                mailstats.top(recent.spam_domains, 6), title=tr("Top spam domains"),
+                unit="messages", sub=month, empty=tr("No spam in 30 days."), faces=True)),
+        ], bare=True) if people else ""
+        spam = _panel(lead + tops)
     else:
         spam = _empty("shield-alert", tr("No Junk folder found."))
     blocks.append(("spam", tr("Spam"), _block("spam", tr("Spam"), spam, name="shield-alert")))
 
-    # --- attachments
-    blocks.append(_files_block(
+    # --- attachments, when there are any
+    files = _files_block(
         recent.files_in, recent.files_out, sent=recent.has_sent, sub=month,
         received=tr("files received, 30 days"), empty=tr("None in 30 days."),
-    ))
+    )
+    if files:
+        blocks.append(files)
     return blocks
 
 
 def _parts(blocks: list[tuple[str, str, str]]) -> str:
-    """The sections of a statistics page: on a big screen two by two, the
-    first (the volume) across."""
-    return f'<div class="parts">{"".join(html for _, _, html in blocks)}</div>'
+    """The sections of a statistics page: from a laptop on two by two, the
+    first (the volume) and the people across; a section left alone at the end
+    goes across too, rather than beside a gap."""
+    shown = [html for _, _, html in blocks]
+    halves = [n for n, html in enumerate(shown)
+              if n and not html.startswith('<section class="part full')]
+    if len(halves) % 2:
+        last = halves[-1]
+        shown[last] = shown[last].replace('<section class="part"', '<section class="part full"', 1)
+    return f'<div class="parts">{"".join(shown)}</div>'
 
 
 def _spam_block(
@@ -4027,23 +4133,26 @@ def _spam_block(
             _fact(_ico("mail", "warn"), _number(junk_unseen), tr("unread in Junk"))
             if junk_unseen is not None else "",
         )
-        tops = _panels(
-            _panel(_ranked(mailstats.top(totals.spam_senders, 6), title=tr("Top spam senders"),
-                           unit="messages", sub=kept, empty=tr("No spam in Junk."),
-                           faces=True)),
-            _panel(_ranked(mailstats.top(totals.spam_domains, 6), title=tr("Top spam domains"),
-                           unit="messages", sub=kept, empty=tr("No spam in Junk."),
-                           faces=True)),
-        ) if people else ""
-        spam = lead + tops
+        tops = _switcher("spam-people", tr("Top spam senders"), [
+            ({"by": "address"}, _ranked(
+                mailstats.top(totals.spam_senders, 6), title=tr("Top spam senders"),
+                unit="messages", sub=kept, empty=tr("No spam in Junk."), faces=True)),
+            ({"by": "domain"}, _ranked(
+                mailstats.top(totals.spam_domains, 6), title=tr("Top spam domains"),
+                unit="messages", sub=kept, empty=tr("No spam in Junk."), faces=True)),
+        ], bare=True) if people else ""
+        spam = _panel(lead + tops)
     return ("spam", tr("Spam"), _block("spam", tr("Spam"), spam, name="shield-alert"))
 
 
 def _files_block(
     files_in: Any, files_out: Any, *, sent: bool, sub: str, received: str, empty: str,
     tip: str = "",
-) -> tuple[str, str, str]:
-    """The files received and sent: how many, how heavy, of which kind."""
+) -> tuple[str, str, str] | None:
+    """The files received and sent: how many, how heavy, of which kind; no
+    section at all when there is none and every message is counted."""
+    if not files_in.files and not (sent and files_out.files) and not tip:
+        return None
     lead = _strip(
         _fact(_ico("paperclip"), _number(files_in.files), received),
         _fact(_ico("hard-drive"), _size(files_in.bytes),
@@ -4137,15 +4246,16 @@ def calendar_panels(stats: Any, *, now: float, people: bool = True) -> str:
     )
     met = _ranked(
         mailstats.top(stats.people, 8), title=tr("People you meet most"), unit="events",
-        sub=tr("All past events"), empty=tr("No event with other people yet."), faces=True,
+        sub=tr("All past events"), empty="", faces=True,
     ) if people else ""
     unreadable = (
         _notice(tr("Could not be read: {names}.", names=", ".join(stats.unreadable)), "warn")
         if stats.unreadable else ""
     )
+    # Nobody met yet: no empty panel, the calendars take the width.
     return unreadable + _panels(
         _panel(per_month, wide=True), _panel(per_week), _panel(heat),
-        _panel(by_calendar), _panel(met),
+        _panel(by_calendar, wide=not met), _panel(met),
     )
 
 
@@ -4223,13 +4333,13 @@ def mailbox_stats_page(
                 tr("{share} spam", share=pct(recent.spam_share))
                 if recent.spam_share is not None else ""
             ), name="inbox") if recent is not None else "",
+            *_reading_kpis(recent),
+            # A figure the server does not give is left out, not shown as a gap.
             _kpi(
-                tr("Storage"),
-                _size(count.used_kb * 1024) if count.used_kb is not None else tr("Not reported"),
-                tr("of {size}", size=_size(count.limit_kb * 1024))
-                if count.used_kb is not None and count.limit_kb else "",
+                tr("Storage"), _size(count.used_kb * 1024),
+                tr("of {size}", size=_size(count.limit_kb * 1024)) if count.limit_kb else "",
                 name="hard-drive", extra=quota,
-            ),
+            ) if count.used_kb is not None else "",
         ]
     else:
         state = tr("Counting") if box["counting"] else (tr("Failed") if count else tr("Not counted"))
@@ -5360,12 +5470,14 @@ def _job_row(row: dict[str, Any], now: float, everyone: bool) -> str:
         detail.append(f'<a class="job-link" href="{esc(row["link"])}">{tr("See the result")}'
                       f'{icon("chevron-right")}</a>')
     tone = _JOB_TONES.get(state, "idle")
-    subs = f'<span class="row-sub">{" · ".join(sub)}</span>' if sub else ""
     more = f'<div class="job-detail">{"".join(detail)}</div>' if detail else ""
     return (
-        f'<li class="job job-{esc(state)}">{_ico(name, tone, "sm")}'
-        f'<div class="row-main"><span class="row-title">{title}</span>{subs}{more}</div>'
-        f'<div class="row-end"><span>{end}</span></div></li>'
+        f'<tr class="job job-{esc(state)}">'
+        f'<td class="job-what"><span class="job-name">{_ico(name, tone, "sm")}'
+        f'<span class="row-title">{title}</span></span></td>'
+        f'<td class="job-on"><span class="label">{tr("Account")}</span>{" · ".join(sub)}</td>'
+        f'<td class="job-more"><span class="label">{tr("Detail")}</span>{more}</td>'
+        f'<td class="job-when"><span class="label">{tr("When")}</span>{end}</td></tr>'
     )
 
 
@@ -5393,9 +5505,14 @@ def jobs_list(view: dict[str, Any]) -> str:
         shown += len(rows)
         title, name, tone = JOB_SECTIONS[key]
         items = "".join(_job_row(row, now, view["everyone"]) for row in rows)
-        parts.append(_tile(f'<ul class="rows jobs">{items}</ul>', title=tr(title), name=name,
-                           tone=tone, ident=f"jobs-{key}",
-                           action=_chip(f"<strong>{num(len(rows))}</strong>")))
+        table = (
+            f'<div class="table-wrap"><table class="jobs stack">'
+            f'<thead><tr><th scope="col">{tr("Tasks")}</th><th scope="col">{tr("Account")}</th>'
+            f'<th scope="col">{tr("Detail")}</th><th scope="col" class="num">{tr("When")}</th>'
+            f"</tr></thead><tbody>{items}</tbody></table></div>"
+        )
+        # The count of each state is already on its tab.
+        parts.append(_tile(table, title=tr(title), name=name, tone=tone, ident=f"jobs-{key}"))
     if not shown:
         parts.append(f'<div class="panel"><p class="panel-empty">'
                      f'{tr("No task here right now.")}</p></div>')
