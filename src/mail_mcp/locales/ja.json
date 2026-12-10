@@ -606,7 +606,7 @@
  "Personal": "個人",
  "Tasks": "タスク",
  "Index events and tasks": "予定とタスクをインデックス",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "エージェントは日付に関係なく、すべてを一度に検索します。このサーバーのメモリ上に保持し、ディスクには書きません。",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "エージェントは日付に関係なく、すべてを一度に検索します。このサーバー上に保持し、ディスクには暗号化して保存します。",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "エージェントは言葉だけでなく、内容からも予定とタスクを探せます。このサーバー上で計算します。外部には何も送りません。",
  "Statistics": "統計",
  "Period": "期間",

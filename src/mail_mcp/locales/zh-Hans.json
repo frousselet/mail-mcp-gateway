@@ -606,7 +606,7 @@
  "Personal": "个人",
  "Tasks": "任务",
  "Index events and tasks": "索引事件和任务",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "代理会一次搜索所有事件和任务，无论日期。保存在此服务器的内存中，从不写入磁盘。",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "代理会一次搜索所有事件和任务，无论日期。保存在此服务器上，在磁盘上加密存储。",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "代理还能按内容主题查找事件和任务，而不仅仅是按字词。在此服务器上计算。不会向其他地方发送任何内容。",
  "Statistics": "统计",
  "Period": "时间段",

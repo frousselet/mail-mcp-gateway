@@ -726,7 +726,7 @@
  "Personal": "شخصي",
  "Tasks": "المهام",
  "Index events and tasks": "فهرسة الأحداث والمهام",
- "The agent searches all of them at once, whatever their dates. Kept in memory on this server, never on disk.": "يبحث الوكيل فيها كلها دفعة واحدة، مهما كانت تواريخها. تُحفظ في ذاكرة هذا الخادم، ولا تُكتب على القرص أبدًا.",
+ "The agent searches all of them at once, whatever their dates. Kept on this server, encrypted on disk.": "يبحث الوكيل فيها كلها دفعة واحدة، مهما كانت تواريخها. تُحفظ على هذا الخادم، مشفّرة على القرص.",
  "The agent also finds events and tasks by what they are about, not only by their words. Computed on this server. Nothing is sent elsewhere.": "يجد الوكيل الأحداث والمهام أيضًا حسب موضوعها، لا حسب كلماتها فقط. يُحسب على هذا الخادم. لا يُرسل شيء إلى أي مكان آخر.",
  "Statistics": "الإحصاءات",
  "Period": "الفترة",
