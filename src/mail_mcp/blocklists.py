@@ -80,6 +80,8 @@ class Source:
 # only groups the lists on the page: a hit does the same whatever its list.
 CATEGORIES: dict[str, str] = {
     "phishing": N_("Phishing"),
+    "scams": N_("Scams"),
+    "gambling": N_("Gambling"),
     "disposable": N_("Throwaway addresses"),
 }
 
@@ -119,6 +121,28 @@ SOURCES: tuple[Source, ...] = (
         N_("Free for non-commercial use"),
         N_("Phishing links found in the last days, updated every 12 hours."),
         kind="links",
+    ),
+    Source(
+        "hagezi-fake",
+        "HaGeZi Fake",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+        "fake-onlydomains.txt",
+        "https://github.com/hagezi/dns-blocklists#fake",
+        "GPL-3.0",
+        N_("Fake shops and streaming sites, rip-offs and subscription traps."),
+        phishing=False,
+        category="scams",
+    ),
+    Source(
+        "hagezi-gambling",
+        "HaGeZi Gambling (medium)",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+        "gambling.medium-onlydomains.txt",
+        "https://github.com/hagezi/dns-blocklists#gamblingmedium",
+        "GPL-3.0",
+        N_("Gambling sites found on the lists of most visited sites."),
+        phishing=False,
+        category="gambling",
     ),
     Source(
         "disposable",

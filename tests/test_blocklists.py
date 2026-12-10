@@ -397,14 +397,17 @@ async def test_keywords_a_server_refuses_do_not_keep_the_message_in_the_inbox(
 
 def test_the_lists_are_named_with_their_licence():
     assert [source.key for source in bl.SOURCES] == [
-        "phishing-army", "hagezi-tif", "phishing-database", "openphish", "disposable",
+        "phishing-army", "hagezi-tif", "phishing-database", "openphish", "hagezi-fake",
+        "hagezi-gambling", "disposable",
     ]
     assert {source.licence for source in bl.SOURCES} == {
         "Free, under the terms of its sources", "GPL-3.0", "MIT", "CC0",
         "Free for non-commercial use",
     }
     assert all(source.url.startswith("https://") for source in bl.SOURCES)
-    assert [source.key for source in bl.SOURCES if not source.phishing] == ["disposable"]
+    assert [source.key for source in bl.SOURCES if not source.phishing] == [
+        "hagezi-fake", "hagezi-gambling", "disposable",
+    ]  # a fake shop or a casino is caught without the $Phishing keyword
 
 
 def test_the_phishing_army_and_hagezi_lists_are_read_as_they_are_written():
