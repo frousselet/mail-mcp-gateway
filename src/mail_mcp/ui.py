@@ -173,6 +173,10 @@ def icon(name: str, label: str = "") -> str:
     return f'<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{shape}</svg>'
 
 
+# Tones that say something needs attention: their icon carries meaning.
+_ALERT = ("bad", "warn")
+
+
 def _ico(name: str, tone: str = "", size: str = "") -> str:
     """An icon in a tinted tile: what a tile or a row is about."""
     classes = " ".join(c for c in ("ico", size, f"tone-{tone}" if tone else "") if c)
@@ -203,23 +207,26 @@ def _avatar(text: str, size: str = "") -> str:
     return f'<span class="{classes}" aria-hidden="true">{esc(_initials(text))}</span>'
 
 
-def _ring(share: float | None, value: str, label: str = "", *, tone: str = "",
-          size: str = "") -> str:
-    """A share of a whole, drawn round, with its value in the middle."""
-    pct = 0.0 if share is None else max(0.0, min(100.0, round(share * 100, 1)))
-    classes = " ".join(c for c in ("ring", size, f"tone-{tone}" if tone else "") if c)
-    fill = (
-        f'<circle class="ring-fill" cx="50" cy="50" r="42" pathLength="100" '
-        f'stroke-dasharray="{pct:g} 100"/>'
-        if pct > 0
-        else ""
-    )
-    caption = f"<span>{esc(label)}</span>" if label and size != "sm" else ""
+def _level(share: float | None, value: str, label: str = "", *, tone: str = "",
+           size: str = "") -> str:
+    """A share of a whole: its figure, then a short bar under it.
+
+    A bar, not a ring: a length is read more exactly than an arc (NN/G,
+    "Dashboards: Making Charts and Graphs Easier to Understand").
+    """
+    width = 0 if share is None else max(0, min(100, round(share * 100)))
+    if share is not None and share > 0 and width == 0:
+        width = 1
+    classes = " ".join(c for c in ("level", size, f"tone-{tone}" if tone else "") if c)
+    fill = f'<span class="level-fill w{width}"></span>' if width > 0 else ""
+    track = f'<span class="level-track" aria-hidden="true">{fill}</span>'
+    if not value:
+        # The bar alone, beside a figure that already says it.
+        return f'<div class="{classes}" aria-hidden="true">{track}</div>'
+    caption = f'<span class="level-label">{esc(label)}</span>' if label and size not in ("sm", "md") else ""
     return (
         f'<div class="{classes}" role="img" aria-label="{esc(label + ": " if label else "")}{esc(value)}">'
-        f'<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">'
-        f'<circle class="ring-track" cx="50" cy="50" r="42"/>{fill}</svg>'
-        f'<div class="ring-text" aria-hidden="true"><strong>{esc(value)}</strong>{caption}</div></div>'
+        f'<strong aria-hidden="true">{esc(value)}</strong>{caption}{track}</div>'
     )
 
 
@@ -272,10 +279,12 @@ def _tip(text: str) -> str:
 def _tile(inner: str, *, title: str = "", name: str = "", span: str = "",
           more: tuple[str, str] | None = None, ident: str = "", tone: str = "",
           action: str = "") -> str:
-    """One tile of a grid: an icon and a title, then what it shows.
+    """One tile of a grid: a title, then what it shows.
 
     ``more`` is a link to the rest, ``action`` markup at the end of the head
-    (a badge, a button).
+    (a badge, a button). The icon ``name`` is drawn only for a state that
+    needs attention (``tone`` bad or warn): elsewhere it would only decorate
+    (NN/G: decorative icons add clutter and compete with the content).
     """
     head = ""
     if title:
@@ -288,7 +297,7 @@ def _tile(inner: str, *, title: str = "", name: str = "", span: str = "",
             link += f'<div class="tile-actions">{action}</div>'
         anchor = f' id="{esc(ident)}"' if ident else ""
         head = (
-            f'<div class="tile-head">{_ico(name, tone, "sm") if name else ""}'
+            f'<div class="tile-head">{_ico(name, tone, "sm") if name and tone in _ALERT else ""}'
             f"<h2{anchor}>{esc(title)}</h2>{link}</div>"
         )
     classes = " ".join(c for c in ("tile", span) if c)
@@ -329,11 +338,7 @@ def _masthead(email: str = "", current: str = "") -> str:
     links = [link(*item) for item in NAV]
     if IS_ADMIN.get():
         links.append(link("/admin", N_("Admin"), "admin", "shield"))
-    return f"""<header class="side masthead">
-  {brand}
-  <div class="pill">
-  <nav class="main" aria-label="{tr("Main")}">{"".join(links)}</nav>
-  <details class="who user-menu">
+    menu = f"""<details class="who user-menu">
     <summary title="{esc(email)}">{_avatar(email, "sm")}<span class="who-email">{esc(email)}</span>{icon("chevron-down")}</summary>
     <div class="menu">
       <p class="menu-who">{esc(email)}</p>
@@ -341,8 +346,16 @@ def _masthead(email: str = "", current: str = "") -> str:
       <a href="/account#language">{icon("languages")}{tr("Language")}</a>
       <form method="post" action="/logout"><button type="submit" class="menu-item">{icon("log-out")}{tr("Sign out")}</button></form>
     </div>
-  </details>
+  </details>"""
+    # The menu sits at the foot of the rail; on a phone, at the end of the top
+    # bar, which leaves the bottom bar to the sections (one is hidden by CSS).
+    return f"""<header class="side masthead">
+  {brand}
+  <div class="pill">
+  <nav class="main" aria-label="{tr("Main")}">{"".join(links)}</nav>
+  {menu}
   </div>
+  {menu}
 </header>"""
 
 
@@ -355,7 +368,7 @@ def _header(title: str, aside: str = "", *, trail: list[tuple[str, str]] | None 
     before the title, ``face`` the initials of an account.
     """
     crumbs = _crumbs(trail, title) if trail else ""
-    mark = _avatar(face, "lg") if face else _ico(name) if name else ""
+    mark = _avatar(face, "lg") if face else ""
     return f'{crumbs}<div class="page-head"><h1>{mark}{esc(title)}</h1>{aside}</div>'
 
 
@@ -575,7 +588,6 @@ def account_page(
     )
     body = f"""
 <div class="hero">
-  <span class="orb tone-accent">{icon("fingerprint")}</span>
   <div><h1>{tr("Passkeys")}</h1></div>
   <a class="btn" href="/register">{icon("plus")}{tr("Add a passkey")}</a>
 </div>
@@ -913,7 +925,6 @@ def connectors_page(
     )
     body = f"""
 <div class="hero">
-  <span class="orb tone-accent">{icon("plug")}</span>
   <div><h1>{tr('Connectors')}</h1></div>
   <a class="btn" href="/connectors/new">{icon("plus")}{tr("New connector")}</a>
 </div>
@@ -950,15 +961,15 @@ def connector_health(connection: dict[str, Any]) -> tuple[str, str, str]:
 
 def _kpi(label: str, value: str, note: str = "", *, alert: bool = False, name: str = "",
          extra: str = "") -> str:
-    """One figure: its icon and caption, the figure, and what it compares to.
+    """One figure: its caption, the figure, and what it compares to.
 
-    ``alert`` turns it red, for a figure that says something failed; ``extra``
-    is markup under it, a bar for instance.
+    ``alert`` turns it red, for a figure that says something failed, with its
+    icon ``name``; ``extra`` is markup under it, a bar for instance.
     """
     note_html = f'<dd class="figure-note">{esc(note)}</dd>' if note else ""
     if extra:
         note_html += f'<dd class="figure-extra">{extra}</dd>'
-    mark = _ico(name, "bad" if alert else "", "sm") if name else ""
+    mark = _ico(name, "bad", "sm") if name and alert else ""
     return (
         f'<div class="figure{" figure-alert" if alert else ""}"><dt>{mark}{esc(label)}</dt>'
         f'<dd class="figure-value">{esc(value)}</dd>'
@@ -968,11 +979,13 @@ def _kpi(label: str, value: str, note: str = "", *, alert: bool = False, name: s
 
 def _stat(name: str, label: str, value: str, foot: str = "", *, raw: bool = False,
           span: str = "span-3", tone: str = "") -> str:
-    """A figure tile: its icon and caption, the figure, then ``foot`` (markup)."""
+    """A figure tile: its caption, the figure, then ``foot`` (markup). The
+    icon ``name`` shows only with a tone that needs attention."""
     shown = value if raw else esc(value)
     foot_html = f'<div class="stat-foot">{foot}</div>' if foot else ""
+    mark = _ico(name, tone, "sm") if tone in _ALERT else ""
     return (
-        f'<div class="tile stat {span}"><div class="stat-top">{_ico(name, tone, "sm")}'
+        f'<div class="tile stat {span}"><div class="stat-top">{mark}'
         f'{esc(label)}</div><div class="stat-value">{shown}</div>{foot_html}</div>'
     )
 
@@ -1064,7 +1077,7 @@ def _service_dot(row: dict[str, Any]) -> str:
 
 
 def _servers_tile(servers: list[dict[str, Any]], enabled: bool) -> str:
-    """How many of the user's servers answer, as a ring and a dot each."""
+    """How many of the user's servers answer, as a figure and a dot each."""
     if not enabled:
         return _stat("server", tr("Servers"), tr("Not checked"),
                      _tip(tr("MAIL_HEALTH_INTERVAL is 0: the gateway does not check them.")))
@@ -1075,13 +1088,8 @@ def _servers_tile(servers: list[dict[str, Any]], enabled: bool) -> str:
     dots = f'<span class="dots">{"".join(_service_dot(row) for row in servers)}</span>'
     if not checked:
         return _stat("server", tr("Servers"), tr("Checking"), dots)
-    share = answering / len(checked)
-    return (
-        f'<div class="tile stat span-3"><div class="stat-top">{_ico("server", "", "sm")}'
-        f'{tr("Servers")}</div><div class="split">'
-        f'{_ring(share, f"{answering}/{len(checked)}", tr("answering"), tone="good", size="md")}'
-        f'<div class="split-side"><span class="split-label">{tr("answering")}</span>{dots}</div></div></div>'
-    )
+    return _stat("server", tr("Servers"), f"{answering}/{len(checked)}",
+                 f'<span class="split-label">{tr("answering")}</span>{dots}')
 
 
 def _outage_tile(down: list[dict[str, Any]], now: float) -> str:
@@ -1501,10 +1509,11 @@ def _summary_blocks(figures: dict[str, Any]) -> str:
 
 
 def _view_head(title: str, name: str, sub: str, tabs: str) -> str:
-    """The head of a dashboard view: its icon, its title, the tabs."""
+    """The head of a dashboard view: its title, the tabs (``name``, an icon,
+    is no longer drawn: the title says it)."""
     under = f'<p class="hero-sub">{sub}</p>' if sub else ""
     return (
-        f'<div class="hero"><span class="orb tone-accent">{icon(name)}</span>'
+        f'<div class="hero">'
         f'<div><h1>{esc(title)}</h1>{under}</div>{tabs}</div>'
     )
 
@@ -1835,7 +1844,11 @@ def _named(label: str, tip: str = "") -> str:
 def _server_line(prefix: str, title: str, name: str, values: dict[str, Any] | None, *,
                  port: str, security: str, choices: list[tuple[str, str]] | None = None,
                  required: bool = True, placeholder: str = "", tip: str = "") -> str:
-    """One server: its host, port and security on one line."""
+    """One server: its host and port on one line, its security under them."""
+    options = [(v, tr(t)) for v, t in choices or SECURITY_CHOICES]
+    chosen = (values or {}).get(f"{prefix}_security") or security
+    if chosen not in {v for v, _ in options}:
+        chosen = options[0][0]  # as a list would have shown its first choice
     return f"""<fieldset class="server-group">
       <legend class="server-name">{icon(name)}{esc(title)}{_tip(tip) if tip else ""}</legend>
       <div class="server">
@@ -1843,8 +1856,8 @@ def _server_line(prefix: str, title: str, name: str, values: dict[str, Any] | No
           autocomplete="off" placeholder="{esc(placeholder)}" value="{_value(values, f'{prefix}_host')}"></label>
         <label class="field" for="{prefix}_port">{tr('Port')}<input id="{prefix}_port" name="{prefix}_port" type="number"
           min="1" max="65535" inputmode="numeric" value="{_value(values, f'{prefix}_port', port)}"></label>
-        <label class="field" for="{prefix}_security">{tr('Security')}<select id="{prefix}_security" name="{prefix}_security">
-          {_option_list([(v, tr(t)) for v, t in choices or SECURITY_CHOICES], (values or {}).get(f"{prefix}_security", security))}</select></label>
+        <div class="field field-choice"><span id="{prefix}_security_name">{tr('Security')}</span>
+          {_segmented(f"{prefix}_security", "", options, chosen, ident=f"{prefix}_security", labelled_by=f"{prefix}_security_name")}</div>
       </div>
     </fieldset>"""
 
@@ -2432,7 +2445,6 @@ def _activity_head(view: str, sub: str) -> str:
         + "</nav>"
     )
     return f"""<div class="hero">
-  <span class="orb tone-accent">{icon("activity")}</span>
   <div><h1>{tr('Activity')}</h1>{f'<p class="hero-sub">{esc(sub)}</p>' if sub else ""}</div>
   {tabs}
 </div>"""
@@ -2839,7 +2851,6 @@ def admin_page(
     # user beside the list: the head is the title alone.
     body = f"""
 <div class="hero">
-  <span class="orb tone-accent">{icon("shield")}</span>
   <div><h1>{tr('Administration')}</h1></div>
 </div>
 {_notice(notice, "ok")}
@@ -2939,15 +2950,22 @@ _RETENTION_SHORT = {"off": N_("None"), "24h": N_("24 h"), "7d": N_("7 d"), "30d"
 
 
 def _segmented(name: str, legend: str, options: list[tuple[str, str]], current: str,
-               short: dict[str, str] | None = None) -> str:
-    """A choice among a few, as a row of buttons: radio buttons underneath."""
+               short: dict[str, str] | None = None, *, ident: str = "",
+               labelled_by: str = "") -> str:
+    """A choice among a few, as a row of buttons: radio buttons underneath.
+
+    ``ident`` names the group, so a script reads it as one field;
+    ``labelled_by`` points at a visible name instead of ``legend``."""
     items = "".join(
         f'<label title="{esc(label)}"><input type="radio" name="{esc(name)}" '
         f'value="{esc(value)}"{" checked" if value == current else ""}>'
         f"<span>{esc((short or {}).get(value, label))}</span></label>"
         for value, label in options
     )
-    return f'<div class="choice" role="radiogroup" aria-label="{esc(legend)}">{items}</div>'
+    named = (f' aria-labelledby="{esc(labelled_by)}"' if labelled_by
+             else f' aria-label="{esc(legend)}"')
+    mark = f' id="{esc(ident)}"' if ident else ""
+    return f'<div class="choice" role="radiogroup"{mark}{named}>{items}</div>'
 
 
 def _activity_log_section(system: dict[str, Any], now: float) -> str:
@@ -3007,7 +3025,7 @@ def _gauge(label: str, share: float | None, value: str, *, tone: str = "",
     """A small ring with its word under it, for a row of figures."""
     hover = f' title="{esc(title)}"' if title else ""
     return (
-        f'<div class="gauge"{hover}>{_ring(share, value, label, tone=tone, size="sm")}'
+        f'<div class="gauge"{hover}>{_level(share, value, label, tone=tone, size="sm")}'
         f"<span>{esc(label)}</span></div>"
     )
 
@@ -3096,7 +3114,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
     else:
         text_tip = tr("Every message read")
     reading = [
-        _fact(_ring(index["messages"] / total if total else None,
+        _fact(_level(index["messages"] / total if total else None,
                     pct(index["messages"] * 100 // total / 100) if total else "-",
                     tone="good" if not index["backlog"] else "", size="sm"),
               _number(index["messages"]), tr("Text"), title=text_tip),
@@ -3108,7 +3126,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         elif meaning["mailboxes"] and meaning["total"]:
             done, whole = meaning["done"], meaning["total"]
             reading.append(_fact(
-                _ring(done / whole, pct(done * 100 // whole / 100),
+                _level(done / whole, pct(done * 100 // whole / 100),
                       tone="good" if done >= whole else "", size="sm"),
                 _number(done), tr("Meaning"),
                 title=tr("{name}: {done} of {total}, {share}", name=tr("Meaning"),
@@ -3204,15 +3222,24 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
             f'{esc(_short_age(status["synced_at"], now))}</time>'
             if status and status["synced_at"] else ""
         )
+        # The normal state needs no badge: then the cell says when it last read.
+        status_cell = updated if badge == _badge(tr("Up to date"), "good") else f"{badge}{updated}"
         rows.append(
-            f"""<li>{_ico("mail", "", "sm")}
-  <div class="row-main"><a class="row-title" href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>
-  <span class="row-sub minis">{"".join(chips)}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
-  <div class="row-end gauges">{text}{by_meaning}{attached}{updated}{badge}</div>
-</li>"""
+            f"""<tr>
+  <td class="index-what"><a class="row-title" href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>
+  <span class="row-sub minis">{"".join(chips)}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
+  <td class="index-gauge"><span class="label">{tr("Text")}</span>{text}</td>
+  <td class="index-gauge"><span class="label">{tr("Meaning")}</span>{by_meaning}</td>
+  <td class="index-gauge"><span class="label">{tr("Files")}</span>{attached}</td>
+  <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
+</tr>"""
         )
     listing = (
-        f'<ul class="rows index-rows">{"".join(rows)}</ul>'
+        f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
+        f'<th scope="col">{tr("Mailbox")}</th><th scope="col">{tr("Text")}</th>'
+        f'<th scope="col">{tr("Meaning")}</th><th scope="col">{tr("Files")}</th>'
+        f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
         if rows
         else _empty("database", tr("No mailbox indexed. Turn it on in the settings of a mailbox."))
     )
@@ -3287,15 +3314,20 @@ def _calendar_index_section(
             f'{esc(_short_age(status["synced_at"], now))}</time>'
             if status and status["synced_at"] else ""
         )
+        status_cell = updated if badge == _badge(tr("Up to date"), "good") else f"{badge}{updated}"
         rows.append(
-            f"""<li>{_ico("calendar-days", "", "sm")}
-  <div class="row-main"><span class="row-title">{esc(row["address"])}</span>
-  <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</div>
-  <div class="row-end gauges">{by_meaning}{updated}{badge}</div>
-</li>"""
+            f"""<tr>
+  <td class="index-what"><span class="row-title">{esc(row["address"])}</span>
+  <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
+  <td class="index-gauge"><span class="label">{tr("Meaning")}</span>{by_meaning}</td>
+  <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
+</tr>"""
         )
     listing = (
-        f'<ul class="rows index-rows">{"".join(rows)}</ul>'
+        f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
+        f'<th scope="col">{tr("Account")}</th><th scope="col">{tr("Meaning")}</th>'
+        f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
         if rows
         else _empty("calendar-days",
                     tr("No calendar account indexed. Turn it on in the settings of a calendar account."))
@@ -3662,8 +3694,9 @@ def _panels(*items: str) -> str:
 
 def _block(ident: str, title: str, inner: str, *, aside: str = "", level: int = 2,
            name: str = "", cls: str = "") -> str:
-    """A part of a long page: a heading, an optional link beside it, the content."""
-    mark = _ico(name, "", "sm") if name else ""
+    """A part of a long page: a heading, an optional link beside it, the content.
+    (``name``, an icon, is no longer drawn: the heading says it.)"""
+    mark = ""
     return (
         f'<section class="part{" " + cls if cls else ""}" aria-labelledby="{esc(ident)}">'
         f'<div class="part-head"><h{level} id="{esc(ident)}">{mark}{esc(title)}</h{level}>{aside}</div>'
@@ -3695,7 +3728,9 @@ def _ranked(
         marks = [_ico(icons.get(name, "file"), "", "sm") for name, _ in items]
     chart = charts.tool_usage_chart(items, title=title, unit=unit, sub=sub, notes=notes,
                                     marks=marks)
-    return chart or _empty_chart(title, empty, sub)
+    if chart:
+        return chart
+    return _empty_chart(title, empty, sub) if empty else ""
 
 
 # Attached files by kind, as icons.
@@ -3714,9 +3749,13 @@ ROLE_ICONS = {
 
 
 def _fact(visual: str, value: str, label: str, *, title: str = "") -> str:
-    """One fact of a strip: a picture (a ring, an icon), a figure, a word;
-    ``title`` gives the detail on hover."""
+    """One fact of a strip: a picture (a bar, an icon), a figure, a word;
+    ``title`` gives the detail on hover. An icon is kept only when its tone
+    says something needs attention: otherwise it only decorates."""
     hover = f' title="{esc(title)}"' if title else ""
+    if visual.startswith('<span class="ico') and not any(
+            f"tone-{tone}" in visual.split(">", 1)[0] for tone in _ALERT):
+        visual = ""
     return (
         f'<div class="fact"{hover}>{visual}<div><strong>{esc(value)}</strong>'
         f"<span>{esc(label)}</span></div></div>"
@@ -3744,9 +3783,9 @@ def _strip(*facts: str, tip: str = "") -> str:
     return f'<div class="strip">{shown}{_tip(tip) if tip else ""}</div>'
 
 
-def _pct_ring(part: int, whole: int, tone: str = "") -> str:
-    share = part / whole if whole else None
-    return _ring(share, pct(share) if share is not None else "-", tone=tone, size="sm")
+def _pct_level(part: int, whole: int, tone: str = "") -> str:
+    """A bar for a share whose figure stands beside it."""
+    return _level(part / whole if whole else None, "", tone=tone, size="sm")
 
 
 def _sentence(*parts: str) -> str:
@@ -3900,8 +3939,8 @@ def mail_blocks(
         got = recent.total_received
         lead = _strip(
             "" if counted_above else _fact(_ico("inbox"), _number(got), tr("received, 30 days")),
-            _fact(_pct_ring(recent.read, got), _share(recent.read, got), tr("read")) if got else "",
-            _fact(_pct_ring(recent.answered, got), _share(recent.answered, got), tr("answered"))
+            _fact(_pct_level(recent.read, got), _share(recent.read, got), tr("read")) if got else "",
+            _fact(_pct_level(recent.answered, got), _share(recent.answered, got), tr("answered"))
             if got else "",
             _fact(_ico("send"), _number(recent.total_sent), tr("sent"))
             if recent.has_sent and not counted_above else "",
@@ -3934,28 +3973,30 @@ def mail_blocks(
                 "senders", tr("Senders"), _panels(*(_panel(item) for item in pairs)), name="users"
             )))
         # The same for the mail sent: the last 30 days, then all of it.
+        # A ranking with nothing in it is left out; when all are, one line says
+        # so instead of a row of empty panels.
         written = [
             _ranked(mailstats.top(recent.recipients, few), title=tr("Top recipients"),
-                    unit="messages", sub=month, empty=tr("No mail sent in 30 days."),
-                    faces=True),
+                    unit="messages", sub=month, empty="", faces=True),
             _ranked(mailstats.top(recent.recipient_domains, few),
                     title=tr("Top recipient domains"), unit="messages", sub=month,
-                    empty=tr("No mail sent in 30 days."), faces=True),
+                    empty="", faces=True),
         ] if recent is not None and recent.has_sent else []
+        sent_anywhere = bool(written) or bool(totals is not None and totals.has_sent)
         if totals is not None and totals.has_sent:
             written += [
                 _ranked(mailstats.top(totals.recipients, few), title=tr("Top recipients"),
-                        unit="messages", sub=tr("All indexed mail"),
-                        empty=tr("No sent mail indexed."), faces=True),
+                        unit="messages", sub=tr("All indexed mail"), empty="", faces=True),
                 _ranked(mailstats.top(totals.recipient_domains, few),
                         title=tr("Top recipient domains"), unit="messages",
-                        sub=tr("All indexed mail"), empty=tr("No sent mail indexed."),
-                        faces=True),
+                        sub=tr("All indexed mail"), empty="", faces=True),
             ]
-        if written:
+        written = [item for item in written if item]
+        if written or sent_anywhere:
+            inner = (_panels(*(_panel(item) for item in written)) if written else
+                     f'<p class="panel-empty">{tr("No sent mail indexed.")}</p>')
             blocks.append(("recipients", tr("Recipients"), _block(
-                "recipients", tr("Recipients"), _panels(*(_panel(item) for item in written)),
-                name="send",
+                "recipients", tr("Recipients"), inner, name="send",
             )))
 
     if totals is not None:
@@ -3976,7 +4017,7 @@ def mail_blocks(
         share = recent.spam_share
         lead = _strip(
             "" if counted_above else
-            _fact(_ring(share, pct(share) if share is not None else "-", tone="bad",
+            _fact(_level(share, pct(share) if share is not None else "-", tone="bad",
                         size="sm"),
                   _number(recent.total_spam), tr("spam, 30 days")),
             _fact(_ico("shield-alert", "bad"), _number(junk), tr("in Junk now"))
@@ -4223,13 +4264,12 @@ def mailbox_stats_page(
                 tr("{share} spam", share=pct(recent.spam_share))
                 if recent.spam_share is not None else ""
             ), name="inbox") if recent is not None else "",
+            # A figure the server does not give is left out, not shown as a gap.
             _kpi(
-                tr("Storage"),
-                _size(count.used_kb * 1024) if count.used_kb is not None else tr("Not reported"),
-                tr("of {size}", size=_size(count.limit_kb * 1024))
-                if count.used_kb is not None and count.limit_kb else "",
+                tr("Storage"), _size(count.used_kb * 1024),
+                tr("of {size}", size=_size(count.limit_kb * 1024)) if count.limit_kb else "",
                 name="hard-drive", extra=quota,
-            ),
+            ) if count.used_kb is not None else "",
         ]
     else:
         state = tr("Counting") if box["counting"] else (tr("Failed") if count else tr("Not counted"))
@@ -5360,12 +5400,14 @@ def _job_row(row: dict[str, Any], now: float, everyone: bool) -> str:
         detail.append(f'<a class="job-link" href="{esc(row["link"])}">{tr("See the result")}'
                       f'{icon("chevron-right")}</a>')
     tone = _JOB_TONES.get(state, "idle")
-    subs = f'<span class="row-sub">{" · ".join(sub)}</span>' if sub else ""
     more = f'<div class="job-detail">{"".join(detail)}</div>' if detail else ""
     return (
-        f'<li class="job job-{esc(state)}">{_ico(name, tone, "sm")}'
-        f'<div class="row-main"><span class="row-title">{title}</span>{subs}{more}</div>'
-        f'<div class="row-end"><span>{end}</span></div></li>'
+        f'<tr class="job job-{esc(state)}">'
+        f'<td class="job-what"><span class="job-name">{_ico(name, tone, "sm")}'
+        f'<span class="row-title">{title}</span></span></td>'
+        f'<td class="job-on"><span class="label">{tr("Account")}</span>{" · ".join(sub)}</td>'
+        f'<td class="job-more"><span class="label">{tr("Detail")}</span>{more}</td>'
+        f'<td class="job-when"><span class="label">{tr("When")}</span>{end}</td></tr>'
     )
 
 
@@ -5393,9 +5435,14 @@ def jobs_list(view: dict[str, Any]) -> str:
         shown += len(rows)
         title, name, tone = JOB_SECTIONS[key]
         items = "".join(_job_row(row, now, view["everyone"]) for row in rows)
-        parts.append(_tile(f'<ul class="rows jobs">{items}</ul>', title=tr(title), name=name,
-                           tone=tone, ident=f"jobs-{key}",
-                           action=_chip(f"<strong>{num(len(rows))}</strong>")))
+        table = (
+            f'<div class="table-wrap"><table class="jobs stack">'
+            f'<thead><tr><th scope="col">{tr("Tasks")}</th><th scope="col">{tr("Account")}</th>'
+            f'<th scope="col">{tr("Detail")}</th><th scope="col" class="num">{tr("When")}</th>'
+            f"</tr></thead><tbody>{items}</tbody></table></div>"
+        )
+        # The count of each state is already on its tab.
+        parts.append(_tile(table, title=tr(title), name=name, tone=tone, ident=f"jobs-{key}"))
     if not shown:
         parts.append(f'<div class="panel"><p class="panel-empty">'
                      f'{tr("No task here right now.")}</p></div>')

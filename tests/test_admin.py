@@ -238,7 +238,8 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
     page = await client.get("/admin")
     assert "Full-text index" in page.text
     assert '<strong>3</strong><span>Text</span>' in page.text
-    assert ui._badge("Up to date", "good") in page.text
+    table = page.text.split('class="index-table')[1].split("</table>")[0]
+    assert "badge" not in table  # up to date: the normal state needs no badge
     assert account.address in page.text
     assert "Text: all 3" in page.text  # the text read in full
     assert "Not written yet" in page.text  # no file for an in-memory index

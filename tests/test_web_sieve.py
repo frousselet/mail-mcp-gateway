@@ -38,8 +38,8 @@ def test_the_form_offers_filters_off_by_default():
     html = ui.mailbox_form_page(view)
     assert 'id="sieve" name="sieve" value="1">' in html
     assert 'name="sieve_port" type="number"' in html and 'value="4190"' in html
-    assert '<option value="starttls" selected>STARTTLS</option>' in html
-    assert "None (plain)" not in html.split('id="sieve_security"')[1].split("</select>")[0]
+    assert 'name="sieve_security" value="starttls" checked>' in html
+    assert "None (plain)" not in html.split('id="sieve_security"')[1].split("</div>")[0]
 
 
 async def test_a_mailbox_with_filters_is_checked_then_saved(client, imap_server):
