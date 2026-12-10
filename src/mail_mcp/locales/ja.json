@@ -65,7 +65,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}：{span}で {ok}、{failed}。最多は {when} の {peak}。",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}：{span}で {total}。最多は {when} の {peak}。",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}：{first_when} の {first} から {last_when} の {last} へ、{change}。",
- "Busiest: {when}": "最多：{when}",
  "{count} message": {
   "other": "{count} 通"
  },
@@ -302,8 +301,6 @@
  "Add a calendar": "カレンダーを追加",
  "Add an address book": "アドレス帳を追加",
  "Address book": "アドレス帳",
- "Can send mail": "メール送信可能",
- "Sending off": "送信オフ",
  "Add to this connector": "このコネクタに追加",
  "Connection details": "接続情報",
  "New name": "新しい名前",
@@ -464,7 +461,6 @@
  "Last round failed: {error}": "前回の処理は失敗しました：{error}",
  "Up to date": "最新",
  "Unavailable": "利用不可",
- "messages indexed": "通をインデックス済み",
  "in memory": "メモリ上",
  "encrypted file, saved {age} ago": "暗号化ファイル、{age}前に保存",
  "encrypted file, saved": "暗号化ファイル、保存済み",
@@ -521,11 +517,7 @@
  "A second device, so losing one does not lock you out.": "2 台目のデバイス。1 台をなくしても締め出されません。",
  "Create your account": "アカウントを作成",
  "Create an account": "アカウントを作成",
- "{count} passkey": {
-  "other": "{count} 個のパスキー"
- },
  "Default": "既定",
- "Sign-in": "サインイン",
  "Remove": "削除",
  "Time zone": "タイムゾーン",
  "Nothing attached yet: an agent can do nothing with it.": "まだ何も接続されていません。エージェントはこれで何もできません。",
@@ -784,7 +776,6 @@
  "{count} user active": {
   "other": "{count} 人のユーザーが利用中"
  },
- "Version {version}, running for {duration}": "バージョン {version}、稼働時間 {duration}",
  "Last sign-in: {time}": "最終サインイン：{time}",
  "{count} failing": {
   "other": "{count} 件で障害"
@@ -792,6 +783,7 @@
  "Stopped": "停止",
  "last round, {took}, every {interval}": "前回の処理 {took}、{interval}ごと",
  "last round, {took}": "前回の処理 {took}",
+ "last round": "前回の処理",
  "{count} folder": {
   "other": "{count} 個のフォルダ"
  },
@@ -843,7 +835,6 @@
  },
  "no mailbox counted": "集計済みのメールボックスなし",
  "no model": "モデルなし",
- "read by meaning": "意味で読み取り済み",
  "{count} task": {
   "other": "{count} 件のタスク"
  },
@@ -875,7 +866,6 @@
  "kept in the inbox": "受信トレイに残しました",
  "Unknown": "不明",
  "(no subject)": "（件名なし）",
- "Only one": "1 つのみ",
  "Name a connector": "コネクタに名前を付ける",
  "One per agent.": "エージェントごとに 1 つ。",
  "Attach a mailbox": "メールボックスを接続",
@@ -1110,6 +1100,7 @@
  "last naming: {count} theme in {took}": {
   "other": "前回の命名：{count} 件を {took} で"
  },
+ "last naming": "前回の命名",
  "Recipients": "宛先",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "テーマ：言語モデルがホームページのテーマに名前を付けます。インデックスとは別に、低優先度で {threads} スレッドを使います。",
  "Top recipients": "主な宛先",
@@ -1233,7 +1224,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "複数の情報源（PhishTank、OpenPhish、CERT Polska など）によるフィッシングのホスト名。共有プラットフォームを丸ごと載せることはありません。",
  "Domains used for phishing, malware and scams, from common threat feeds.": "フィッシング、マルウェア、詐欺に使われるドメイン。一般的な脅威フィードから作成。",
  "Free, under the terms of its sources": "無料。情報源の条件に従います",
- "Downloaded once a mailbox turns it on, then every day.": "メールボックスで有効にした時点でダウンロードし、その後は毎日更新します。",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "フィッシングのリストはメッセージに {keyword} キーワードも付けます。どのリストで見つかったかは、ルールからヘッダー {header} で確認できます。例：{example}。",
  "the server refused the keywords": "サーバーがキーワードを拒否しました",
  "Move it to Junk": "迷惑メールに移動",

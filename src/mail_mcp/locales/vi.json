@@ -65,7 +65,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}: {ok} và {failed} trong {span}, cao nhất {peak} vào {when}.",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}: {total} trong {span}, nhiều nhất vào {when} với {peak}.",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}: từ {first} vào {first_when} đến {last} vào {last_when}, {change}.",
- "Busiest: {when}": "Cao điểm: {when}",
  "{count} message": {
   "other": "{count} thư"
  },
@@ -302,8 +301,6 @@
  "Add a calendar": "Thêm lịch",
  "Add an address book": "Thêm sổ địa chỉ",
  "Address book": "Sổ địa chỉ",
- "Can send mail": "Có thể gửi thư",
- "Sending off": "Đã tắt gửi",
  "Add to this connector": "Thêm vào trình kết nối này",
  "Connection details": "Thông tin kết nối",
  "New name": "Tên mới",
@@ -464,7 +461,6 @@
  "Last round failed: {error}": "Lượt gần nhất bị lỗi: {error}",
  "Up to date": "Đã cập nhật",
  "Unavailable": "Không khả dụng",
- "messages indexed": "thư đã lập chỉ mục",
  "in memory": "trong bộ nhớ",
  "encrypted file, saved {age} ago": "tệp mã hóa, đã lưu {age} trước",
  "encrypted file, saved": "tệp mã hóa, đã lưu",
@@ -521,11 +517,7 @@
  "A second device, so losing one does not lock you out.": "Thiết bị thứ hai, để mất một thiết bị không khiến bạn bị khóa ngoài.",
  "Create your account": "Tạo tài khoản của bạn",
  "Create an account": "Tạo tài khoản",
- "{count} passkey": {
-  "other": "{count} khóa truy cập"
- },
  "Default": "Mặc định",
- "Sign-in": "Đăng nhập",
  "Remove": "Gỡ",
  "Time zone": "Múi giờ",
  "Nothing attached yet: an agent can do nothing with it.": "Chưa gắn gì: tác nhân không làm được gì với nó.",
@@ -784,7 +776,6 @@
  "{count} user active": {
   "other": "{count} người dùng đang hoạt động"
  },
- "Version {version}, running for {duration}": "Phiên bản {version}, đã chạy được {duration}",
  "Last sign-in: {time}": "Đăng nhập lần cuối: {time}",
  "{count} failing": {
   "other": "{count} đang lỗi"
@@ -792,6 +783,7 @@
  "Stopped": "Đã dừng",
  "last round, {took}, every {interval}": "lượt gần nhất, {took}, mỗi {interval}",
  "last round, {took}": "lượt gần nhất, {took}",
+ "last round": "lượt gần nhất",
  "{count} folder": {
   "other": "{count} thư mục"
  },
@@ -843,7 +835,6 @@
  },
  "no mailbox counted": "chưa đếm hộp thư nào",
  "no model": "không có mô hình",
- "read by meaning": "đã đọc theo ý nghĩa",
  "{count} task": {
   "other": "{count} công việc"
  },
@@ -875,7 +866,6 @@
  "kept in the inbox": "giữ trong hộp thư đến",
  "Unknown": "Không rõ",
  "(no subject)": "(không có tiêu đề)",
- "Only one": "Chỉ một",
  "Name a connector": "Đặt tên trình kết nối",
  "One per agent.": "Mỗi tác nhân một trình kết nối.",
  "Attach a mailbox": "Gắn hộp thư",
@@ -1110,6 +1100,7 @@
  "last naming: {count} theme in {took}": {
   "other": "lần đặt tên gần nhất: {count} chủ đề trong {took}"
  },
+ "last naming": "lần đặt tên gần nhất",
  "Recipients": "Người nhận",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "Chủ đề: một mô hình ngôn ngữ đặt tên cho các chủ đề của trang chủ, tách khỏi chỉ mục và với mức ưu tiên thấp, trên {threads} luồng.",
  "Top recipients": "Người nhận nhiều nhất",
@@ -1233,7 +1224,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "Tên máy chủ lừa đảo từ nhiều nguồn (PhishTank, OpenPhish, CERT Polska...). Một nền tảng dùng chung không bao giờ bị liệt kê toàn bộ.",
  "Domains used for phishing, malware and scams, from common threat feeds.": "Tên miền dùng để lừa đảo, phát tán mã độc và gian lận, lấy từ các nguồn mối đe dọa phổ biến.",
  "Free, under the terms of its sources": "Miễn phí, theo điều khoản của các nguồn",
- "Downloaded once a mailbox turns it on, then every day.": "Tải xuống khi một hộp thư bật nó, sau đó mỗi ngày.",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "Các danh sách lừa đảo cũng gắn cho thư từ khóa {keyword}. Quy tắc của bạn thấy danh sách nào đã phát hiện thư trong tiêu đề {header}, ví dụ {example}.",
  "the server refused the keywords": "máy chủ đã từ chối các từ khóa",
  "Move it to Junk": "Chuyển vào Thư rác",

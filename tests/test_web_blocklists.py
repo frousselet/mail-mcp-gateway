@@ -74,18 +74,21 @@ async def test_the_filters_page_offers_the_lists_off(client, imap_server):
     assert "Licence: MIT" in page.text and "Licence: CC0" in page.text
     assert "Free for non-commercial use" in page.text
     assert "Licence: GPL-3.0" in page.text and "Free, under the terms of its sources" in page.text
-    assert "Downloaded once a mailbox turns it on, then every day." in page.text
     assert "Nothing caught since the gateway started." in page.text
-    # The lists are shown by category, each under its own heading, in order.
+    # One grid of cards, in category order, each card naming what its list catches.
     text = page.text
-    phishing = text.index('<fieldset class="list-group"><legend>Phishing</legend>')
-    scams = text.index('<fieldset class="list-group"><legend>Scams</legend>')
-    gambling = text.index('<fieldset class="list-group"><legend>Gambling</legend>')
-    throwaway = text.index('<fieldset class="list-group"><legend>Throwaway addresses</legend>')
+    assert text.count('<div class="list-cards">') == 1
+    assert text.count('<div class="list-card">') == 7
+    phishing = text.index('<p class="facts-title">Phishing</p>')
+    scams = text.index('<p class="facts-title">Scams</p>')
+    gambling = text.index('<p class="facts-title">Gambling</p>')
+    throwaway = text.index('<p class="facts-title">Throwaway addresses</p>')
     assert phishing < text.index('value="phishing-army"') < text.index('value="openphish"') \
         < scams < text.index('value="hagezi-fake"') < gambling \
         < text.index('value="hagezi-gambling"') < throwaway < text.index('value="disposable"')
-    assert text.count('class="list-group"') == len(blocklists.CATEGORIES)
+    # Never downloaded yet: no size and no age to show.
+    cards = text.split('class="list-cards"', 1)[1].split("</fieldset>", 1)[0]
+    assert 'class="mini" title="' not in cards
     # The lists come first on the page.
     assert page.text.index('id="blocklists"') < page.text.index('id="gateway"')
 
@@ -111,7 +114,7 @@ async def test_lists_are_saved_with_their_action_and_exemptions(client, imap_ser
     assert "Blocklists saved." in page.text
     assert 'name="list" value="phishing-database" checked>' in page.text
     assert 'name="list" value="openphish">' in page.text
-    assert '<option value="rules" selected>' in page.text
+    assert 'name="action" value="rules" checked>' in page.text
     # The rules are off: the page says how to let them see the list.
     assert "Turn on <strong>Apply rules in the gateway</strong>" in page.text
     # No download in the tests: the failure shows, and the page still works.

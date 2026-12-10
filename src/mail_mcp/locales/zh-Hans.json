@@ -65,7 +65,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}：{span}内 {ok}，{failed}，{when} 达到峰值 {peak}。",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}：{span}内共 {total}，{when} 最多，为 {peak}。",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}：从 {first_when} 的 {first} 到 {last_when} 的 {last}，{change}。",
- "Busiest: {when}": "最忙：{when}",
  "{count} message": {
   "other": "{count} 封邮件"
  },
@@ -302,8 +301,6 @@
  "Add a calendar": "添加日历",
  "Add an address book": "添加通讯录",
  "Address book": "通讯录",
- "Can send mail": "可以发送邮件",
- "Sending off": "发送已关闭",
  "Add to this connector": "添加到此连接器",
  "Connection details": "连接信息",
  "New name": "新名称",
@@ -464,7 +461,6 @@
  "Last round failed: {error}": "上一轮失败：{error}",
  "Up to date": "已是最新",
  "Unavailable": "不可用",
- "messages indexed": "封邮件已索引",
  "in memory": "内存中",
  "encrypted file, saved {age} ago": "加密文件，{age}前保存",
  "encrypted file, saved": "加密文件，已保存",
@@ -521,11 +517,7 @@
  "A second device, so losing one does not lock you out.": "第二台设备，这样丢失一台也不会被锁在外面。",
  "Create your account": "创建你的账户",
  "Create an account": "创建账户",
- "{count} passkey": {
-  "other": "{count} 个通行密钥"
- },
  "Default": "默认",
- "Sign-in": "登录",
  "Remove": "移除",
  "Time zone": "时区",
  "Nothing attached yet: an agent can do nothing with it.": "尚未连接任何内容：代理无法用它做任何事。",
@@ -784,7 +776,6 @@
  "{count} user active": {
   "other": "{count} 位活跃用户"
  },
- "Version {version}, running for {duration}": "版本 {version}，已运行 {duration}",
  "Last sign-in: {time}": "上次登录：{time}",
  "{count} failing": {
   "other": "{count} 个出错"
@@ -792,6 +783,7 @@
  "Stopped": "已停止",
  "last round, {took}, every {interval}": "上一轮，{took}，每 {interval}",
  "last round, {took}": "上一轮，{took}",
+ "last round": "上一轮",
  "{count} folder": {
   "other": "{count} 个文件夹"
  },
@@ -843,7 +835,6 @@
  },
  "no mailbox counted": "未统计任何邮箱",
  "no model": "无模型",
- "read by meaning": "已按含义读取",
  "{count} task": {
   "other": "{count} 个任务"
  },
@@ -875,7 +866,6 @@
  "kept in the inbox": "留在收件箱",
  "Unknown": "未知",
  "(no subject)": "（无主题）",
- "Only one": "只有一个",
  "Name a connector": "为连接器命名",
  "One per agent.": "每个代理一个。",
  "Attach a mailbox": "连接邮箱",
@@ -1110,6 +1100,7 @@
  "last naming: {count} theme in {took}": {
   "other": "上次命名：{count} 个主题，用时 {took}"
  },
+ "last naming": "上次命名",
  "Recipients": "收件人",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "主题：由一个语言模型为首页的主题命名，独立于索引并以低优先级运行，使用 {threads} 个线程。",
  "Top recipients": "主要收件人",
@@ -1233,7 +1224,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "来自多个来源（PhishTank、OpenPhish、CERT Polska 等）的钓鱼主机名。共享平台从不整体列入。",
  "Domains used for phishing, malware and scams, from common threat feeds.": "用于网络钓鱼、恶意软件和诈骗的域名，来自常见的威胁情报源。",
  "Free, under the terms of its sources": "免费，须遵守其来源的条款",
- "Downloaded once a mailbox turns it on, then every day.": "邮箱开启后下载，之后每天更新。",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "钓鱼列表还会给邮件加上 {keyword} 关键字。你的规则可以在标头 {header} 中看到是哪个列表发现了它，例如 {example}。",
  "the server refused the keywords": "服务器拒绝了这些关键字",
  "Move it to Junk": "移到垃圾邮件",

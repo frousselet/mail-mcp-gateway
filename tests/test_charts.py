@@ -246,14 +246,14 @@ def test_columns_of_one_series_have_no_legend_and_skip_an_empty_chart():
     assert charts.column_chart(empty, title="x", value_name="y", unit="z", column="w") == ""
 
 
-def test_the_week_grid_shades_by_count_and_names_the_busiest_hour():
+def test_the_week_grid_shades_by_count():
     grid = [[0] * 24 for _ in range(7)]
     grid[2][14] = 10
     grid[0][9] = 1
     html = charts.week_heatmap(grid, title="When", unit="calls", zone="CET")
     assert 'title="Wed 14:00: 10 calls"' in html and 'class="h5"' in html
     assert 'title="Mon 09:00: 1 call"' in html and 'class="h1"' in html
-    assert "Busiest: Wed 14:00" in html and "Hours in CET" in html
+    assert "Hours in CET" in html and "Busiest" not in html  # the darkest cell says it
     assert html.count("<tr>") == 8  # the hours, then a row per weekday
     assert charts.week_heatmap([[0] * 24] * 7, title="x", unit="y", zone="z") == ""
 
@@ -294,7 +294,7 @@ def test_the_year_grid_is_a_week_a_column_and_ends_today():
     assert 'title="Wed 9 Dec 2026: 4 messages"' in html
     assert 'title="Wed 10 Dec 2025: 2 messages"' in html
     assert "6 messages in the last year" in html
-    assert "Busiest: Wed 9 Dec 2026</span>" in html
+    assert "Busiest" not in html  # the darkest cell says it
     # Mon, Wed and Fri are named; the other days only for screen readers.
     assert [row.split("</th>", 1)[0] for row in rows][:3] == [
         '<th scope="row">Mon', '<th scope="row"><span class="sr-only">Tue</span>',

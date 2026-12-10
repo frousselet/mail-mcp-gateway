@@ -290,6 +290,12 @@ button.linklike {
 button.linklike:hover { background: none; color: var(--accent-hover); text-decoration: underline; }
 .shell { width: 100%; max-width: 78rem; margin: 0 auto; padding: var(--s6) var(--s6) var(--s8); min-width: 0; }
 .shell-wide { max-width: 86rem; }
+/* A big screen: the wide pages take the width, up to 2560 px, and lay their
+   tiles out in more columns (.xl-* below) instead of stretching them. */
+@media (min-width: 100rem) {
+  .shell { max-width: 88rem; padding-inline: var(--s7); }
+  .shell-wide { max-width: 160rem; }
+}
 
 @media (max-width: 48rem) {
   /* On a phone: the mark on top, and the pill floats at the bottom, across,
@@ -488,6 +494,15 @@ input, select, textarea {
   transition: border-color .12s, box-shadow .12s;
 }
 input:hover, select:hover, textarea:hover { border-color: var(--ink-3); }
+/* A select has the chevron of the other menus, not the system's arrows. */
+select:not([multiple]) {
+  -webkit-appearance: none; appearance: none; padding-inline-end: 2.4rem; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23868ca6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-size: 1.05rem; background-position: right .8rem center;
+}
+[dir="rtl"] select:not([multiple]) { background-position: left .8rem center; }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select { min-height: 2.75rem; }
+textarea { line-height: 1.5; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft-2); }
 ::placeholder { color: var(--ink-3); opacity: 1; }
 /* A field: its label, the box, then a hint in small type. */
@@ -670,6 +685,15 @@ tbody:first-of-type tr.day th { padding-top: var(--s2); }
 }
 @media (min-width: 48rem) and (max-width: 64rem) {
   .bento > .span-4, .bento > .span-6 { grid-column: span 6; }
+}
+@media (min-width: 100rem) {
+  .bento > .xl-span-3 { grid-column: span 3; }
+  .bento > .xl-span-5 { grid-column: span 5; }
+  .bento > .xl-span-4 { grid-column: span 4; }
+  .bento > .xl-span-6 { grid-column: span 6; }
+  .bento > .xl-span-8 { grid-column: span 8; }
+  .bento > .xl-span-9 { grid-column: span 9; }
+  .bento > .xl-span-12 { grid-column: span 12; }
 }
 .tile {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card);
@@ -923,6 +947,53 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 }
 
 /* ------------------------------------------------------------ dashboard */
+/* The home page: one grid whose areas follow the width. A phone reads the
+   tiles one under the other; a laptop puts the charts beside their lists;
+   a big screen spreads them over four columns, the latest calls down the
+   side, the mail and the calendars side by side. */
+.home { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin: 0 0 var(--s4); align-items: start; }
+.home > * { min-width: 0; margin: 0; }
+.home > .bento { margin: 0; }
+.home > .part { margin-top: var(--s5); }
+.home > .tile, .home > .stack, .home > .panel { align-self: stretch; }
+.recent-rows > li:nth-child(n+7) { display: none; }
+@media (min-width: 64rem) {
+  .home {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-areas: "kpis kpis" "year year" "trend side" "conn recent" "mail mail" "themes themes" "cal cal";
+  }
+}
+@media (min-width: 100rem) {
+  .home {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas:
+      "kpis kpis kpis kpis"
+      "year year year recent"
+      "trend trend side recent"
+      "conn conn themes themes"
+      "mail mail cal cal";
+    gap: var(--s5);
+  }
+  .home > .part { margin-top: var(--s3); }
+  .recent-rows > li:nth-child(n+7) { display: flex; }
+  .home > .home-recent { overflow: hidden; }
+}
+@media (min-width: 64rem) {
+  .home-kpis { grid-area: kpis; }
+  .home-year { grid-area: year; }
+  .home-trend { grid-area: trend; }
+  .home-side { grid-area: side; }
+  .home-conn { grid-area: conn; }
+  .home-recent { grid-area: recent; }
+  .home-mail { grid-area: mail; }
+  .home-themes { grid-area: themes; }
+  .home-cal { grid-area: cal; }
+}
+/* Without a calendar or a mailbox, the areas they would take stay empty. */
+.home-themes { display: flex; flex-direction: column; }
+.home-themes > .chart { flex: 1; display: flex; flex-direction: column; }
+.home-themes .cloud { flex: 1; align-content: center; }
+.home-themes > .legend { margin: var(--s3) 0 0; }
 .figures {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
   gap: var(--s4); margin: 0 0 var(--s4);
@@ -953,6 +1024,12 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 
 .part { margin-top: var(--s7); }
 .part:first-child { margin-top: 0; }
+/* The sections of a statistics page, two by two on a big screen. */
+@media (min-width: 100rem) {
+  .parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s6); align-items: start; }
+  .parts > .part { margin-top: var(--s6); }
+  .parts > .part:first-child { grid-column: 1 / -1; margin-top: 0; }
+}
 .part-head {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: var(--s2) var(--s4); margin: 0 0 var(--s4);
@@ -1023,6 +1100,11 @@ table.year th, table.year td { padding: 0; border: 0; vertical-align: middle; }
 
 /* ----------------------------------------------------------- connectors */
 .cards { display: flex; flex-direction: column; gap: var(--s4); }
+/* Side by side on a big screen, two or three to a row. */
+@media (min-width: 100rem) {
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(46rem, 1fr)); align-items: start; }
+  .cards > * { margin: 0; }
+}
 .connector { padding: 0; overflow: hidden; }
 .connector-head {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3);
@@ -1079,19 +1161,25 @@ pre.script code {
 .scan-found td.tick input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .scan form > .actions { margin-top: var(--s4); }
 .rules-list { margin-top: var(--s6); }
+.panel > .scan:first-child, .panel > .rules-list:first-child { margin-top: 0; }
 .rules-form .actions { margin-top: var(--s3); }
 .rules-help { margin: var(--s4) 0; }
 .rules-help summary { cursor: pointer; font-weight: 700; }
 .rules-help p { margin-top: var(--s3); }
 
 /* ---------------------------------------------------------------- admin */
+/* Facts as a list of lines, the word on one side and the value on the
+   other, in as many columns as fit: no box around each one. */
 .facts {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
-  gap: var(--s3); margin: 0 0 var(--s4);
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 0 var(--s6); margin: 0 0 var(--s4);
 }
-.facts div { background: var(--surface-2); border-radius: var(--r-ctl); padding: var(--s3) var(--s4); }
-.facts dt { font-size: var(--t-xs); font-weight: 700; color: var(--ink-3); display: flex; align-items: center; gap: var(--s2); }
-.facts dd { margin: var(--s1) 0 0; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--ink); }
+.facts div {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+  padding: .7rem 0; border-bottom: 1px solid var(--line); min-width: 0;
+}
+.facts dt { font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--ink); text-align: end; white-space: nowrap; }
 .tags { display: inline-flex; flex-wrap: wrap; gap: var(--s1); margin-inline-start: var(--s2); vertical-align: middle; }
 .tags:empty { display: none; }
 a.strong { font-weight: 700; }
@@ -1134,6 +1222,22 @@ a.strong { font-weight: 700; }
 .fact > div > span { display: block; font-size: var(--t-sm); color: var(--ink-3); font-weight: 600; }
 .fact .ring.sm .ring-text strong { font-size: .7rem; }
 .strip > .tip { margin-inline-start: auto; }
+/* Facts under short headings, a column each, with room around them. */
+.facts-groups {
+  position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: var(--s5) var(--s6); padding: var(--s5) var(--s6); margin: 0 0 var(--s5);
+  background: var(--surface-2); border-radius: 14px;
+}
+.facts-group { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
+.facts-title {
+  margin: 0; font-size: var(--t-xs); font-weight: 750; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--ink-3);
+}
+.facts-group .fact[title] { cursor: default; }
+.facts-groups > .tip { position: absolute; top: var(--s4); inset-inline-end: var(--s4); }
+@media (max-width: 40rem) {
+  .facts-groups { grid-template-columns: 1fr 1fr; gap: var(--s4); padding: var(--s4); }
+}
 @media (max-width: 40rem) { .strip { gap: var(--s3) var(--s4); padding: var(--s3) var(--s4); } .fact { flex: 1 1 9rem; } }
 
 /* ----------------------------------------------------------------- misc */
@@ -1194,10 +1298,46 @@ label .tip, legend .tip { margin-inline-start: .35rem; }
 .tile .server-group legend { float: none; font-size: var(--t-sm); margin-bottom: var(--s1); }
 .tile .server-group legend .i { width: 1rem; height: 1rem; color: var(--accent); }
 .tile .server-group + .server-group { margin-top: var(--s4); }
-/* The blocklists of the Filters page, by category. */
-.list-group { border: 0; margin: 0; padding: 0; background: none; box-shadow: none; }
-.list-group + .list-group { margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line); border-radius: 0; }
-.list-group legend { font-size: var(--t-sm); color: var(--ink-2); margin-bottom: var(--s2); }
+/* The blocklists of the Filters page: by category, a card a list, as many
+   to a row as fit; a list turned on takes the accent. */
+.list-choices { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; }
+.list-card > .facts-title { font-size: .6875rem; }
+.panel + .panels, .panels + .panel { margin-top: var(--s4); }
+.list-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: var(--s3); }
+.list-card {
+  display: flex; flex-direction: column; gap: var(--s2); min-width: 0; padding: var(--s4);
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  transition: border-color .12s, background .12s;
+}
+.list-card:hover { border-color: var(--line-2); }
+.list-card:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.list-card .check { margin: 0; align-items: center; }
+.list-name { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.list-what {
+  margin: 0; color: var(--ink-2); font-size: var(--t-sm); line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.list-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) 0; margin-top: auto; padding-top: var(--s1); font-size: var(--t-xs); }
+.list-meta .mini { margin-inline-end: var(--s3); }
+.list-licence { color: var(--ink-3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-licence:hover { color: var(--accent); text-decoration: none; }
+.list-error { display: inline-flex; gap: .3rem; align-items: flex-start; color: var(--warn); font-weight: 650; margin-inline-end: var(--s3); }
+.list-error .i { width: .9rem; height: .9rem; margin-top: .1rem; }
+/* What to do with a message caught, and the domains never caught: side by
+   side under the lists. */
+.lists-settings {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5);
+  margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--line);
+}
+@media (min-width: 56rem) { .lists-settings { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; } }
+.list-action { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; }
+.list-action legend { float: none; width: auto; margin: 0 0 var(--s2); font-size: var(--t-sm); font-weight: 650; color: var(--ink-2); }
+.list-action .choices { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); }
+.list-action .card-body .ico { margin-bottom: var(--s1); }
+.list-action .inactive-note { margin: var(--s3) 0 0; color: var(--warn); }
+.lists-settings > .field { margin-top: 0; }
+.lists-settings textarea { min-height: 6.5rem; }
+.lists-foot { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
 .choices .check.card { padding: var(--s4); align-items: flex-start; }
 .card-body { display: grid; gap: 2px; }
 .card-body .ico { margin-bottom: var(--s2); }
@@ -1236,7 +1376,7 @@ details.tile.fold[open] > summary { margin-bottom: var(--s4); }
 .calls .row-note { white-space: normal; }
 .row-note.tone-warn { color: var(--warn); }
 .row-note.tone-ink { color: var(--ink-2); }
-.call-end { display: grid; grid-template-columns: 11rem 10rem 4.5rem 4.5rem .55rem; align-items: center; gap: var(--s3); }
+.call-end { display: grid; grid-template-columns: 11rem 10rem 5.5rem 4.5rem .55rem; align-items: center; gap: var(--s3); }
 .call-end .mini { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .call-end .mini .i { vertical-align: -2px; margin-inline-end: .2rem; }
 .call-when { min-width: 4.5ch; text-align: end; font-variant-numeric: tabular-nums; font-weight: 650; color: var(--ink-2); }
@@ -1266,7 +1406,8 @@ details.call .call-detail { margin: var(--s3) 0 var(--s2) calc(1.85rem + var(--s
 .cd-head { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s4); }
 .cd-head > div { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); }
 .cd-head code { font-size: var(--t-md); font-weight: 750; background: none; border: 0; padding: 0; }
-.call-detail .facts { grid-template-columns: 1fr 1fr; margin: 0; }
+.call-detail .facts { grid-template-columns: 1fr; margin: 0; }
+.call-detail .facts dd { white-space: normal; overflow-wrap: anywhere; }
 .args { margin: 0; display: grid; gap: var(--s2); }
 .args > div { display: grid; grid-template-columns: minmax(6rem, auto) minmax(0, 1fr); gap: var(--s3); align-items: baseline; }
 .args dt { font-size: var(--t-sm); font-weight: 700; color: var(--ink-3); }
@@ -1553,8 +1694,8 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
 
 /* A tile as tall as its content, beside a longer one. */
 .bento > .tile.fit { align-self: start; }
-.bento > .stack { display: flex; flex-direction: column; gap: var(--s4); }
-.bento > .stack > .tile:last-child { flex: 1; }
+.bento > .stack, .home > .stack { display: flex; flex-direction: column; gap: var(--s4); }
+.bento > .stack > .tile:last-child, .home > .stack > .tile:last-child { flex: 1; }
 
 /* Signed out: the card sits in the middle of the window, not at its top. */
 .outside .app { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }

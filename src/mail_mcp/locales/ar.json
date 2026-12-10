@@ -85,7 +85,6 @@
  "{title}: {ok} and {failed} over {span}, peaking at {peak} on {when}.": "{title}: {ok} و{failed} خلال {span}، وبلغت الذروة {peak} في {when}.",
  "{title}: {total} over {span}, the most in {when} with {peak}.": "{title}: {total} خلال {span}، والأكثر في {when} بعدد {peak}.",
  "{title}: from {first} on {first_when} to {last} on {last_when}, {change}.": "{title}: من {first} في {first_when} إلى {last} في {last_when}، {change}.",
- "Busiest: {when}": "الأكثر نشاطًا: {when}",
  "{count} message": {
   "zero": "{count} رسالة",
   "one": "رسالة واحدة",
@@ -382,8 +381,6 @@
  "Add a calendar": "إضافة تقويم",
  "Add an address book": "إضافة دفتر عناوين",
  "Address book": "دفتر العناوين",
- "Can send mail": "يمكنه إرسال البريد",
- "Sending off": "الإرسال متوقف",
  "Add to this connector": "إضافة إلى هذا الموصل",
  "Connection details": "بيانات الاتصال",
  "New name": "الاسم الجديد",
@@ -564,7 +561,6 @@
  "Last round failed: {error}": "فشلت الجولة الأخيرة: {error}",
  "Up to date": "محدَّث",
  "Unavailable": "غير متاح",
- "messages indexed": "رسالة مفهرسة",
  "in memory": "في الذاكرة",
  "encrypted file, saved {age} ago": "ملف مشفّر، حُفظ منذ {age}",
  "encrypted file, saved": "ملف مشفّر، محفوظ",
@@ -621,16 +617,7 @@
  "A second device, so losing one does not lock you out.": "جهاز ثانٍ، حتى لا يمنعك فقدان أحدهما من الدخول.",
  "Create your account": "أنشئ حسابك",
  "Create an account": "إنشاء حساب",
- "{count} passkey": {
-  "zero": "{count} مفتاح مرور",
-  "one": "مفتاح مرور واحد",
-  "two": "مفتاحا مرور",
-  "few": "{count} مفاتيح مرور",
-  "many": "{count} مفتاح مرور",
-  "other": "{count} مفتاح مرور"
- },
  "Default": "افتراضي",
- "Sign-in": "تسجيل الدخول",
  "Remove": "إزالة",
  "Time zone": "المنطقة الزمنية",
  "Nothing attached yet: an agent can do nothing with it.": "لا شيء مرتبط بعد: لا يستطيع الوكيل فعل أي شيء به.",
@@ -979,7 +966,6 @@
   "many": "{count} مستخدمًا نشطًا",
   "other": "{count} مستخدم نشط"
  },
- "Version {version}, running for {duration}": "الإصدار {version}، يعمل منذ {duration}",
  "Last sign-in: {time}": "آخر تسجيل دخول: {time}",
  "{count} failing": {
   "zero": "{count} متعثّر",
@@ -992,6 +978,7 @@
  "Stopped": "متوقف",
  "last round, {took}, every {interval}": "الجولة الأخيرة، {took}، كل {interval}",
  "last round, {took}": "الجولة الأخيرة، {took}",
+ "last round": "الجولة الأخيرة",
  "{count} folder": {
   "zero": "{count} مجلد",
   "one": "مجلد واحد",
@@ -1053,7 +1040,6 @@
  },
  "no mailbox counted": "لم يُعدّ أي صندوق بريد",
  "no model": "لا نموذج",
- "read by meaning": "مقروءة بالمعنى",
  "{count} task": {
   "zero": "{count} مهمة",
   "one": "مهمة واحدة",
@@ -1090,7 +1076,6 @@
  "kept in the inbox": "أُبقيت في البريد الوارد",
  "Unknown": "غير معروف",
  "(no subject)": "(بلا موضوع)",
- "Only one": "واحد فقط",
  "Name a connector": "سمِّ موصلًا",
  "One per agent.": "واحد لكل وكيل.",
  "Attach a mailbox": "اربط صندوق بريد",
@@ -1410,6 +1395,7 @@
   "many": "آخر تسمية: {count} موضوعًا في {took}",
   "other": "آخر تسمية: {count} موضوع في {took}"
  },
+ "last naming": "آخر تسمية",
  "Recipients": "المستلمون",
  "Themes: a language model names the themes of the home page, apart from the index and at low priority, on {threads} threads.": "المواضيع: يسمّي نموذج لغوي مواضيع الصفحة الرئيسية، بمعزل عن الفهرس وبأولوية منخفضة، على {threads} خيوط معالجة.",
  "Top recipients": "أكثر المستلمين",
@@ -1538,7 +1524,6 @@
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "أسماء مضيفين للتصيد الاحتيالي من عدة مصادر (PhishTank وOpenPhish وCERT Polska...). لا تُدرج أي منصة مشتركة بأكملها.",
  "Domains used for phishing, malware and scams, from common threat feeds.": "نطاقات تُستخدم للتصيد الاحتيالي والبرمجيات الخبيثة والاحتيال، من مصادر تهديدات شائعة.",
  "Free, under the terms of its sources": "مجانية، وفق شروط مصادرها",
- "Downloaded once a mailbox turns it on, then every day.": "تُنزَّل عندما يفعّلها صندوق بريد، ثم كل يوم.",
  "The phishing lists also give the message the {keyword} keyword. Your rules see which list caught it in the header {header}, for example {example}.": "تضيف قوائم التصيد الاحتيالي أيضًا الكلمة المفتاحية {keyword} إلى الرسالة. ترى قواعدك القائمة التي التقطتها في الترويسة {header}، مثلًا {example}.",
  "the server refused the keywords": "رفض الخادم الكلمات المفتاحية",
  "Move it to Junk": "نقلها إلى البريد غير المرغوب فيه",
