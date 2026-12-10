@@ -1194,6 +1194,10 @@ label .tip, legend .tip { margin-inline-start: .35rem; }
 .tile .server-group legend { float: none; font-size: var(--t-sm); margin-bottom: var(--s1); }
 .tile .server-group legend .i { width: 1rem; height: 1rem; color: var(--accent); }
 .tile .server-group + .server-group { margin-top: var(--s4); }
+/* The blocklists of the Filters page, by category. */
+.list-group { border: 0; margin: 0; padding: 0; background: none; box-shadow: none; }
+.list-group + .list-group { margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line); border-radius: 0; }
+.list-group legend { font-size: var(--t-sm); color: var(--ink-2); margin-bottom: var(--s2); }
 .choices .check.card { padding: var(--s4); align-items: flex-start; }
 .card-body { display: grid; gap: 2px; }
 .card-body .ico { margin-bottom: var(--s2); }

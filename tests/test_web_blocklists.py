@@ -75,6 +75,13 @@ async def test_the_filters_page_offers_the_lists_off(client, imap_server):
     assert "Licence: GPL-3.0" in page.text and "Free, under the terms of its sources" in page.text
     assert "Downloaded once a mailbox turns it on, then every day." in page.text
     assert "Nothing caught since the gateway started." in page.text
+    # The lists are shown by category, each under its own heading, in order.
+    text = page.text
+    phishing = text.index('<fieldset class="list-group"><legend>Phishing</legend>')
+    throwaway = text.index('<fieldset class="list-group"><legend>Throwaway addresses</legend>')
+    assert phishing < text.index('value="phishing-army"') < text.index('value="openphish"') \
+        < throwaway < text.index('value="disposable"')
+    assert text.count('class="list-group"') == len(blocklists.CATEGORIES)
     # The lists come first on the page.
     assert page.text.index('id="blocklists"') < page.text.index('id="gateway"')
 

@@ -1805,6 +1805,8 @@ def _lists_view() -> list[dict[str, Any]]:
             "licence": source.licence,
             "what": source.what,
             "phishing": source.phishing,
+            "category": source.category,
+            "category_name": blocklists.CATEGORIES[source.category],
             "count": state.count,
             "fetched_at": state.fetched_at,
             "error": state.error,

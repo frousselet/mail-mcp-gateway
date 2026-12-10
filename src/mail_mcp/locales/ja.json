@@ -1224,6 +1224,8 @@
  "Free for non-commercial use": "非商用に限り無料",
  "Phishing links found in the last days, updated every 12 hours.": "ここ数日に見つかったフィッシングリンク。12 時間ごとに更新。",
  "Throwaway address services: checked against the sender only.": "使い捨てアドレスのサービス。差出人だけを照合します。",
+ "Phishing": "フィッシング",
+ "Throwaway addresses": "使い捨てアドレス",
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "複数の情報源（PhishTank、OpenPhish、CERT Polska など）によるフィッシングのホスト名。共有プラットフォームを丸ごと載せることはありません。",
  "Domains used for phishing, malware and scams, from common threat feeds.": "フィッシング、マルウェア、詐欺に使われるドメイン。一般的な脅威フィードから作成。",
  "Free, under the terms of its sources": "無料。情報源の条件に従います",

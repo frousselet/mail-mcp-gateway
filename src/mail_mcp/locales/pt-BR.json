@@ -1285,6 +1285,8 @@
  "Free for non-commercial use": "Gratuita para uso não comercial",
  "Phishing links found in the last days, updated every 12 hours.": "Links de phishing encontrados nos últimos dias, atualizados a cada 12 horas.",
  "Throwaway address services: checked against the sender only.": "Serviços de endereços descartáveis: só o remetente é verificado.",
+ "Phishing": "Phishing",
+ "Throwaway addresses": "Endereços descartáveis",
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "Nomes de host de phishing de várias fontes (PhishTank, OpenPhish, CERT Polska...). Uma plataforma compartilhada nunca é listada inteira.",
  "Domains used for phishing, malware and scams, from common threat feeds.": "Domínios usados para phishing, malware e golpes, de fontes de ameaças comuns.",
  "Free, under the terms of its sources": "Gratuita, conforme os termos de suas fontes",

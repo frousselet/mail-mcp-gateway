@@ -372,7 +372,9 @@ written as Roundcube writes it, `# rule:[Name]`, so both read the same names.
 
 The **Blocklists** part of a mailbox's Filters page checks each new message of
 the inbox against community lists of fraudulent domains, much as a DNS filter
-does for web pages. Each list is turned on per mailbox:
+does for web pages. Each list is turned on per mailbox. The page shows them by
+category (Phishing, Throwaway addresses); a category only groups the lists, and
+a message caught does the same whatever its list:
 
 | List | What it holds | Checked against | Licence |
 | ---- | ------------- | --------------- | ------- |

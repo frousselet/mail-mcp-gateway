@@ -73,7 +73,15 @@ class Source:
     kind: str = "domains"  # "domains": a domain a line; "links": a link a line
     phishing: bool = True  # a hit gives the message $Phishing
     links: bool = True  # checked against the links too, not only the sender
+    category: str = "phishing"  # a key of CATEGORIES, for the Filters page
 
+
+# The groups the Filters page shows the lists in, in this order. A category
+# only groups the lists on the page: a hit does the same whatever its list.
+CATEGORIES: dict[str, str] = {
+    "phishing": N_("Phishing"),
+    "disposable": N_("Throwaway addresses"),
+}
 
 SOURCES: tuple[Source, ...] = (
     Source(
@@ -122,6 +130,7 @@ SOURCES: tuple[Source, ...] = (
         N_("Throwaway address services: checked against the sender only."),
         phishing=False,
         links=False,
+        category="disposable",
     ),
 )
 BY_KEY = {source.key: source for source in SOURCES}

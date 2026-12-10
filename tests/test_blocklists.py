@@ -511,3 +511,9 @@ async def test_a_scan_reads_the_whole_inbox_newest_first(guarded, imap_server, m
     scan = await _scanned(watcher, guarded.account)
     assert scan.total == scan.done == len(inbox.messages)
     assert [found["uid"] for found in scan.found] == [last, first]
+
+
+def test_every_list_has_a_category_and_the_categories_follow_each_other():
+    assert {source.category for source in bl.SOURCES} == set(bl.CATEGORIES)
+    order = [source.category for source in bl.SOURCES]
+    assert order == sorted(order, key=list(bl.CATEGORIES).index)

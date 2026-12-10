@@ -1224,6 +1224,8 @@
  "Free for non-commercial use": "非商業用途免費",
  "Phishing links found in the last days, updated every 12 hours.": "最近幾天發現的釣魚連結，每 12 小時更新一次。",
  "Throwaway address services: checked against the sender only.": "一次性信箱位址服務：只檢查寄件人。",
+ "Phishing": "網路釣魚",
+ "Throwaway addresses": "一次性信箱位址",
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "來自多個來源（PhishTank、OpenPhish、CERT Polska 等）的釣魚主機名稱。共用平台從不整體列入。",
  "Domains used for phishing, malware and scams, from common threat feeds.": "用於網路釣魚、惡意軟體和詐騙的網域，來自常見的威脅情報來源。",
  "Free, under the terms of its sources": "免費，須遵守其來源的條款",

@@ -1407,6 +1407,8 @@
  "Free for non-commercial use": "Digoust evit an implij nann-kenwerzhel",
  "Phishing links found in the last days, updated every 12 hours.": "Liammoù phishing kavet en devezhioù diwezhañ, hizivaet bep 12 eurvezh.",
  "Throwaway address services: checked against the sender only.": "Servijoù chomlec'hioù da daoler: ar c'haser hepken a vez gwiriet.",
+ "Phishing": "Phishing",
+ "Throwaway addresses": "Chomlec'hioù da daoler",
  "Phishing host names from several sources (PhishTank, OpenPhish, CERT Polska...). A shared platform is never listed whole.": "Anvioù ostiz phishing eus meur a vammenn (PhishTank, OpenPhish, CERT Polska...). Ur savenn rannet n'eo morse renablet en he fezh.",
  "Domains used for phishing, malware and scams, from common threat feeds.": "Domanioù implijet evit ar phishing, ar meziantoù droukyoulek hag an tromplerezhioù, eus lanvoù gourdrouz boutin.",
  "Free, under the terms of its sources": "Digoust, hervez divizoù he mammennoù",
