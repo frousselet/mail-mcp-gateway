@@ -32,6 +32,9 @@ dependencies = [
     # Shares on a file server (SMB 2 and 3, signed and encrypted): pure
     # Python, MIT, with pyspnego (MIT) for the NTLM sign-in.
     "smbprotocol>=1.17.0",
+    # The index of the files of the shares, on disk and encrypted page by
+    # page: SQLCipher 4 (BSD) with its OpenSSL (Apache 2.0), in an MIT binding.
+    "sqlcipher3-binary>=0.6.0",
 ]
 
 [project.optional-dependencies]
