@@ -16,7 +16,7 @@ from mcp.types import (
     InputRequiredResult,
 )
 
-from mail_mcp import server
+from mail_mcp import server, toolsets
 from mail_mcp.accounts import AccountSet, MailAccount
 from mail_mcp.caldav_client import CalDavClient
 from mail_mcp.calendars import CalendarAccount, CalendarSet
@@ -287,3 +287,10 @@ async def test_the_user_is_asked_before_an_update(tools, caldav_server):
     )
     assert "Updated **Revue**" in await tools.update_event(uid=uid, start="2026-09-25T10:00")
     assert any(b"20260925" in ics for ics in _stored(caldav_server))
+
+
+def test_the_instructions_say_it_where_the_connector_holds_calendars():
+    calendars = server._instructions(frozenset({toolsets.CALENDARS}))
+    assert "An event with attendees is a message too" in calendars
+    mail = server._instructions(frozenset({toolsets.MAIL}))
+    assert "An event with attendees" not in mail

@@ -250,6 +250,62 @@ def valid_domain(domain: str) -> bool:
     return bool(_HOSTNAME_RE.match(domain or ""))
 
 
+# ---------------------------------------------------------------------------
+# File servers (SMB)
+# ---------------------------------------------------------------------------
+
+SMB_HOSTS_ENV = "MAIL_SMB_HOSTS"
+
+
+def smb_hosts() -> list[str]:
+    """The file servers users may attach shares from, as the administrator
+    listed them in ``MAIL_SMB_HOSTS`` (names or addresses, commas or spaces
+    between them). Empty: no share at all.
+
+    A file server sits on the local network, where the rule above forbids
+    everything, and SMB has no business on the Internet (Microsoft advises
+    blocking its port at the edge). So shares do not follow that rule: the
+    administrator names each server, and the gateway connects to those alone,
+    whatever their addresses, and to nothing else over SMB.
+    """
+    found: list[str] = []
+    for item in re.split(r"[\s,]+", os.environ.get(SMB_HOSTS_ENV, "")):
+        name = item.strip().strip("[]").rstrip(".").lower()
+        if name and name not in found:
+            found.append(name)
+    return found
+
+
+def smb_addresses(host: str, port: int) -> list[str]:
+    """Where a share on ``host`` is opened: the addresses of one lookup, IPv4
+    first. The connection goes to one of these, never to the name again, nor
+    to another server a referral names (:mod:`mail_mcp.smb_client`).
+
+    Raises :class:`TargetError` for a server the administrator did not list,
+    and ``OSError`` if the name does not resolve. Blocking: call it from a
+    worker thread.
+    """
+    name = host.strip().strip("[]").rstrip(".").lower()
+    if not name or name not in smb_hosts():
+        listed = ", ".join(smb_hosts()) or "none"
+        raise TargetError(
+            f"{host or '(no server)'} is not one of the file servers this gateway may "
+            f"open (its operator lists them in {SMB_HOSTS_ENV}: {listed})."
+        )
+    try:
+        infos = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
+    except UnicodeError as e:
+        raise OSError(f"{host} is not a valid host name") from e
+    addresses: list[str] = []
+    for info in infos:
+        address = str(info[4][0])
+        if address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise OSError(f"{host} has no address")
+    return sorted(addresses, key=lambda a: ":" in a)  # IPv4 first, order kept
+
+
 def _refusal(host: str, address: str) -> str:
     return (
         f"{host} points to a local or private address ({address}). This gateway "

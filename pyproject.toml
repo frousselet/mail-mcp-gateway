@@ -29,6 +29,9 @@ dependencies = [
     # DLP: the check digits of IBAN, card and French social security numbers
     # (pure Python, LGPL 2.1 or later).
     "python-stdnum>=2.2,<3",
+    # Shares on a file server (SMB 2 and 3, signed and encrypted): pure
+    # Python, MIT, with pyspnego (MIT) for the NTLM sign-in.
+    "smbprotocol>=1.17.0",
 ]
 
 [project.optional-dependencies]

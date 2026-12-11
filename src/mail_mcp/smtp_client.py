@@ -11,6 +11,7 @@ import asyncio
 import logging
 import smtplib
 import ssl
+import time
 from typing import Any
 
 from mail_mcp import netguard
@@ -233,3 +234,41 @@ async def check(account: MailAccount) -> dict[str, Any]:
         return {"ok": True, "host": f"{account.smtp_host}:{account.smtp_port}"}
 
     return await asyncio.to_thread(_probe)
+
+
+# The SIZE each server named, by host and port, for an hour: (bytes, when).
+_LARGEST: dict[tuple[str, int], tuple[int, float]] = {}
+LARGEST_SECONDS = 3600
+
+
+async def largest_for(account: MailAccount) -> int:
+    """The largest message ``account``'s SMTP server takes, from the SIZE of
+    its EHLO answer (RFC 1870), without signing in; 0 when it names none or
+    cannot be reached. Asked once an hour per server.
+
+    Files read from a share are checked against it before they are read whole:
+    a file the server would refuse anyway never fills the gateway's memory.
+    """
+    key = (account.smtp_host.lower(), account.smtp_port)
+    known = _LARGEST.get(key)
+    if known is not None and time.time() - known[1] < LARGEST_SECONDS:
+        return known[0]
+    context = ssl_context(account.verify_ssl)
+
+    def _ask() -> int:
+        server = _connect(account, context)
+        try:
+            return largest_message(server)
+        finally:
+            try:
+                server.quit()
+            except smtplib.SMTPException:
+                server.close()
+
+    try:
+        largest = await asyncio.to_thread(_ask)
+    except (OSError, smtplib.SMTPException, ssl.SSLError, SmtpError) as e:
+        logger.info("No SIZE from %s:%s: %s", account.smtp_host, account.smtp_port, e)
+        return 0
+    _LARGEST[key] = (largest, time.time())
+    return largest

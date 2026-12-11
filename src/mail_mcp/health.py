@@ -2,8 +2,9 @@
 
 Every few minutes (``MAIL_HEALTH_INTERVAL`` seconds, 600 by default; 0 turns
 it off) the gateway signs in to the servers of every attached mailbox (IMAP,
-and SMTP when the agent may send), calendar account (CalDAV) and address book
-(CardDAV), reads nothing, and signs out. A failure is tried once more after
+and SMTP when the agent may send), calendar account (CalDAV), address book
+(CardDAV) and file share (SMB), reads nothing (a share: its folder's list),
+and signs out. A failure is tried once more after
 ``CONFIRM`` seconds before it counts, so a blip does not raise the alarm.
 
 What it finds stays in memory. The home page shows a server that does not
@@ -36,6 +37,7 @@ KINDS = {
     "smtp": ("Outgoing mail", "send"),
     "caldav": ("Calendar", "calendar"),
     "carddav": ("Contacts", "book-user"),
+    "smb": ("Share", "hard-drive"),
 }
 
 
