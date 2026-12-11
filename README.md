@@ -93,6 +93,21 @@ Before anything goes out, four checks, in this order:
 A refusal sends nothing and says what to change; `dry_run=true` goes through
 the same checks, so a preview never promises a message that would be refused.
 
+After the checks, where the client shows forms (MCP elicitation, protocol
+2026-07-28, as in Claude chats), the gateway asks the user itself: a form
+with the sender, the recipients (Bcc included), the subject, the number of
+attachments and the text. The message goes out only on *accept*; a decline
+or no answer sends nothing. The answer covers that message only: the request
+state carries a digest of it, so a call with other recipients or another text
+asks again. `send_message`, `reply_message`, `forward_message`, `send_draft`
+and `unsubscribe` (by mail) ask; clients without forms (older protocol,
+scheduled runs) get the checks above alone.
+
+When a mail or calendar server refuses a password and the client
+shows links, the call returns a link to the mailbox's or calendar's page in
+the gateway, where the user types the password again; the password never goes
+through the conversation. A second refusal returns the error itself.
+
 ### Sending as another address
 
 The address you sign in with is not always the address you write from. An

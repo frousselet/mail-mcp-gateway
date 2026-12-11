@@ -27,12 +27,16 @@ class SmtpError(RuntimeError):
 
     ``answer`` is set only when the server refused the login: it is the reply
     it gave, which the connection test may show in the browser.
+    ``account_id`` names the mailbox whose password was refused, when one was.
     """
 
-    def __init__(self, message: str, *, detail: str = "", answer: str = ""):
+    def __init__(
+        self, message: str, *, detail: str = "", answer: str = "", account_id: str = ""
+    ):
         self.message = message
         self.detail = detail
         self.answer = answer
+        self.account_id = account_id
         super().__init__(f"{message} {detail}".strip())
 
 
@@ -133,6 +137,7 @@ async def send(
                 tr("SMTP login rejected for {address}.", address=account.address),
                 detail=f"{e.smtp_code} {_text(e.smtp_error)} Many providers "
                 "require an app password for SMTP.",
+                account_id=account.account_id,
             ) from e
         except smtplib.SMTPException as e:
             server.close()
@@ -216,6 +221,7 @@ async def check(account: MailAccount) -> dict[str, Any]:
                 tr("SMTP login rejected for {address}.", address=account.address),
                 detail=f"{e.smtp_code} {_text(e.smtp_error)}",
                 answer=f"{e.smtp_code} {_text(e.smtp_error)}",
+                account_id=account.account_id,
             ) from e
         except smtplib.SMTPException as e:
             raise SmtpError(tr("SMTP authentication failed."), detail=str(e)) from e

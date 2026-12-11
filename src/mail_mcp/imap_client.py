@@ -215,12 +215,16 @@ class ImapError(RuntimeError):
 
     ``answer`` is set only when the server refused the login: it is the line
     it answered, which the connection test may show in the browser.
+    ``account_id`` then names the mailbox whose password was refused.
     """
 
-    def __init__(self, message: str, *, detail: str = "", answer: str = ""):
+    def __init__(
+        self, message: str, *, detail: str = "", answer: str = "", account_id: str = ""
+    ):
         self.message = message
         self.detail = detail
         self.answer = answer
+        self.account_id = account_id
         super().__init__(f"{message} {detail}".strip())
 
 
@@ -339,6 +343,7 @@ class ImapClient:
                 detail=_readable(e)
                 + " Check the password (many providers require an app password).",
                 answer=_readable(e),
+                account_id=account.account_id,
             ) from e
 
     async def _ensure_conn(self) -> imaplib.IMAP4:
