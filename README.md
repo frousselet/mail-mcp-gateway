@@ -5,7 +5,7 @@ any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
 sort and send mail, leave mailing lists, read and write calendars and tasks, find
 people and sort arriving mail with the server's own filters or with rules the
-gateway runs itself, through **50 tools**.
+gateway runs itself, through **52 tools**.
 
 It is built to be run once and shared:
 
@@ -166,6 +166,28 @@ the user before anything is sent, moved or deleted.
 | `unread` | `account`, `folder`                         | One line per unread message, questions and deadlines first |
 | `today`  | none                                        | Events, mail to answer and tasks due today             |
 | `reply`  | `uid` (required), `folder`, `account`, `intent` | Writes a reply and shows it with `dry_run` first   |
+
+### Tools per connector
+
+A connector shows the tools, prompts, resources and instructions of what it
+holds, and nothing else: a connector with a mailbox alone shows the 30 mail
+tools, one with a calendar account alone the 16 calendar and task tools.
+
+| The connector holds                 | Shown                                             |
+| ----------------------------------- | ------------------------------------------------- |
+| anything, or nothing yet            | `list_accounts`                                   |
+| a mailbox                           | the 29 mail tools, the `triage`, `unread` and `reply` prompts, the folders |
+| a mailbox with filters (Sieve)      | `list_filters`, `get_filter`, `set_filter`, `delete_filter` |
+| a calendar account                  | the 10 event tools and the 6 task tools           |
+| an address book                     | `search_contacts`, `get_contact`                  |
+| a mailbox or a calendar account     | the `today` prompt                                |
+
+A call to a tool the connector does not show answers `Unknown tool`, with what
+the connector lacks. When an account is added or removed, the gateway sends
+`notifications/tools/list_changed` (and the same for prompts and resources) to
+the clients listening on `subscriptions/listen` (MCP 2026-07-28). Claude may
+keep the list it read when the conversation started: a new conversation, or
+the connector reconnected in Claude's settings, shows the change.
 
 ### Calendars (CalDAV)
 
