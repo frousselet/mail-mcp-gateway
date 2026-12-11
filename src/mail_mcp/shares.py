@@ -1,0 +1,186 @@
+"""File shares (SMB): the shares of a file server an agent may read.
+
+A *share account* is one sign-in on one share of an SMB server: the server,
+the share, a folder inside it the agent stays in, a username and a password.
+Like mailboxes, calendars and address books, it belongs to a connection, so
+the agent of one connector reaches the files of that connector's owner.
+
+The gateway is the client here: it signs in to a share that a Samba server, a
+NAS, a Mac or a Windows machine serves, never serves files itself. It only
+connects to the servers the administrator listed (``MAIL_SMB_HOSTS``, see
+:func:`mail_mcp.netguard.smb_addresses`): SMB belongs on a local network,
+never on the Internet.
+
+Paths: the agent names a file by its path inside the share's folder, with
+``/`` between folders (``Invoices/2026/march.pdf``). :func:`clean_path` turns
+that into the folder names, and refuses what would leave the folder (``..``),
+name a stream of a file (``name:stream``) or hold a character SMB forbids. The
+folder is a boundary the gateway keeps, not the server: a link inside the
+share that the server follows can lead elsewhere in the share. For a hard
+boundary, give the gateway an account that can only open what it should.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from mail_mcp.i18n import tr
+
+DEFAULT_PORT = 445
+
+# What a share name may not hold (Microsoft's rules for share names).
+_SHARE_FORBIDDEN = re.compile(r'[\\/:*?"<>|+\[\];,=\x00-\x1f]')
+# What a file or folder name may not hold over SMB: the Windows set, ":" too
+# (it names a stream of a file), and control characters.
+_NAME_FORBIDDEN = re.compile(r'[\\:*?"<>|\x00-\x1f]')
+
+
+class ShareConfigError(ValueError):
+    """Raised when a share account is incomplete or inconsistent."""
+
+
+class SharePathError(ValueError):
+    """Raised when a path names something outside the share's folder."""
+
+
+def clean_path(path: str | None) -> list[str]:
+    """The folder names of ``path``, inside the share's folder.
+
+    ``/`` and ``\\`` both separate names; a leading one, ``.`` and empty names
+    are dropped, so ``/a//b/./c`` is ``["a", "b", "c"]``. ``..`` is refused:
+    the agent never names anything above the folder it was given.
+    """
+    names: list[str] = []
+    for name in re.split(r"[\\/]+", (path or "").strip()):
+        if name in ("", "."):
+            continue
+        if name == "..":
+            raise SharePathError(
+                f"{path!r} goes up out of the share's folder ('..'): name files from "
+                "the folder down, as list_files shows them."
+            )
+        if _NAME_FORBIDDEN.search(name):
+            raise SharePathError(
+                f"{name!r} holds a character SMB does not allow in a name "
+                '(\\ : * ? " < > | or a control character).'
+            )
+        names.append(name)
+    return names
+
+
+def join(names: list[str]) -> str:
+    """The path the agent sees: names joined with ``/``."""
+    return "/".join(names)
+
+
+@dataclass
+class ShareAccount:
+    """Everything needed to open one share."""
+
+    host: str  # the file server, as the administrator listed it
+    share: str
+    folder: str = ""  # inside the share, "/" between names; empty: the whole share
+    username: str = ""
+    secret: str = ""
+    port: int = DEFAULT_PORT
+    # The agent may read; with read_only off, it may also save files there.
+    read_only: bool = True
+
+    account_id: str = ""
+    label: str = ""
+    timeout: float = 30.0
+    created_at: int = 0
+
+    def __post_init__(self) -> None:
+        self.host = self.host.strip().rstrip(".").lower()
+        self.share = self.share.strip().strip("\\/")
+        self.username = self.username.strip()
+        try:
+            self.folder = join(clean_path(self.folder))
+        except SharePathError:
+            self.folder = self.folder.strip()  # validate() says why
+        self.label = self.label.strip() or self.address
+        self.port = int(self.port or DEFAULT_PORT)
+
+    @property
+    def address(self) -> str:
+        """The share as a file manager writes it: ``smb://host/share/folder``."""
+        tail = f"/{self.folder}" if self.folder else ""
+        return f"smb://{self.host}/{self.share}{tail}"
+
+    def folder_names(self) -> list[str]:
+        return clean_path(self.folder)
+
+    def validate(self) -> None:
+        """Raise :class:`ShareConfigError` if the account cannot be used."""
+        if not self.host:
+            raise ShareConfigError(tr("A server is required."))
+        if not self.share:
+            raise ShareConfigError(tr("A share name is required."))
+        if _SHARE_FORBIDDEN.search(self.share) or len(self.share) > 80:
+            raise ShareConfigError(
+                tr("{share} is not a share name.", share=repr(self.share))
+            )
+        try:
+            clean_path(self.folder)
+        except SharePathError as e:
+            raise ShareConfigError(str(e)) from e
+        if not self.username:
+            raise ShareConfigError(tr("A username is required."))
+        if not self.secret:
+            raise ShareConfigError(tr("A password is required."))
+        if not 0 < self.port < 65536:
+            raise ShareConfigError(tr("{name} port must be between 1 and 65535.", name="SMB"))
+
+    def matches(self, selector: str) -> bool:
+        wanted = selector.strip().lower()
+        return wanted in {
+            self.account_id.lower(), self.label.lower(), self.address.lower(),
+            self.share.lower(),
+        } - {""}
+
+    # --- serialisation (secrets handled by the store) ---
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in self.__dict__.items()
+            if not key.startswith("_") and key != "secret"
+        }
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any], secret: str = "") -> ShareAccount:
+        known = set(cls.__dataclass_fields__)
+        kwargs = {k: v for k, v in record.items() if k in known}
+        kwargs["secret"] = secret
+        return cls(**kwargs)
+
+
+@dataclass
+class ShareSet:
+    """The shares served by one connection; the first one is the default."""
+
+    accounts: list[ShareAccount] = field(default_factory=list)
+
+    def __len__(self) -> int:
+        return len(self.accounts)
+
+    def __iter__(self):
+        return iter(self.accounts)
+
+    def resolve(self, selector: str | None = None) -> ShareAccount:
+        """The share ``selector`` names (label, address, share name or id), or
+        the first one."""
+        if not self.accounts:
+            raise ShareConfigError(
+                "This connection has no file share yet. Add one in the web UI first."
+            )
+        if not selector:
+            return self.accounts[0]
+        for account in self.accounts:
+            if account.matches(selector):
+                return account
+        known = ", ".join(a.label for a in self.accounts)
+        raise ShareConfigError(f"No share matches {selector!r}. Available: {known}.")

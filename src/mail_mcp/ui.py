@@ -388,20 +388,20 @@ def _crumbs(trail: list[tuple[str, str]], here: str) -> str:
 
 _CURRENT = ' aria-current="page"'
 # What a connector holds, by kind: its icon, and where it opens.
-_KIND_ICONS = {"mail": "mail", "calendar": "calendar", "contacts": "book-user"}
+_KIND_ICONS = {"mail": "mail", "calendar": "calendar", "contacts": "book-user",
+               "share": "hard-drive"}
+# Where each kind opens, and the name of its id in the address.
+_KIND_PAGES = {"mail": ("/mailboxes", "account_id"), "calendar": ("/calendars", "calendar_id"),
+               "contacts": ("/contacts", "contacts_id"), "share": ("/shares", "share_id")}
 
 
 def _object_href(kind: str, connection_id: str, object_id: str, page: str = "") -> str:
     """Where one thing a connector holds opens: its summary, or its setup for
-    an address book, which has nothing else to show. ``page`` picks a tab."""
-    if kind == "mail":
-        base, key = "/mailboxes", "account_id"
-    elif kind == "calendar":
-        base, key = "/calendars", "calendar_id"
-    else:
-        base, key = "/contacts", "contacts_id"
+    an address book or a share, which have nothing else to show. ``page``
+    picks a tab."""
+    base, key = _KIND_PAGES[kind]
     if not page:
-        page = "edit" if kind == "contacts" else "stats"
+        page = "edit" if kind in ("contacts", "share") else "stats"
     return f"{base}/{page}?{urlencode({'connection_id': connection_id, key: object_id})}"
 
 
@@ -474,7 +474,7 @@ def _object_tabs(kind: str, connection_id: str, object_id: str) -> list[tuple[st
     def tab(key: str, label: str, page: str) -> tuple[str, str, str]:
         return key, label, _object_href(kind, connection_id, object_id, page)
 
-    tabs = [] if kind == "contacts" else [tab("summary", tr("Summary"), "stats")]
+    tabs = [] if kind in ("contacts", "share") else [tab("summary", tr("Summary"), "stats")]
     if kind == "mail":
         tabs.append(tab("filters", tr("Filters"), "filters"))
     tabs += [tab("setup", tr("Setup"), "edit"), tab("calls", tr("Calls"), "calls")]
@@ -496,9 +496,8 @@ def _object_menu(kind: str, connection_id: str, object_id: str) -> str:
     """The rest of what can be done with one thing a connector holds: make it
     the default when there is a choice, take it off the connector."""
     default = _held_default(object_id)
-    key = {"mail": "account_id", "calendar": "calendar_id", "contacts": "contacts_id"}[kind]
+    base, key = _KIND_PAGES[kind]
     ids = {"connection_id": connection_id, key: object_id}
-    base = {"mail": "/mailboxes", "calendar": "/calendars", "contacts": "/contacts"}[kind]
     items = ""
     if default is False:
         items += (
@@ -852,6 +851,20 @@ def _contacts_rows(connection: dict[str, Any]) -> str:
     return "".join(rows)
 
 
+def share_badge(read_only: bool) -> str:
+    """What the agent may do with a share, in words."""
+    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can save files"), "write")
+
+
+def _share_rows(connection: dict[str, Any]) -> str:
+    cid = connection["connection_id"]
+    return "".join(
+        _held_row("share", cid, share["account_id"], share["label"], share_badge(share["read_only"]),
+                  [_server_chip("server", share["host"], share["address"])])
+        for share in connection.get("shares", [])
+    )
+
+
 def _connector_pane(connection: dict[str, Any]) -> str:
     """One connector: what it holds, whether its agent uses it, and what can
     be done with it."""
@@ -865,7 +878,11 @@ def _connector_pane(connection: dict[str, Any]) -> str:
         (f"/connections/{connection_id}/contacts", "book-user", tr("Add an address book"),
          tr("Address book")),
     )
-    rows = _mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
+    if connection.get("smb_hosts"):  # the administrator opened file servers to shares
+        adds += ((f"/connections/{connection_id}/shares", "hard-drive", tr("Add a share"),
+                  tr("Share")),)
+    rows = (_mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
+            + _share_rows(connection))
     if rows:
         add_menu = _pop(
             f'{icon("plus")}{tr("Add")}{icon("chevron-down")}', "btn small secondary",
@@ -1058,6 +1075,7 @@ def connector_health(connection: dict[str, Any]) -> tuple[str, str, str]:
     activity = connection.get("activity") or {}
     attached = (
         connection.get("accounts") or connection.get("calendars") or connection.get("contacts")
+        or connection.get("shares")
     )
     if not attached:
         return (tr("Not finished"), "attn",
@@ -1172,6 +1190,7 @@ SERVICE_KINDS = {
     "smtp": (N_("Outgoing mail"), "send"),
     "caldav": (N_("Calendar"), "calendar"),
     "carddav": (N_("Contacts"), "book-user"),
+    "smb": (N_("Share"), "hard-drive"),
 }
 
 
@@ -1839,6 +1858,7 @@ def credentials_page(
     )
     attached = (
         connection.get("accounts") or connection.get("calendars") or connection.get("contacts")
+        or connection.get("shares")
     )
     if fresh:
         head = f"""{_stepper(3)}
@@ -2553,6 +2573,102 @@ def contacts_form_page(
     the stored one.
     """
     return _dav_form(connection, error, values, editing=editing, kind="contacts")
+
+
+def share_form_page(
+    connection: dict[str, Any],
+    error: str = "",
+    values: dict[str, Any] | None = None,
+    *,
+    editing: str = "",
+) -> str:
+    """Attach a share of a file server, or change one (``editing`` is its id).
+
+    The servers are those the administrator listed (``smb_hosts``): a choice,
+    not a free field. Everything typed survives a failed attempt but the
+    password, and when editing an empty password field keeps the stored one.
+    """
+    title = tr("Edit a share") if editing else tr("Add a share")
+    cid = connection["connection_id"]
+    hosts = list(connection.get("smb_hosts") or [])
+    chosen = str((values or {}).get("host") or (hosts[0] if hosts else ""))
+    if chosen and chosen not in hosts:
+        hosts.append(chosen)  # a server no longer listed: shown, refused on saving
+    ids = f'<input type="hidden" id="connection_id" name="connection_id" value="{esc(cid)}">'
+    if editing:
+        action = "/shares/update"
+        ids += f'<input type="hidden" id="share_id" name="share_id" value="{esc(editing)}">'
+        secret_hint = f'<span class="hint">{tr("Leave empty to keep the current one.")}</span>'
+        secret_required = ""
+        submit = tr("Save changes")
+        lost_password = ""
+    else:
+        action = f"/connections/{cid}/shares"
+        secret_hint = ""
+        secret_required = " required"
+        submit = tr("Add share")
+        lost_password = (
+            _notice(tr("Your password was not kept, so type it again. Everything else is "
+                    "as you left it."), "info")
+            if error and values else ""
+        )
+    server = f"""
+    <label class="field" for="host">{_named(tr("Server"))}<select id="host" name="host" required>
+      {_option_list([(h, h) for h in hosts], chosen)}</select></label>
+    <label class="field" for="share">{_named(tr("Name"))}<input id="share" name="share" required
+      autocomplete="off" value="{_value(values, 'share')}"></label>
+    <label class="field" for="folder">{_named(tr("Folder"))}<input id="folder" name="folder"
+      autocomplete="off" placeholder="/" value="{_value(values, 'folder')}"></label>"""
+    account = f"""
+    <label class="field" for="username">{_named(tr("Username"))}<input id="username" name="username"
+      required autocomplete="off" value="{_value(values, 'username')}"></label>
+    <label class="field" for="secret" id="secret_label">{_named(tr("Password"))}{secret_hint}<input id="secret" name="secret"
+      type="password"{secret_required} autocomplete="off"></label>
+    <p id="probe" class="status" role="status" aria-live="polite"></p>"""
+    rights = _switch(
+        "read_only", tr("Read only"),
+        tr("The agent finds and reads files, and never saves one."),
+        checked=_checked(values, "read_only", default=True),
+    )
+    tiles = [
+        _tile(server, title=tr("Share"), name="hard-drive", span="span-6", ident="f-server"),
+        _tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account"),
+        _tile(rights, title=tr("Rights"), name="shield", span="span-12", ident="f-access"),
+    ]
+    sections = [("f-server", tr("Share")), ("f-account", tr("Account")),
+                ("f-access", tr("Rights"))]
+    cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
+              if editing else "")
+    actions = (
+        f'<button type="submit" data-busy="{tr("Checking and saving")}">{submit}</button>'
+        f'<button type="button" class="secondary" data-action="test-share">{icon("zap")}'
+        f'{tr("Test connection")}</button>{cancel}'
+    )
+    if editing:
+        label = str((values or {}).get("label") or title)
+        head = _object_head(
+            cid, connection["label"], label,
+            chips=share_badge(bool(_checked(values, "read_only"))),
+            tabs=_object_tabs("share", cid, editing), current="setup",
+            aside=_object_menu("share", cid, editing),
+        )
+        inside = _section_form(sections, "".join(tiles), actions)
+        layout = "tiles-form section-form"
+    else:
+        head = _object_head(cid, connection["label"], title)
+        inside = f'<div class="bento">{"".join(tiles)}</div>{_form_side([], actions)}'
+        layout = "tiles-form side-form"
+    body = f"""
+{head}
+{_notice(error, "error")}{lost_password}
+<form method="post" action="{esc(action)}" class="{layout}"{" data-sections" if editing else ""}>
+  {ids}
+  {inside}
+</form>
+"""
+    return page(_workspace(body, editing or cid), title=title, email=connection.get("email", ""),
+                wide=True, current="connectors")
+
 
 
 # ---------------------------------------------------------------------------
