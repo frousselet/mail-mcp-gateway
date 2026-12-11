@@ -236,21 +236,27 @@ def tool_usage_chart(
     sub: str = "",
     notes: Sequence[str] | None = None,
     marks: Sequence[str] | None = None,
+    shown: Sequence[str] | None = None,
 ) -> str:
     """A ranking (tools, senders, domains...): the name and its count on one
     line, a bar under them. One series, so no legend. ``notes`` adds a short
     word after each count, a size for instance; ``marks`` puts markup before
-    each name (a face, an icon), already escaped.
+    each name (a face, an icon), already escaped; ``shown`` writes each value
+    in place of its count (a size in bytes, for instance).
     """
     if not counts:
         return ""
     top = max(count for _, count in counts)
+
+    def said(index: int, count: int) -> str:
+        return shown[index] if shown else _count(count, unit)
+
     rows = "".join(
         f'<li class="rank{" with-mark" if marks else ""}"'
-        f' title="{_esc(name)}: {_esc(_count(count, unit))}">'
+        f' title="{_esc(name)}: {_esc(said(index, count))}">'
         + (f'<span class="rank-mark">{marks[index]}</span>' if marks else "")
         + f'<span class="rank-label">{_esc(name)}</span>'
-        f'<span class="rank-value">{num(count)}'
+        f'<span class="rank-value">{_esc(shown[index]) if shown else num(count)}'
         + (f'<span class="rank-note">{_esc(notes[index])}</span>' if notes else "")
         + "</span>"
         f'<span class="rank-track" aria-hidden="true">'
@@ -458,7 +464,9 @@ def week_heatmap(
 YEAR_WEEKS = 53  # columns of the year grid: this week and the 52 before
 
 
-def year_heatmap(days: dict[int, int], today: date, *, title: str) -> str:
+def year_heatmap(
+    days: dict[int, int], today: date, *, title: str, unit: str = "messages"
+) -> str:
     """A year day by day, a week a column and a day a cell, as on GitHub.
 
     ``days`` holds a count by ``date.toordinal()``. The grid ends on today and
@@ -502,7 +510,7 @@ def year_heatmap(days: dict[int, int], today: date, *, title: str) -> str:
             day = date.fromordinal(ordinal)
             value = counts[ordinal - first]
             said = tr("{day}: {count}", day=full_date(day.day, day.month, day.year, weekday),
-                      count=_count(value, "messages"))
+                      count=_count(value, unit))
             cells.append(
                 f'<td title="{_esc(said)}"><span class="h{level(value)}"></span>'
                 f'<span class="sr-only">{_esc(said)}</span></td>'
@@ -512,7 +520,11 @@ def year_heatmap(days: dict[int, int], today: date, *, title: str) -> str:
             label = f'<span class="sr-only">{label}</span>'
         rows.append(f'<tr><th scope="row">{label}</th>{"".join(cells)}</tr>')
     shades = "".join(f'<span class="h{n}"></span>' for n in range(1, 6))
-    sub = trn("{count} message in the last year", "{count} messages in the last year", total)
+    sub = (
+        trn("{count} file in the last year", "{count} files in the last year", total)
+        if unit == "files"
+        else trn("{count} message in the last year", "{count} messages in the last year", total)
+    )
     return f"""
 <figure class="chart year-chart">
   {_caption(title, sub)}

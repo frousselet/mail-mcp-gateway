@@ -1182,7 +1182,10 @@ in its web UI) from the published image,
 every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`), and
 every Monday from a freshly pulled base image, so system security fixes arrive
 even without a commit; the Python packages stay those of `uv.lock`. Update
-with `docker compose pull && docker compose up -d`. To run your own changes
+with `docker compose pull && docker compose up -d`: the models, Tesseract and
+the Python packages sit in layers that stay the same, byte for byte, from one
+build to the next, so a new version of the code alone downloads about 3 MB of
+the 1.5 GB; `docker image prune` then removes the older images. To run your own changes
 instead, build from a checkout with the development compose file, which keeps
 its data volume and its key (`./secrets-dev`) apart:
 

@@ -1642,5 +1642,27 @@
  "One-time codes, sign-in links, card numbers, IBAN": "Kodoù unpraz, liammoù kennaskañ, kartennoù, IBAN",
  "Deactivate": "Diweredekaat",
  "Masking on.": "Kuzhat gweredekaet.",
- "Masking off.": "Kuzhat diweredekaet."
+ "Masking off.": "Kuzhat diweredekaet.",
+ "{count} file in the last year": {
+  "one": "{count} restr er bloaz diwezhañ",
+  "two": "{count} restr er bloaz diwezhañ",
+  "few": "{count} restr er bloaz diwezhañ",
+  "other": "{count} restr er bloaz diwezhañ"
+ },
+ "{count} share": {
+  "one": "{count} rannadenn",
+  "two": "{count} rannadenn",
+  "few": "{count} rannadenn",
+  "other": "{count} rannadenn"
+ },
+ "Saved the file {path}": "Enrollet en deus ar restr {path}",
+ "Replaced the file {path}": "Erlec'hiet en deus ar restr {path}",
+ "Moved {path} to {to}": "Dilec'hiet en deus {path} da {to}",
+ "Deleted {path}": "Dilamet en deus {path}",
+ "Saved an attachment in {folder}": "Enrollet en deus ur restr stag e {folder}",
+ "File count": "Niveradur ar restroù",
+ "Reading your shares.": "O lenn ho rannadennoù.",
+ "Age": "Oad",
+ "Types": "Rizhoù",
+ "Largest files": "Restroù brasañ"
 }

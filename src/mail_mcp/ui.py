@@ -1163,6 +1163,10 @@ def _tool_icon(tool: str) -> str:
     t = tool or ""
     checks = (
         (("find_free_time",), "calendar-clock"),
+        (("save_attachment",), "paperclip"),
+        (("delete_file",), "trash-2"),
+        (("put_file", "get_file", "list_files", "find_files", "move_file", "make_folder"),
+         "file"),
         (("task",), "list-checks"),
         (("event", "calendar"), "calendar"),
         (("contact",), "book-user"),
@@ -1292,7 +1296,7 @@ def home_page(
     troubled = [item for item in healths if item[2] in ("attn", "bad")]
 
     tabs = ""
-    if figures and (figures["mailboxes"] or figures["calendars"]):
+    if figures and (figures["mailboxes"] or figures["calendars"] or figures.get("shares")):
         def tab(key: str, label: str, href: str, name: str) -> str:
             mark = ' aria-current="page"' if key == view else ""
             return f'<a href="{href}"{mark}>{icon(name)}{esc(label)}</a>'
@@ -1303,11 +1307,14 @@ def home_page(
             + (tab("mail", tr("Mail"), "/?view=mail", "mail") if figures["mailboxes"] else "")
             + (tab("calendars", tr("Calendars"), "/?view=calendars", "calendar")
                if figures["calendars"] else "")
+            + (tab("files", tr("Files"), "/?view=files", "folder") if figures.get("shares") else "")
             + "</nav>"
         )
     poll = (
         '<p class="status status-busy" role="status" data-poll="/stats/pending">'
-        f'{tr("Reading your mailboxes and calendars.")}</p>'
+        + (tr("Reading your shares.") if view == "files"
+           else tr("Reading your mailboxes and calendars."))
+        + "</p>"
         if figures and figures["pending"]
         else ""
     )
@@ -1317,6 +1324,9 @@ def home_page(
     if figures and view == "calendars" and figures["calendars"]:
         body = f"{poll}{_calendar_view(figures, now=now, tabs=tabs)}"
         return page(body, title=tr("Calendars"), wide=True, email=email, current="home")
+    if figures and view == "files" and figures.get("shares"):
+        body = f"{poll}{_files_view(figures, overview, now=now, tabs=tabs)}"
+        return page(body, title=tr("Files"), wide=True, email=email, current="home")
 
     # --- what does not work, and only that: a server that does not answer,
     # a connector left half made, sign-up open to anyone. When all is well
@@ -1423,7 +1433,7 @@ _CHANGE_KINDS = {
     "sent": N_("Sent messages"), "drafts": N_("Drafts"), "moved": N_("Moves"),
     "deleted": N_("Deletions"), "marked": N_("Flag changes"), "folders": N_("Folders"),
     "unsubscribed": N_("Unsubscriptions"), "events": N_("Calendar changes"),
-    "tasks": N_("Task changes"), "filters": N_("Filter changes"),
+    "tasks": N_("Task changes"), "filters": N_("Filter changes"), "files": N_("Files"),
 }
 
 
@@ -1569,6 +1579,18 @@ def _change_sentence(entry: Any) -> str:
         return tr("Deleted the server filter {name}", name=quoted("name"))
     if tool == "set_rules":
         return esc(tr("Changed the gateway rules"))
+    if tool == "put_file":
+        if args.get("replace"):
+            return tr("Replaced the file {path}", path=quoted("path"))
+        return tr("Saved the file {path}", path=quoted("path"))
+    if tool == "make_folder":
+        return tr("Created the folder {folder}", folder=quoted("path"))
+    if tool == "move_file":
+        return tr("Moved {path} to {to}", path=quoted("path"), to=quoted("to") or "/")
+    if tool == "delete_file":
+        return tr("Deleted {path}", path=quoted("path"))
+    if tool == "save_attachment":
+        return tr("Saved an attachment in {folder}", folder=quoted("path") or "/")
     return f"<code>{esc(tool)}</code>"
 
 
@@ -1824,6 +1846,124 @@ def _calendar_view(figures: dict[str, Any], *, now: float, tabs: str = "") -> st
         )
     sub = esc(trn("{count} calendar account", "{count} calendar accounts", figures["calendars"]))
     return f'{_view_head(tr("Calendars"), "calendar", sub, tabs)}{content}'
+
+
+def _files_view(figures: dict[str, Any], overview: Any, *, now: float, tabs: str = "") -> str:
+    """Every file share of the user, added up."""
+    stats = figures["files"]
+    failed = figures["shares_failed"]
+    sub = esc(trn("{count} share", "{count} shares", figures["shares"]))
+    head = _view_head(tr("Files"), "folder", sub, tabs)
+    if stats is None:
+        state = (
+            tr("Reading your shares.") if figures["shares_reading"] or not failed
+            else tr("Could not be read: {names}.", names=", ".join(failed))
+        )
+        return head + _empty("folder", state)
+    warning = (
+        _notice(tr("Could not be read: {names}.", names=", ".join(failed)), "warn")
+        if failed else ""
+    )
+    return (
+        f'{head}<dl class="figures" aria-label="{tr("Key figures")}">'
+        f"{share_figures(stats, now=now)}</dl>{warning}"
+        + share_panels(stats, now=now, tools=overview.tools if overview is not None else [])
+    )
+
+
+def share_figures(stats: Any, *, now: float) -> str:
+    """The key figures of one share or of several."""
+    folders = trn("{count} folder", "{count} folders", stats.folders)
+    if stats.unreadable:
+        folders += ", " + trn("{count} not read", "{count} not read", stats.unreadable)
+    total, free = stats.total_space, stats.free_space
+    space = ""
+    if total:
+        used = total - free
+        space = _kpi(
+            tr("Free"), _size(free), tr("of {size}", size=_size(total)),
+            extra=_pct_level(used, total, "warn" if free < total * 0.1 else ""),
+        )
+    return "".join([
+        _kpi(tr("Files"), _number(stats.files), folders, name="files"),
+        _kpi(tr("Size"), _size(stats.bytes), name="hard-drive"),
+        space,
+        _kpi(tr("Changes"), _number(stats.changed_since(now - 29 * 86400)),
+             tr("Last 30 days"), name="history"),
+    ])
+
+
+def _file_rows(items: list[Any], *, now: float, when: bool) -> str:
+    """Files in a list: the name, where it is, then its size or its date."""
+    rows = []
+    for item in items:
+        folder, _, name = item.path.rpartition("/")
+        where = f"{item.share}/{folder}" if folder else item.share
+        end = (
+            f'<span data-ts="{esc(item.modified)}" data-ts-part="relday-time">'
+            f"{esc(_utc(item.modified))}</span>"
+            if when else esc(_size(item.size))
+        )
+        rows.append(
+            f'<li title="{esc(item.share)}/{esc(item.path)}">'
+            f'<div class="row-main"><span class="row-title">{esc(name)}</span>'
+            f'<span class="row-sub">{esc(where)}</span></div>'
+            f'<div class="row-end">{end}</div></li>'
+        )
+    return f'<ul class="rows file-rows">{"".join(rows)}</ul>'
+
+
+def share_panels(stats: Any, *, now: float, tools: list[tuple[str, int]]) -> str:
+    """What one share or several hold: changes by day, age, kinds, folders,
+    the largest and latest files, and what the agents asked of them."""
+    import datetime as _dt
+
+    from mail_mcp import mailstats, toolsets
+
+    today = _dt.date.fromtimestamp(now)
+    heat = charts.year_heatmap(dict(stats.days), today, title=tr("Activity"), unit="files")
+    column, points = _month_points(sorted(stats.months.items()))
+    age = charts.column_chart(
+        points, title=tr("Age"), value_name="Files", unit="files", column=column,
+        label_every=1 if column == "Month" else None,
+    )
+    kinds = sorted(stats.kinds.items(), key=lambda item: (-item[1][0], -item[1][1], item[0]))
+    kind_icons = {tr(name): mark for name, mark in KIND_ICONS.items()}
+    by_kind = _ranked(
+        [(tr(kind), files) for kind, (files, _) in kinds], title=tr("Types"), unit="files",
+        empty=tr("No file"), notes=[_size(size) for _, (_, size) in kinds], icons=kind_icons,
+    )
+    heaviest = mailstats.top(stats.folder_bytes, 8)
+    folders = _ranked(
+        heaviest, title=tr("Folders"), unit="bytes", empty="",
+        shown=[_size(size) for _, size in heaviest],
+        notes=[trn("{count} file", "{count} files", stats.folder_files.get(name, 0))
+               for name, _ in heaviest],
+        icons={name: "folder" for name, _ in heaviest},
+    )
+    largest = (
+        f'<h3 class="panel-title">{tr("Largest files")}</h3>'
+        + _file_rows(stats.largest, now=now, when=False)
+        if stats.largest else ""
+    )
+    latest = (
+        f'<h3 class="panel-title">{tr("Changes")}</h3>'
+        + _file_rows(stats.latest, now=now, when=True)
+        if stats.latest else ""
+    )
+    file_tools = [(tool, count) for tool, count in tools
+                  if toolsets.TOOLS.get(tool) == toolsets.SHARES]
+    file_tools.sort(key=lambda item: (-item[1], item[0]))
+    calls = _ranked(
+        file_tools, title=tr("Tools"), unit="calls", empty="",
+        icons={tool: _tool_icon(tool) for tool, _ in file_tools},
+    ) if file_tools else ""
+    return _panels(
+        _panel(heat, wide=True), _panel(age, wide=True),
+        _panel(by_kind), _panel(folders),
+        _panel(largest), _panel(latest),
+        _panel(calls, wide=True),
+    )
 
 
 def _attached(connection: dict[str, Any]) -> str:
@@ -4296,6 +4436,7 @@ def _empty_chart(title: str, message: str, sub: str = "") -> str:
 def _ranked(
     items: list[tuple[str, int]], *, title: str, unit: str, empty: str, sub: str = "",
     notes: list[str] | None = None, faces: bool = False, icons: dict[str, str] | None = None,
+    shown: list[str] | None = None,
 ) -> str:
     """A ranking; ``faces`` puts each name's initials before it, ``icons`` an
     icon by name."""
@@ -4305,7 +4446,7 @@ def _ranked(
     elif icons is not None:
         marks = [_ico(icons.get(name, "file"), "", "sm") for name, _ in items]
     chart = charts.tool_usage_chart(items, title=title, unit=unit, sub=sub, notes=notes,
-                                    marks=marks)
+                                    marks=marks, shown=shown)
     if chart:
         return chart
     return _empty_chart(title, empty, sub) if empty else ""
@@ -5868,6 +6009,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
     jobs.THEMES: (N_("Themes"), "tag"),
     jobs.COUNT: (N_("Mail count"), "hash"),
     jobs.CALENDAR_COUNT: (N_("Calendar count"), "calendar-clock"),
+    jobs.SHARE_COUNT: (N_("File count"), "files"),
     jobs.CHECK: (N_("Server check"), "server"),
     jobs.BLOCKLIST: (N_("List download"), "shield"),
     jobs.HOUSEKEEPING: (N_("Housekeeping"), "settings"),
@@ -5905,7 +6047,7 @@ def _job_trigger(row: dict[str, Any]) -> str:
         return tr("Listening for new mail")
     if kind == jobs.THEMES:
         return tr("When the dashboard is opened, at most once an hour")
-    if kind in (jobs.COUNT, jobs.CALENDAR_COUNT):
+    if kind in (jobs.COUNT, jobs.CALENDAR_COUNT, jobs.SHARE_COUNT):
         return tr("When a page shows its figures, at most once an hour")
     if kind == jobs.CHECK and not row["finished_at"]:
         return tr("Not checked")
@@ -5932,6 +6074,8 @@ def _job_figures(row: dict[str, Any]) -> str:
         said.append(trn("{count} message", "{count} messages", figures["messages"]))
     elif kind == jobs.CALENDAR_COUNT and "calendars" in figures:
         said.append(trn("{count} calendar", "{count} calendars", figures["calendars"]))
+    elif kind == jobs.SHARE_COUNT and "files" in figures:
+        said.append(trn("{count} file", "{count} files", figures["files"]))
     elif kind == jobs.BLOCKLIST and "entries" in figures:
         said.append(trn("{count} entry", "{count} entries", figures["entries"]))
         if not figures.get("changed"):

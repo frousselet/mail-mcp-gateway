@@ -1788,5 +1788,31 @@
  "One-time codes, sign-in links, card numbers, IBAN": "رموز لمرة واحدة، روابط تسجيل الدخول، أرقام البطاقات، IBAN",
  "Deactivate": "إلغاء التفعيل",
  "Masking on.": "تم تفعيل الإخفاء.",
- "Masking off.": "تم إيقاف الإخفاء."
+ "Masking off.": "تم إيقاف الإخفاء.",
+ "{count} file in the last year": {
+  "zero": "{count} ملف في السنة الأخيرة",
+  "one": "ملف واحد في السنة الأخيرة",
+  "two": "ملفان في السنة الأخيرة",
+  "few": "{count} ملفات في السنة الأخيرة",
+  "many": "{count} ملفًا في السنة الأخيرة",
+  "other": "{count} ملف في السنة الأخيرة"
+ },
+ "{count} share": {
+  "zero": "{count} مجلد مشترك",
+  "one": "مجلد مشترك واحد",
+  "two": "مجلدان مشتركان",
+  "few": "{count} مجلدات مشتركة",
+  "many": "{count} مجلدًا مشتركًا",
+  "other": "{count} مجلد مشترك"
+ },
+ "Saved the file {path}": "حفظ الملف {path}",
+ "Replaced the file {path}": "استبدل الملف {path}",
+ "Moved {path} to {to}": "نقل {path} إلى {to}",
+ "Deleted {path}": "حذف {path}",
+ "Saved an attachment in {folder}": "حفظ مرفقًا في {folder}",
+ "File count": "إحصاء الملفات",
+ "Reading your shares.": "جارٍ قراءة مجلداتك المشتركة.",
+ "Age": "العمر",
+ "Types": "الأنواع",
+ "Largest files": "أكبر الملفات"
 }

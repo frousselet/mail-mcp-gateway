@@ -741,11 +741,13 @@ CHANGES: dict[str, str] = {
     "create_task": "tasks", "update_task": "tasks", "complete_task": "tasks",
     "delete_task": "tasks",
     "set_filter": "filters", "delete_filter": "filters", "set_rules": "filters",
+    "put_file": "files", "make_folder": "files", "move_file": "files", "delete_file": "files",
+    "save_attachment": "files",
 }
 
 
 def changed_something(entry: ActivityEntry) -> bool:
-    """A call that went through and changed mail, a calendar or a filter."""
+    """A call that went through and changed mail, a calendar, a filter or a file."""
     return (
         entry.status == "ok"
         and entry.tool in CHANGES
