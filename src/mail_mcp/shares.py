@@ -101,6 +101,12 @@ class ShareAccount:
     created_at: int = 0
     protocol: str = SMB
     url: str = ""  # WebDAV: the address of the folder the share starts at
+    # Keep an index of the files on the gateway (search_files), encrypted on disk.
+    index: bool = False
+    # And read pictures and scanned PDF pages by OCR (mail_mcp.ocr).
+    index_ocr: bool = False
+    # Search that index by meaning too: a vector per file.
+    index_semantic: bool = False
 
     def __post_init__(self) -> None:
         self.protocol = (self.protocol or SMB).strip().lower()

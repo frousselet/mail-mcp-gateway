@@ -83,6 +83,7 @@ TOOLS: dict[str, str] = {
     # without one.
     "list_files": SHARES,
     "find_files": SHARES,
+    "search_files": SHARES,
     "get_file": SHARES,
     "save_attachment": SHARES,
     "put_file": SHARES,

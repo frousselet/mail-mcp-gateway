@@ -3084,7 +3084,10 @@ function onScopeChange() {
   }
   const files = $('index_attachments');
   const ocr = $('index_ocr_label');
-  if (index && files && ocr) ocr.toggleAttribute('data-inactive', !(index.checked && files.checked));
+  // A share has no switch for the attached files: OCR follows the index alone.
+  if (index && ocr) {
+    ocr.toggleAttribute('data-inactive', !(index.checked && (!files || files.checked)));
+  }
 }
 
 // The calendar form: with a mailbox's password, the password field is not used.
