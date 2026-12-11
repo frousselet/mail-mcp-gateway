@@ -998,6 +998,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "캘린더가 업데이트되었습니다. 에이전트는 다음 호출부터 새 설정을 사용합니다.",
  "Passkey removed.": "패스키가 제거되었습니다.",
  "Language saved.": "언어가 저장되었습니다.",
+ "Name saved.": "이름이 저장되었습니다.",
  "IMAP OK ({count} folder).": {
   "other": "IMAP 정상(폴더 {count}개)."
  },

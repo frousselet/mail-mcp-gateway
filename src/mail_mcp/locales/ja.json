@@ -998,6 +998,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "カレンダーを更新しました。エージェントは次の呼び出しから新しい設定を使います。",
  "Passkey removed.": "パスキーを削除しました。",
  "Language saved.": "言語を保存しました。",
+ "Name saved.": "名前を保存しました。",
  "IMAP OK ({count} folder).": {
   "other": "IMAP OK（{count} 個のフォルダ）。"
  },

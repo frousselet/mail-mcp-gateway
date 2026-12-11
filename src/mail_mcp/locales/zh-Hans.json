@@ -998,6 +998,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "日历已更新。代理从下一次调用开始使用新设置。",
  "Passkey removed.": "通行密钥已移除。",
  "Language saved.": "语言已保存。",
+ "Name saved.": "名称已保存。",
  "IMAP OK ({count} folder).": {
   "other": "IMAP 正常（{count} 个文件夹）。"
  },

@@ -693,6 +693,78 @@ async def test_an_administrator_cannot_demote_or_delete_themselves(client, gatew
     assert store.get_user(carol) is None
 
 
+# --- names -------------------------------------------------------------------
+
+
+async def test_an_administrator_names_a_user_and_the_pages_show_it(client, gateway):
+    store = gateway.store
+    response = await client.post(
+        "/admin/users/new", data={"email": "carol@example.test", "name": "  Carol\tMartin "}
+    )
+    assert response.status_code == 303, response.text
+    carol = response.headers["location"].split("/admin/users/")[1].split("?")[0]
+    assert store.get_user(carol)["name"] == "Carol Martin"
+    page = await client.get(f"/admin/users/{carol}")
+    assert "<h1>Carol Martin</h1>" in page.text and ">CM</span>" in page.text
+    listing = await client.get("/admin")
+    assert ">Carol Martin</a>" in listing.text and ">carol@example.test</a>" not in listing.text
+
+    form = await client.get(f"/admin/users/{gateway.bob}/edit")
+    assert 'id="name" name="name"' in form.text and 'value=""' in form.text
+    await client.post(
+        f"/admin/users/{gateway.bob}/edit", data={"email": "bob@example.test", "name": "Bob"}
+    )
+    assert store.get_user(gateway.bob)["name"] == "Bob"
+    assert 'value="Bob"' in (await client.get(f"/admin/users/{gateway.bob}/edit")).text
+    question = await client.get(f"/admin/users/{gateway.bob}/delete")
+    assert "Delete Bob and everything" in question.text
+    assert store.display_names()[gateway.bob] == "Bob"
+
+    # An empty name shows the address again.
+    await client.post(
+        f"/admin/users/{gateway.bob}/edit", data={"email": "bob@example.test", "name": ""}
+    )
+    assert "name" not in store.get_user(gateway.bob)
+    assert store.display_name(gateway.bob) == "bob@example.test"
+
+
+async def test_a_person_names_themselves(client, gateway):
+    store = gateway.store
+    gateway.signed_in["uid"] = gateway.bob
+    page = await client.get("/account")
+    assert 'action="/account/name"' in page.text
+    response = await client.post("/account/name", data={"name": "Robert <b>"})
+    assert response.headers["location"] == "/account?notice=name_saved"
+    assert store.get_user(gateway.bob)["name"] == "Robert <b>"
+    page = await client.get(response.headers["location"])
+    assert "Name saved." in page.text
+    assert "<strong>Robert &lt;b&gt;</strong>" in page.text
+    assert 'value="Robert &lt;b&gt;"' in page.text
+    # Too long: cut, not refused.
+    await client.post("/account/name", data={"name": "x" * 500})
+    assert len(store.get_user(gateway.bob)["name"]) == 80
+    refused = await client.post("/account/name", data={"name": "Eve", "csrf": "forged"})
+    assert refused.status_code == 403
+    assert store.get_user(gateway.bob)["name"] == "x" * 80
+
+
+async def test_the_side_bar_shows_the_name_in_place_of_the_address(gateway):
+    await gateway.store.update_user(gateway.bob, name="Bob Dupont")
+    session = {"uid": gateway.bob, "epoch": 0, "email": "bob@example.test"}
+    assert REAL_UID(SimpleNamespace(session=session)) == gateway.bob
+    assert ui.USER_NAME.get() == "Bob Dupont"
+    side = ui._masthead("bob@example.test")
+    assert "Bob Dupont" in side and "bob@example.test" not in side and ">BD</span>" in side
+    ui.USER_NAME.set("")
+    assert "bob@example.test" in ui._masthead("bob@example.test")
+
+
+def test_initials_of_names_in_any_script():
+    assert ui._initials("François Rousselet") == "FR"
+    assert ui._initials("山田 太郎") == "山太"
+    assert ui._initials("bob@example.test") == "B"
+
+
 # --- the activity log's retention ---------------------------------------------
 
 

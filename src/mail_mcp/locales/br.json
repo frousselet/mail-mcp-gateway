@@ -1149,6 +1149,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "Hizivaet eo an deiziadur. An ajant a implij an arventennoù nevez adalek e c'halv da-heul.",
  "Passkey removed.": "Lamet eo an alc'hwez-tremen.",
  "Language saved.": "Enrollet eo ar yezh.",
+ "Name saved.": "Enrollet eo an anv.",
  "IMAP OK ({count} folder).": {
   "one": "IMAP mat ({count} teuliad).",
   "two": "IMAP mat ({count} deuliad).",

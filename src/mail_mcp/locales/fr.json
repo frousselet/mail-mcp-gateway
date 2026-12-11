@@ -1047,6 +1047,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "Agenda mis à jour. L'agent utilise les nouveaux réglages dès son prochain appel.",
  "Passkey removed.": "Clé d'accès supprimée.",
  "Language saved.": "Langue enregistrée.",
+ "Name saved.": "Nom enregistré.",
  "IMAP OK ({count} folder).": {
   "one": "IMAP OK ({count} dossier).",
   "other": "IMAP OK ({count} dossiers)."

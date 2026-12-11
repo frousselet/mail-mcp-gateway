@@ -1243,6 +1243,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "حُدّث التقويم. يستخدم الوكيل الإعدادات الجديدة بدءًا من استدعائه التالي.",
  "Passkey removed.": "أُزيل مفتاح المرور.",
  "Language saved.": "حُفظت اللغة.",
+ "Name saved.": "حُفظ الاسم.",
  "IMAP OK ({count} folder).": {
   "zero": "IMAP يعمل ({count} مجلد).",
   "one": "IMAP يعمل (مجلد واحد).",

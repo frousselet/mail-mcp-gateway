@@ -120,7 +120,7 @@ from mail_mcp.sieve import (
 )
 from mail_mcp.smb_client import SmbClient, SmbError
 from mail_mcp.smtp_client import SmtpError
-from mail_mcp.store import Connection
+from mail_mcp.store import Connection, clean_name
 from mail_mcp.xoauth2 import TokenError
 
 logger = logging.getLogger("mail-mcp.web")
@@ -427,6 +427,8 @@ def _uid(request: Request) -> str | None:
             request.session["email"] = user["email"]
         # The masthead shows the Admin link to administrators only.
         ui.IS_ADMIN.set(store.is_admin(uid))
+        # ...and the person's name in place of their address, when they gave one.
+        ui.USER_NAME.set(user.get("name", ""))
         # The pages speak the language the person chose, else their browser's.
         if user.get("language") in i18n.LANGUAGES:
             i18n.LANGUAGE.set(user["language"])
@@ -564,6 +566,7 @@ NOTICES = {
     "calendar_updated": N_("Calendar updated. The agent uses the new settings from its next call."),
     "passkey_removed": N_("Passkey removed."),
     "language_saved": N_("Language saved."),
+    "name_saved": N_("Name saved."),
 }
 
 
@@ -960,6 +963,7 @@ async def account(request: Request) -> Response:
             open_registration=_signup_open_to_anyone(_store()),
             language=(user or {}).get("language", ""),
             notice=_notice_text(request.query_params.get("notice", "")),
+            name=(user or {}).get("name", ""),
         )
     )
 
@@ -978,6 +982,21 @@ async def account_language(request: Request) -> Response:
     if store is not None and (choice in i18n.LANGUAGES or choice == i18n.AUTOMATIC):
         await store.set_user_language(uid, None if choice == i18n.AUTOMATIC else choice)
     return _redirect("/account", "language_saved")
+
+
+@mcp.custom_route("/account/name", methods=["POST"])
+async def account_name(request: Request) -> Response:
+    """The name the pages show in place of the address; empty shows the address."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    if store is not None:
+        await store.set_user_name(uid, clean_name(form.get("name")))
+    return _redirect("/account", "name_saved")
 
 
 @mcp.custom_route("/account/passkeys/delete", methods=["POST"])
@@ -4096,7 +4115,7 @@ def _jobs_view(uid: str, chosen: str = "") -> dict[str, Any]:
     store = _store()
     everyone = store is not None and store.is_admin(uid)
     connections = store.list_connections() if store is not None else []
-    emails = {user["user_id"]: user["email"] for user in store.list_users()} if store else {}
+    emails = store.display_names() if store else {}
     # account -> (owner, connector, address)
     accounts: dict[str, tuple[str, str, str]] = {}
     for connection in connections:
@@ -4165,7 +4184,7 @@ async def jobs_list(request: Request) -> Response:
 
 def _every_mailbox(store) -> list[tuple[MailAccount, str]]:
     """Every mailbox on the gateway, with the address of the user who added it."""
-    emails = {user["user_id"]: user["email"] for user in store.list_users()}
+    emails = store.display_names()
     return [
         (account, emails.get(connection.owner_id, ""))
         for connection in store.list_connections()
@@ -4175,7 +4194,7 @@ def _every_mailbox(store) -> list[tuple[MailAccount, str]]:
 
 def _every_calendar(store) -> list[tuple[CalendarAccount, str]]:
     """Every calendar account on the gateway, with the address of its owner."""
-    emails = {user["user_id"]: user["email"] for user in store.list_users()}
+    emails = store.display_names()
     return [
         (calendar, emails.get(connection.owner_id, ""))
         for connection in store.list_connections()
@@ -4331,7 +4350,7 @@ async def admin_mailbox(request: Request) -> Response:
         return await _refused(request)
     store = _store()
     wanted = request.path_params["account_id"]
-    emails = {user["user_id"]: user["email"] for user in store.list_users()}
+    emails = store.display_names()
     for connection in store.list_connections():
         for account in connection.accounts:
             if account.account_id == wanted:
@@ -4430,6 +4449,7 @@ async def admin_user_new(request: Request) -> Response:
         return _expired()
     store = _store()
     email = _clean_email(form.get("email"))
+    name = clean_name(form.get("name"))
     admin_rights = bool(form.get("admin"))
 
     async def refused(message: str) -> HTMLResponse:
@@ -4444,7 +4464,8 @@ async def admin_user_new(request: Request) -> Response:
                 signup=_signup_state(store),
                 now=time.time(),
                 error=message,
-                new_user={"email": str(form.get("email", "")), "admin": admin_rights},
+                new_user={"email": str(form.get("email", "")), "name": str(form.get("name", "")),
+                          "admin": admin_rights},
             ),
             status_code=400,
         )
@@ -4453,7 +4474,7 @@ async def admin_user_new(request: Request) -> Response:
         return await refused(tr("Enter the person's email address."))
     if store.find_user_by_email(email):
         return await refused(tr("There is already an account for {email}.", email=email))
-    user_id, token = await store.create_invited_user(email, admin=admin_rights)
+    user_id, token = await store.create_invited_user(email, admin=admin_rights, name=name)
     request.session["invite_link"] = {"user_id": user_id, "token": token}
     logger.info("Admin %s created user %s (admin: %s)", uid, user_id, admin_rights)
     return _redirect(f"/admin/users/{user_id}", "user_created")
@@ -4489,9 +4510,10 @@ async def admin_user_edit(request: Request) -> Response:
         ui.admin_user_form_page(
             _email_of(uid),
             user_id=user_id,
-            values={"email": user.get("email", ""), "admin": store.is_admin(user_id)},
+            values={"email": user.get("email", ""), "name": user.get("name", ""),
+                    "admin": store.is_admin(user_id)},
             rights_locked=_rights_locked(store, user_id, uid),
-            current_email=user.get("email", ""),
+            current_email=store.display_name(user_id),
         )
     )
 
@@ -4519,6 +4541,7 @@ async def admin_user_update(request: Request) -> Response:
         return _redirect("/admin")
     locked = _rights_locked(store, user_id, uid)
     email = _clean_email(form.get("email"))
+    name = clean_name(form.get("name"))
     admin_rights = bool(form.get("admin"))
 
     def refused(message: str) -> HTMLResponse:
@@ -4526,10 +4549,11 @@ async def admin_user_update(request: Request) -> Response:
             ui.admin_user_form_page(
                 _email_of(uid),
                 user_id=user_id,
-                values={"email": str(form.get("email", "")), "admin": admin_rights},
+                values={"email": str(form.get("email", "")), "name": str(form.get("name", "")),
+                        "admin": admin_rights},
                 rights_locked=locked,
                 error=message,
-                current_email=(store.get_user(user_id) or {}).get("email", ""),
+                current_email=store.display_name(user_id),
             ),
             status_code=400,
         )
@@ -4537,7 +4561,7 @@ async def admin_user_update(request: Request) -> Response:
     if not email:
         return refused(tr("Enter an email address."))
     problem = await store.update_user(
-        user_id, email=email, admin=None if locked else admin_rights
+        user_id, email=email, name=name, admin=None if locked else admin_rights
     )
     if problem == "taken":
         return refused(tr("There is already an account for {email}.", email=email))
@@ -4555,7 +4579,7 @@ async def admin_signout_confirm(request: Request) -> Response:
     user_id = _admin_target(request)
     if not user_id:
         return _redirect("/admin")
-    email = _store().get_user(user_id).get("email", "")
+    email = _store().display_name(user_id)
     yourself = user_id == uid
     return HTMLResponse(
         ui.confirm_page(
@@ -4607,7 +4631,7 @@ async def admin_delete_confirm(request: Request) -> Response:
         return _redirect("/admin")
     if user_id in (store.owner_id(), uid):
         return _redirect(f"/admin/users/{user_id}")
-    email = store.get_user(user_id).get("email", "")
+    email = store.display_name(user_id)
     connections = store.list_connections(owner_id=user_id)
     mailboxes = sum(len(c.accounts) for c in connections)
     calendars = sum(len(c.calendars) for c in connections)

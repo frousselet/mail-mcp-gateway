@@ -1047,6 +1047,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "कैलेंडर अपडेट हुआ। एजेंट अगली कॉल से नई सेटिंग इस्तेमाल करता है।",
  "Passkey removed.": "पासकी हटाई गई।",
  "Language saved.": "भाषा सहेजी गई।",
+ "Name saved.": "नाम सहेजा गया।",
  "IMAP OK ({count} folder).": {
   "one": "IMAP ठीक ({count} फ़ोल्डर)।",
   "other": "IMAP ठीक ({count} फ़ोल्डर)।"
