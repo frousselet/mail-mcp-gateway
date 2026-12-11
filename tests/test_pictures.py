@@ -183,7 +183,8 @@ async def test_a_large_png_goes_to_ocr(tools, imap_server, monkeypatch):
 
 
 async def test_a_pdf_comes_back_as_its_text(tools, imap_server):
-    uid = _attached(imap_server, make_pdf("Facture 2026-118 pour l entretien annuel"), "application", "pdf", "f.pdf")
+    pdf = make_pdf("Facture 2026-118 pour l entretien annuel")
+    uid = _attached(imap_server, pdf, "application", "pdf", "f.pdf")
     out = await tools.get_attachment(uid=uid, part_id="2")
     first = out.splitlines()[0]
     assert first.startswith("f.pdf (application/pdf, ") and first.endswith(", text:")
