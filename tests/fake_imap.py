@@ -210,6 +210,9 @@ class FakeIMAPState:
 
 
 class _Handler(socketserver.StreamRequestHandler):
+    # Each reply is written line by line: without TCP_NODELAY, Nagle holds
+    # the next line until the client acknowledges the first one.
+    disable_nagle_algorithm = True
     state: FakeIMAPState
 
     def handle(self) -> None:
@@ -588,7 +591,11 @@ class FakeIMAPServer:
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
         self.server.daemon_threads = True
         self.host, self.port = self.server.server_address[:2]
-        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._thread = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.01},  # shutdown() waits up to one interval
+            daemon=True,
+        )
 
     def __enter__(self) -> FakeIMAPServer:
         self._thread.start()
