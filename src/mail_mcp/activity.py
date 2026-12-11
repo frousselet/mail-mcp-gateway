@@ -180,6 +180,13 @@ def note_error(message: str, status: str = "error") -> None:
         entry.detail = message[:VALUE_LIMIT]
 
 
+def note_detail(message: str) -> None:
+    """A word on a call that did not fail, such as a question put to the user."""
+    entry = _CURRENT.get()
+    if entry is not None:
+        entry.detail = message[:VALUE_LIMIT]
+
+
 class ActivityLog:
     """Append-only JSONL log that forgets calls older than its retention."""
 

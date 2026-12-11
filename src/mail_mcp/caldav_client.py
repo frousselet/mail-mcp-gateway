@@ -135,12 +135,16 @@ _REPORT_UIDS = """<?xml version="1.0" encoding="utf-8"?>
 
 
 class CalDavError(RuntimeError):
-    """Raised for any CalDAV failure, with a message fit for an agent."""
+    """Raised for any CalDAV failure, with a message fit for an agent.
 
-    def __init__(self, message: str, *, detail: str = "", status: int = 0):
+    ``account_id`` names the calendar account whose password was refused, when one was.
+    """
+
+    def __init__(self, message: str, *, detail: str = "", status: int = 0, account_id: str = ""):
         self.message = message
         self.detail = detail
         self.status = status
+        self.account_id = account_id
         super().__init__(f"{message} {detail}".strip())
 
 
@@ -284,6 +288,7 @@ class CalDavClient:
                 detail="Apple iCloud needs an app-specific password, not your "
                 "Apple ID password.",
                 status=response.status_code,
+                account_id=self.account.account_id,
             )
         if response.status_code == 403:
             # Signed in (the entry was just read), but this write is refused:
