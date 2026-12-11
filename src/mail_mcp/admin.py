@@ -839,6 +839,9 @@ def file_index_view(
     """Where the index of the files stands, for each indexed share."""
     if index is None:
         return {"enabled": False}
+    embedder = getattr(semantic, "embedder", None)
+    # A stopped model leaves vectors to compute that nothing computes: not "reading".
+    computing = semantic is not None and (embedder is None or embedder.available)
     rows = []
     for share, owner in shares:
         if not share.index:
@@ -877,7 +880,7 @@ def file_index_view(
         "failing": sum(1 for row in rows if row["status"] and row["status"]["error"]),
         "meaning_left": sum(
             total - done for row in rows if row["vectors"] for done, total in [row["vectors"]]
-        ),
+        ) if computing else 0,
     }
 
 

@@ -4103,7 +4103,7 @@ def _file_index_section(
     for row in rows_data:
         status = row["status"]
         left = status["pending"] if status else 0
-        if row["vectors"]:
+        if row["vectors"] and not stopped:
             done, total = row["vectors"]
             left += total - done
         badge, note = _state_badge(status, bool(left))
