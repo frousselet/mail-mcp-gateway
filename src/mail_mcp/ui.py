@@ -3081,6 +3081,16 @@ def _user_badges(user: dict[str, Any], me: str, now: float) -> str:
     return out
 
 
+ADMIN_SECTIONS = [
+    ("users", N_("Users")),
+    ("index", N_("Full-text index")),
+    ("calendars", N_("Calendar index")),
+    ("log", N_("Activity log")),
+    ("signup", N_("Sign-up")),
+    ("system", N_("System")),
+]
+
+
 def admin_page(
     email: str,
     *,
@@ -3094,8 +3104,10 @@ def admin_page(
     new_user: dict[str, Any] | None = None,
     system: dict[str, Any] | None = None,
     index_busy: bool = False,
+    section: str = "users",
 ) -> str:
-    """Every account on the gateway, the mail they hold, the index, the log."""
+    """Every account on the gateway, the mail they hold, the index, the log:
+    the key figures, then one section at a time, picked in the menu beside it."""
     mailboxes = sum(len(user["mailboxes"]) for user in users)
     calendars = sum(len(user["calendars"]) for user in users)
     counted = [user["messages"] for user in users if user["messages"] is not None]
@@ -3162,44 +3174,49 @@ def admin_page(
   <p class="note">{tr('You get a link for them, valid 7 days.')}</p>
 </form>"""
 
-    jump = _jump(
-        [(tr("Users"), "users")]
-        + ([(tr("Full-text index"), "index")] if index.get("enabled") else [])
-        + ([(tr("Calendar index"), "calendar-index")]
-           if (index.get("calendars") or {}).get("enabled") else [])
-        + ([(tr("Activity log"), "activity-log")] if system else [])
-        + [(tr("Sign-up"), "signup")]
-        + ([(tr("System"), "system")] if system else [])
+    shown = [key for key, _ in ADMIN_SECTIONS if (
+        key in ("users", "signup")
+        or (key == "index" and index.get("enabled"))
+        or (key == "calendars" and (index.get("calendars") or {}).get("enabled"))
+        or (key in ("log", "system") and system)
+    )]
+    if section not in shown:
+        section = "users"
+    menu = "".join(
+        f'<a href="/admin{"" if key == "users" else "?section=" + key}"'
+        f'{_CURRENT if key == section else ""}>{tr(label)}</a>'
+        for key, label in ADMIN_SECTIONS if key in shown
     )
-    signup_icon = {"closed": "lock", "invite": "key-round"}.get(signup, "globe")
-    signup_tone = _TONES.get(signup_kind, "")
-    # A state in one line: a big centred icon would weigh more than the
-    # retention form beside it.
-    signup_tile = _tile(
-        f'<div class="fact-line">{_ico(signup_icon, signup_tone, "sm")}<span>'
-        f"<strong>{esc(signup_label)}</strong> {_env_names(signup_text)}</span></div>",
-        title=tr("Sign-up"), name="user-plus",
-        span="span-4 xl-span-3" if system else "span-12", ident="signup",
-    )
-    # The version and the uptime are in the System tile, the form to add a
-    # user beside the list: the head is the title alone.
+    if section == "users":
+        pane = (f'<div class="bento">'
+                f'{_tile(users_html, title=tr("Users"), name="users", ident="users", action=count_again)}'
+                f'{_tile(add_user, title=tr("Add a user"), name="user-plus", ident="add-user")}</div>')
+    elif section in ("index", "calendars"):
+        pane = index_sections(index, now, busy=index_busy,
+                              only="mail" if section == "index" else "calendars")
+    elif section == "log":
+        pane = f'<div class="bento">{_activity_log_section(system, now)}</div>'
+    elif section == "system":
+        pane = f'<div class="bento">{_system_section(system, now)}</div>'
+    else:
+        signup_icon = {"closed": "lock", "invite": "key-round"}.get(signup, "globe")
+        signup_tone = _TONES.get(signup_kind, "")
+        pane = '<div class="bento">' + _tile(
+            f'<div class="fact-line">{_ico(signup_icon, signup_tone, "sm")}<span>'
+            f"<strong>{esc(signup_label)}</strong> {_env_names(signup_text)}</span></div>",
+            title=tr("Sign-up"), name="user-plus", ident="signup",
+        ) + "</div>"
+    # The version and the uptime are in the System section, the form to add
+    # a user under the list: the head is the title alone.
     body = f"""
 <div class="hero">
   <div><h1>{tr('Administration')}</h1></div>
 </div>
 {_notice(notice, "ok")}
 <div class="bento">{users_tile}{boxes_tile}{messages_tile}{calls_tile}</div>
-{jump}
-<div class="bento">
-  {_tile(users_html, title=tr("Users"), name="users", span="span-8 xl-span-9", ident="users",
-         action=count_again)}
-  {_tile(add_user, title=tr("Add a user"), name="user-plus", span="span-4 xl-span-3", ident="add-user")}
-</div>
-{index_sections(index, now, busy=index_busy)}
-<div class="bento">
-  {_activity_log_section(system, now) if system else ""}
-  {signup_tile}
-  {_system_section(system, now) if system else ""}
+<div class="section-split admin-split">
+  <nav class="section-nav" aria-label="{tr('Sections')}">{menu}</nav>
+  <div class="section-body admin-pane">{pane}</div>
 </div>
 """
     return page(body, title=tr("Administration"), wide=True, email=email, current="admin")
@@ -3698,30 +3715,34 @@ def _naming_fact(naming: dict[str, Any], now: float) -> str:
     return _fact(_ico("sparkles", "idle", "sm"), tr("Idle"), tr("theme naming"))
 
 
-def admin_indexes_fragment(index: dict[str, Any], now: float, *, busy: bool) -> str:
+def admin_indexes_fragment(
+    index: dict[str, Any], now: float, *, busy: bool, only: str = ""
+) -> str:
     """The index sections alone, for the admin page to put in place of its own."""
-    return _with_csrf(index_sections(index, now, busy=busy))
+    return _with_csrf(index_sections(index, now, busy=busy, only=only))
 
 
-def index_sections(index: dict[str, Any], now: float, *, busy: bool) -> str:
-    """The mail and calendar index sections of the admin page; while an index
-    is still reading, the page fetches them again every 10 seconds."""
+def index_sections(index: dict[str, Any], now: float, *, busy: bool, only: str = "") -> str:
+    """The mail and calendar index sections of the admin page (``only``:
+    "mail" or "calendars", one of them); while an index is still reading,
+    the page fetches them again every 10 seconds."""
     meaning = index.get("meaning") or {}
     stopped = bool(meaning.get("enabled") and not meaning.get("available"))
-    refresh = ' data-refresh="/admin/indexes"' if busy else ""
+    source = "/admin/indexes" + (f"?only={only}" if only else "")
+    refresh = f' data-refresh="{source}"' if busy else ""
     live = (
         f'<span class="chip live" title="{tr("Updates by itself every 10 seconds while reading.")}">'
         f'{icon("refresh-cw")}{tr("Live")}</span>'
         if busy
         else ""
     )
-    on_mail = bool(index.get("enabled"))
+    on_mail = bool(index.get("enabled")) and only != "calendars"
     return (
         f'<div id="indexes" class="bento"{refresh}>'
-        + _index_section(index, now, live if on_mail else "")
-        + _calendar_index_section(
+        + (_index_section(index, now, live if on_mail else "") if only != "calendars" else "")
+        + (_calendar_index_section(
             index.get("calendars") or {}, stopped, now, "" if on_mail else live
-        )
+        ) if only != "mail" else "")
         + "</div>"
     )
 
