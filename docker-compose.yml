@@ -46,8 +46,8 @@ services:
       # File servers whose shares users may attach (names or addresses,
       # commas between them); empty: no share.
       MAIL_SMB_HOSTS: ${MAIL_SMB_HOSTS:-}
-      # Full-text index: in memory, sealed snapshot here (see the README).
-      MAIL_INDEX_PATH: /data/mail_index.enc
+      # Full-text index: encrypted file (see the README).
+      MAIL_INDEX_PATH: /data/mail_index.db
       MAIL_INDEX_INTERVAL: ${MAIL_INDEX_INTERVAL:-900}
       MAIL_INDEX_WORKERS: ${MAIL_INDEX_WORKERS:-1}
       MAIL_LOG_LEVEL: ${MAIL_LOG_LEVEL:-INFO}

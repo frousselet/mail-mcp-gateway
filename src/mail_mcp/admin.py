@@ -757,7 +757,7 @@ def index_view(
         "available": index.available,
         "problem": index.problem,
         "path": str(index.path) if index.path else "",
-        "memory_bytes": index.size_bytes() if index.available else 0,
+        "memory_bytes": index.memory_bytes() if index.available else 0,
         "snapshot_bytes": snapshot[0] if snapshot else None,
         "saved_at": snapshot[1] if snapshot else 0,
         "unsaved": bool(index.dirty),

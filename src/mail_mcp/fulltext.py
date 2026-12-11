@@ -23,17 +23,23 @@ the hosts of the links. The scan of the inbox with the lists reads that
 instead of the mail. The messages of the inbox indexed before it are read
 again once, in the background.
 
-Where: in memory while the gateway runs. The disk only ever holds a snapshot,
-sealed with AES-256-GCM under a key derived from the store's key, which lives
-off the data volume. SQLite writes nothing to disk for an in-memory database,
-so no part of the index is ever written in clear, not even a temporary file.
+Where: in a SQLite file encrypted page by page by SQLCipher
+(:mod:`mail_mcp.cipherdb`; ``MAIL_INDEX_PATH``, ``mail_index.db`` next to the
+store), under a key derived from the store's key, which lives off the data
+volume. No page reaches the disk in clear, the write-ahead log included, and
+sorts stay in memory. Each change is written as it is made, so a restart, even
+an abrupt one, loses nothing but the last commits.
 
-What it costs: memory, about twice the text it holds, and a whole-file write
-of the snapshot at most once an hour (an hour after the last one, restarts
-included: the first round of a new index writes it at once), when the gateway
-stops, and right away when a mailbox leaves the index, so that its mail does
-not stay on disk. The snapshot also keeps which folders were read in full and
-their STATUS then, so that a restart lists only the folders that changed.
+What it costs: disk, about twice the text it holds; in memory, a cache of
+:data:`CACHE_KIB` of pages and the vectors of the search by meaning. A
+mailbox that leaves the index takes its mail out of the file at once (deleted
+pages are overwritten); when none is left, the file is made again empty. The
+file also keeps which folders were read in full and their STATUS then, so that
+a restart lists only the folders that changed.
+
+Releases before this one held the index in memory, with a sealed snapshot on
+disk (``mail_index.enc``): it is copied into the file at the first start, then
+deleted.
 
 How it stays current: each mailbox at its own pace, from every minute when
 its mail usually pours in to every hour when it does not
@@ -71,7 +77,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mail_mcp import blocklists as listbook
-from mail_mcp import bodystructure, extract, jobs, mailstats
+from mail_mcp import bodystructure, cipherdb, extract, jobs, mailstats
 from mail_mcp.accounts import MailAccount
 from mail_mcp.habits import HISTORY_DAYS, Habits
 from mail_mcp.imap_client import FolderInfo, ImapClient, ImapError
@@ -79,8 +85,9 @@ from mail_mcp.message import parse_message, truncate
 
 logger = logging.getLogger("mail-mcp.index")
 
-# Snapshot file: header, 12-byte nonce, then the AES-GCM ciphertext and tag.
-# The header is also the associated data, so it cannot be swapped.
+# Snapshot file of the releases that held the index in memory: header, 12-byte
+# nonce, then the AES-GCM ciphertext and tag. The header is also the associated
+# data, so it cannot be swapped. Read once, copied into the database, deleted.
 HEADER = b"MAIL-MCP-INDEX\x00v1\n"
 NONCE_BYTES = 12
 SCHEMA_VERSION = "2"
@@ -96,8 +103,8 @@ BATCH = 50  # messages per FETCH
 STRUCTURE_BATCH = 500  # messages per BODYSTRUCTURE fetch, for the files already indexed
 STRUCTURE_ROUND = 5000  # of those per mailbox before the next mailbox gets its turn
 ROUND = 500  # messages per mailbox before the next mailbox gets its turn
-SAVE_SECONDS = 3600  # at most one snapshot an hour while mail keeps coming (from the last one)
-STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the snapshot
+CACHE_KIB = 32 * 1024  # pages of the file kept in memory
+STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the file is closed
 DEFAULT_INTERVAL = 900
 DEFAULT_WORKERS = 1  # attached files read at the same time
 MAX_WORKERS = 16
@@ -155,7 +162,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
 );
 """
 # Search by meaning (mail_mcp.semantic): one vector per message, added to
-# snapshots of the same schema version, so an index written before it keeps
+# files of the same schema version, so an index written before it keeps
 # its mail and only the vectors are computed.
 _VECTORS = """
 CREATE TABLE IF NOT EXISTS vectors (doc_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
@@ -163,7 +170,7 @@ CREATE INDEX IF NOT EXISTS docs_date ON docs (date);
 """
 # What reading the attached files of each message gave (extract.FileCounts),
 # for the messages read with their files since this table came: added to
-# snapshots of the same schema version too.
+# files of the same schema version too.
 _FILE_COUNTS = """
 CREATE TABLE IF NOT EXISTS file_counts (
     doc_id INTEGER PRIMARY KEY,
@@ -177,7 +184,7 @@ CREATE TABLE IF NOT EXISTS file_counts (
 # The names the language model gave the themes of the mail of a set of
 # mailboxes (mail_mcp.themes): the middle of each group by meaning (float32)
 # and its name, so that the model is not asked again after a restart. Sealed
-# with the mail it comes from, and dropped with it; added to snapshots of the
+# with the mail it comes from, and dropped with it; added to files of the
 # same schema version too.
 _THEME_NAMES = """
 CREATE TABLE IF NOT EXISTS theme_names (
@@ -191,7 +198,7 @@ CREATE TABLE IF NOT EXISTS theme_names (
 # The files each message carries (mail_mcp.mailstats.files_of): one row per
 # file, its kind as a position in mailstats.KINDS and its decoded size, read
 # from the BODYSTRUCTURE, never from the file. A message without a file gets
-# one row of kind -1, so that it is known to be read. Added to snapshots of
+# one row of kind -1, so that it is known to be read. Added to files of
 # the same schema version too; the messages indexed before it are read again,
 # their structure only.
 _ATTACHED = """
@@ -205,7 +212,7 @@ CREATE INDEX IF NOT EXISTS attached_doc ON attached (doc_id);
 NO_FILE = -1
 # What the blocklists look at in each message of the inbox
 # (mail_mcp.blocklists.Digest): the sender's domains and the hosts of the
-# links, one per line. Added to snapshots of the same schema version too; the
+# links, one per line. Added to files of the same schema version too; the
 # messages of the inbox indexed before it are read again. ``info`` keeps the
 # way they were read (blocklists.READING): when it changes, they are read again.
 _HOSTS = """
@@ -224,7 +231,7 @@ class QueryError(ValueError):
 
 
 # ---------------------------------------------------------------------------
-# Sealing the snapshot
+# The sealed snapshot of older releases, and the database
 # ---------------------------------------------------------------------------
 
 
@@ -239,6 +246,78 @@ def unseal(key: bytes, blob: bytes) -> bytes:
         raise InvalidTag()
     nonce = blob[len(HEADER) : len(HEADER) + NONCE_BYTES]
     return AESGCM(key).decrypt(nonce, blob[len(HEADER) + NONCE_BYTES :], HEADER)
+
+
+def _write_sealed(path: Path, key: bytes, data: bytes) -> None:
+    """Seal and write a snapshot of the older releases, atomically: what
+    :meth:`MailIndex.load` reads once (the tests write them with it)."""
+    blob = seal(key, data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(blob)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+    os.replace(tmp, path)
+
+
+def database_paths(path: str | Path | None) -> tuple[Path | None, Path | None]:
+    """``(database, snapshot of an older release)`` for ``MAIL_INDEX_PATH``.
+
+    A name ending in ``.enc`` is the sealed snapshot that the index used to
+    be: the database takes the same name ending in ``.db``, so that a Compose
+    file written for an older release goes on working.
+    """
+    if not path:
+        return None, None
+    given = Path(path)
+    if given.suffix == ".enc":
+        return given.with_suffix(".db"), given
+    return given, given.with_suffix(".enc")
+
+
+def _upgrade(db: Any) -> None:
+    """Bring a database of an older release of the same schema up to this
+    one; raises ``DatabaseError`` for another schema."""
+    row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
+    if not row or row[0] != SCHEMA_VERSION:
+        raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
+    db.executescript(_VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED + _HOSTS)
+    # Left by a release that dropped mail without its vectors.
+    db.execute("DELETE FROM vectors WHERE doc_id NOT IN (SELECT id FROM docs)")
+    db.execute("DELETE FROM file_counts WHERE doc_id NOT IN (SELECT id FROM docs)")
+    db.execute("DELETE FROM attached WHERE doc_id NOT IN (SELECT id FROM docs)")
+    db.execute("DELETE FROM hosts WHERE doc_id NOT IN (SELECT id FROM docs)")
+    reading = db.execute("SELECT value FROM info WHERE key = 'hosts'").fetchone()
+    if not reading or reading[0] != listbook.READING:
+        # Read another way: the inbox is read again for them.
+        db.execute("DELETE FROM hosts")
+        db.execute(
+            "INSERT OR REPLACE INTO info (key, value) VALUES ('hosts', ?)",
+            (listbook.READING,),
+        )
+    db.commit()
+
+
+def _read_unchanged(db: Any) -> dict[tuple[str, str, str], tuple[int, int, int]]:
+    row = db.execute("SELECT value FROM info WHERE key = 'unchanged'").fetchone()
+    out: dict[tuple[str, str, str], tuple[int, int, int]] = {}
+    if not row:
+        return out
+    try:
+        for account_id, print_, raw, validity, next_uid, messages in json.loads(row[0]):
+            out[(str(account_id), str(print_), str(raw))] = (
+                int(validity), int(next_uid), int(messages)
+            )
+    except (TypeError, ValueError):
+        return {}  # every folder is listed again: nothing lost but time
+    return out
 
 
 def fingerprint(account: MailAccount) -> str:
@@ -479,25 +558,30 @@ def _documents(
 
 
 class MailIndex:
-    """The SQLite FTS5 database in memory, and its sealed snapshot on disk.
+    """The SQLite FTS5 database, in a file encrypted page by page.
+
+    The file is a SQLCipher database (:mod:`mail_mcp.cipherdb`) under a key
+    derived from the store's key; without a path or keys, the database is in
+    memory (the tests). Only a cache of :data:`CACHE_KIB` of pages and the
+    vectors of the search by meaning stay in memory.
 
     Every method that touches the database is synchronous and called from the
-    event loop thread, so two of them never interleave; only the sealing and
-    the file I/O run in worker threads, on a copy.
+    event loop thread, so two of them never interleave. Each one commits what
+    it changed: the file is whole after each of them.
     """
 
     def __init__(self, path: str | Path | None, keys: list[bytes]):
-        self.path = Path(path) if path else None
+        self.path, self.legacy = database_paths(path)
         self._keys = [key for key in keys if key]
         self.available = True
         self.problem = ""
+        # Something changed that :meth:`save` has not written yet (the folders
+        # read in full); the mail itself is in the file as soon as it is added.
         self.dirty = False
-        # When the snapshot was last written: the file's own date once loaded,
-        # so that a restart does not put the next one off by an hour.
         self.saved_at = 0.0
         self.loaded = False
         # (account, fingerprint, folder) -> its STATUS (UIDVALIDITY, UIDNEXT,
-        # MESSAGES) when it was last read in full. Kept in the snapshot, so a
+        # MESSAGES) when it was last read in full. Kept in the file, so a
         # restart does not list every folder again.
         self.unchanged: dict[tuple[str, str, str], tuple[int, int, int]] = {}
         self._vectors_version = 0
@@ -505,42 +589,136 @@ class MailIndex:
         # Vectors of a mailbox read again for OCR, by (folder, UID), until the
         # message is back in the index.
         self._kept_vectors: dict[str, dict[tuple[str, int], bytes]] = {}
-        self.db = self._fresh()
+        self.found = "new"
+        self.db = self._open()
 
-    @staticmethod
-    def _connect() -> sqlite3.Connection:
-        db = sqlite3.connect(":memory:", check_same_thread=False)
-        # Sorts and other transient tables stay in memory too, never in /tmp.
-        db.execute("PRAGMA temp_store = MEMORY")
-        return db
+    # --- the file ------------------------------------------------------------
 
-    def _fresh(self) -> sqlite3.Connection:
-        db = self._connect()
+    def _open(self) -> Any:
+        """Open the file (or the memory), with the schema of this release."""
+        schema = _SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED + _HOSTS
         try:
-            db.executescript(
-                _SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED + _HOSTS
-            )
-            db.execute(
-                "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
-                (SCHEMA_VERSION,),
-            )
+            if self.path is None or not self._keys:
+                db, self.found = (
+                    cipherdb.memory(schema=schema, version=SCHEMA_VERSION, cache_kib=CACHE_KIB),
+                    cipherdb.CREATED,
+                )
+            else:
+                db, self.found = cipherdb.open_database(
+                    self.path, self._keys, schema=schema, version=SCHEMA_VERSION,
+                    cache_kib=CACHE_KIB,
+                )
+        except cipherdb.module().OperationalError as e:
+            self.available = False
+            self.problem = f"this SQLite build cannot create the index ({e}); it needs FTS5"
+            logger.error("Full-text index disabled: %s", self.problem)
+            return cipherdb.module().connect(":memory:", check_same_thread=False)
+        # The file holds mail from an earlier run: when no mailbox is left,
+        # it is deleted (see :meth:`save`).
+        self._held = self.found in (cipherdb.OPENED, cipherdb.REKEYED)
+        if self._held:
+            _upgrade(db)
+            self.unchanged = _read_unchanged(db)
+        else:
             db.execute(
                 "INSERT OR REPLACE INTO info (key, value) VALUES ('hosts', ?)",
                 (listbook.READING,),
             )
             db.commit()
-        except sqlite3.OperationalError as e:
-            self.available = False
-            self.problem = (
-                f"this SQLite build cannot create the index ({e}); it needs FTS5"
-            )
-            logger.error("Full-text index disabled: %s", self.problem)
         return db
 
-    # --- snapshot ----------------------------------------------------------
+    async def load(self) -> str:
+        """Read what the last run left: "none", "loaded" or "unreadable".
+
+        The file itself was opened with the index. A snapshot of an older
+        release (``mail_index.enc``, sealed, held in memory while it ran) is
+        copied into the file once, then deleted.
+        """
+        self.loaded = True
+        if not self.available or self.path is None or not self._keys:
+            return "none"
+        if self.legacy is not None and self.legacy.exists():
+            moved = await self._move_legacy()
+            if moved != "none":
+                return moved
+        with contextlib.suppress(OSError):
+            self.saved_at = self.path.stat().st_mtime
+        if self.found == cipherdb.SET_ASIDE:
+            return "unreadable"
+        if self.found == cipherdb.CREATED or not self.account_ids():
+            return "none"
+        count = self.db.execute("SELECT count(*) FROM docs").fetchone()[0]
+        logger.info("Opened the full-text index %s: %d message(s).", self.path, count)
+        return "loaded"
+
+    async def _move_legacy(self) -> str:
+        """Copy the sealed snapshot of an older release into the file."""
+        legacy = self.legacy
+        assert legacy is not None and self.path is not None
+        try:
+            blob = await asyncio.to_thread(legacy.read_bytes)
+        except OSError as e:
+            logger.error("Could not read the index snapshot %s: %s", legacy, e)
+            return "none"
+        data, _position = await asyncio.to_thread(self._open_blob, blob)
+        if data is None:
+            logger.warning(
+                "The index snapshot %s cannot be decrypted with the current key: "
+                "deleted, the indexed mailboxes are read again.",
+                legacy,
+            )
+            await asyncio.to_thread(legacy.unlink, missing_ok=True)
+            return "unreadable"
+        try:
+            copied = await asyncio.to_thread(self._copy_snapshot, data)
+        except (sqlite3.DatabaseError, cipherdb.module().DatabaseError) as e:
+            logger.warning("Discarding an index snapshot of another format (%s).", e)
+            await asyncio.to_thread(legacy.unlink, missing_ok=True)
+            return "unreadable"
+        cipherdb.close(self.db)
+        cipherdb.delete(self.path)
+        moving = self.path.with_name(self.path.name + ".new")
+        for tail in ("", *cipherdb.EXTRA_FILES):
+            with contextlib.suppress(FileNotFoundError):
+                os.replace(f"{moving}{tail}", f"{self.path}{tail}")
+        self.db = self._open()
+        self._vectors_changed()
+        await asyncio.to_thread(legacy.unlink, missing_ok=True)
+        count = self.db.execute("SELECT count(*) FROM docs").fetchone()[0]
+        logger.info(
+            "Moved the index snapshot %s into %s: %d message(s), %d row(s).",
+            legacy, self.path, count, copied,
+        )
+        return "loaded"
+
+    def _copy_snapshot(self, data: bytes) -> int:
+        """In a worker thread: the snapshot, brought up to this release in
+        memory, then copied into a new file that takes the place of the open
+        one (still empty: the indexer has not started)."""
+        assert self.path is not None
+        moving = self.path.with_name(self.path.name + ".new")
+        plain = cipherdb.plain_from_snapshot(data)
+        try:
+            _upgrade(plain)
+            cipherdb.delete(moving)
+            target, _ = cipherdb.open_database(
+                moving, self._keys[:1],
+                schema=_SCHEMA + _VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED + _HOSTS,
+                version=SCHEMA_VERSION, cache_kib=CACHE_KIB,
+            )
+            try:
+                copied = cipherdb.copy_tables(plain, target)
+            finally:
+                cipherdb.close(target)
+        except BaseException:
+            cipherdb.delete(moving)
+            raise
+        finally:
+            plain.close()
+        return copied
 
     def _open_blob(self, blob: bytes) -> tuple[bytes | None, int]:
-        """Decrypt with the current key, then with the older ones."""
+        """Decrypt an old snapshot with the current key, then with the older ones."""
         for position, key in enumerate(self._keys):
             try:
                 return unseal(key, blob), position
@@ -548,107 +726,42 @@ class MailIndex:
                 continue
         return None, -1
 
-    async def load(self) -> str:
-        """Read the snapshot into memory: "none", "loaded" or "unreadable"."""
-        self.loaded = True
-        if not self.available or self.path is None or not self.path.exists():
-            return "none"
-        try:
-            blob = await asyncio.to_thread(self.path.read_bytes)
-        except OSError as e:
-            logger.error("Could not read the index snapshot %s: %s", self.path, e)
-            return "unreadable"
-        data, position = await asyncio.to_thread(self._open_blob, blob)
-        if data is None:
-            logger.warning(
-                "The index snapshot %s cannot be decrypted with the current key. "
-                "Starting with an empty index; the indexed mailboxes are read again "
-                "and the file is replaced at the next save.",
-                self.path,
-            )
-            self.dirty = True
-            return "unreadable"
-        db = self._connect()
-        try:
-            db.deserialize(data)
-            row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
-            if not row or row[0] != SCHEMA_VERSION:
-                raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
-            db.executescript(_VECTORS + _FILE_COUNTS + _THEME_NAMES + _ATTACHED + _HOSTS)
-            # Left by a release that dropped mail without its vectors.
-            db.execute("DELETE FROM vectors WHERE doc_id NOT IN (SELECT id FROM docs)")
-            db.execute("DELETE FROM file_counts WHERE doc_id NOT IN (SELECT id FROM docs)")
-            db.execute("DELETE FROM attached WHERE doc_id NOT IN (SELECT id FROM docs)")
-            db.execute("DELETE FROM hosts WHERE doc_id NOT IN (SELECT id FROM docs)")
-            reading = db.execute("SELECT value FROM info WHERE key = 'hosts'").fetchone()
-            if not reading or reading[0] != listbook.READING:
-                # Read another way: the inbox is read again for them.
-                db.execute("DELETE FROM hosts")
-                db.execute(
-                    "INSERT OR REPLACE INTO info (key, value) VALUES ('hosts', ?)",
-                    (listbook.READING,),
-                )
-            db.commit()
-        except sqlite3.DatabaseError as e:
-            db.close()
-            logger.warning("Discarding an index snapshot of another format (%s).", e)
-            self.dirty = True
-            return "unreadable"
-        self.db.close()
-        self.db = db
-        self._vectors_changed()
-        self.unchanged = self._read_unchanged()
-        # Sealed under an older key: write it again under the current one.
-        self.dirty = position > 0
-        with contextlib.suppress(OSError):
-            self.saved_at = self.path.stat().st_mtime
-        count = self.db.execute("SELECT count(*) FROM docs").fetchone()[0]
-        logger.info("Loaded the full-text index from %s: %d message(s).", self.path, count)
-        return "loaded"
-
     async def save(self, *, force: bool = False) -> bool:
-        """Write the snapshot if anything changed (hourly, unless forced)."""
-        if not self.available or self.path is None or not self.dirty or not self._keys:
+        """Write the folders read in full, and fold the log into the file
+        when ``force`` (a mailbox left, the gateway stops). The mail itself
+        is written as it is added. True when something was written."""
+        if not self.available or self.path is None or not self._keys:
             return False
-        if not force and time.time() - self.saved_at < SAVE_SECONDS:
-            return False
-        path = self.path
         if not self.account_ids():
-            # Nothing indexed any more: no file at all, rather than an empty one.
+            # Nothing indexed any more: a new file, so that nothing of the mail
+            # stays in the free pages or the full-text segments of the old one.
+            if not (self.dirty or self._held):
+                return False
+            cipherdb.close(self.db)
+            cipherdb.delete(self.path)
+            self.db = self._open()
+            self.unchanged = {}
+            self._vectors_changed()
             self.dirty, self.saved_at = False, time.time()
-            if path.exists():
-                await asyncio.to_thread(path.unlink, missing_ok=True)
-                logger.info("Removed the index snapshot: no mailbox is indexed any more.")
+            logger.info("Emptied the index file: no mailbox is indexed any more.")
             return True
-        self._write_unchanged()
-        data = self.db.serialize()
-        self.dirty, self.saved_at = False, time.time()
-        key = self._keys[0]
-        try:
-            await asyncio.to_thread(_write_sealed, path, key, data)
-        except OSError as e:
-            self.dirty = True
-            logger.error("Could not write the index snapshot %s: %s", path, e)
-            return False
-        logger.info("Saved the full-text index to %s (%d bytes).", path, len(data))
-        return True
+        written = self.dirty
+        if self.dirty:
+            self._write_unchanged()
+            self.dirty = False
+        if force:
+            cipherdb.checkpoint(self.db)
+        if written or force:
+            self.saved_at = time.time()
+        return written
 
-    def _read_unchanged(self) -> dict[tuple[str, str, str], tuple[int, int, int]]:
-        row = self.db.execute("SELECT value FROM info WHERE key = 'unchanged'").fetchone()
-        out: dict[tuple[str, str, str], tuple[int, int, int]] = {}
-        if not row:
-            return out
-        try:
-            for account_id, print_, raw, validity, next_uid, messages in json.loads(row[0]):
-                out[(str(account_id), str(print_), str(raw))] = (
-                    int(validity), int(next_uid), int(messages)
-                )
-        except (TypeError, ValueError):
-            return {}  # every folder is listed again: nothing lost but time
-        return out
+    def close(self) -> None:
+        """Fold the log into the file and close it (the gateway stops)."""
+        if self.path is not None and self._keys:
+            cipherdb.close(self.db)
 
     def _write_unchanged(self) -> None:
-        """Into the snapshot, with the mail it speaks of."""
+        """Into the file, with the mail it speaks of."""
         held = self.account_ids()
         rows = [
             [*key, *state] for key, state in self.unchanged.items() if key[0] in held
@@ -1422,19 +1535,28 @@ class MailIndex:
         return figures
 
     def size_bytes(self) -> int:
+        """The size of the database, wherever it is."""
         pages = self.db.execute("PRAGMA page_count").fetchone()[0]
         size = self.db.execute("PRAGMA page_size").fetchone()[0]
         return int(pages) * int(size)
 
+    def memory_bytes(self) -> int:
+        """What the index holds in memory: its cache of pages, at most, and
+        the vectors of the search by meaning once a search loaded them."""
+        cache = CACHE_KIB * 1024 if self.path is not None and self._keys else self.size_bytes()
+        matrix = self._matrix[2] if self._matrix is not None else None
+        return cache + (int(getattr(matrix, "nbytes", 0)) if matrix is not None else 0)
+
     def snapshot_info(self) -> tuple[int, float] | None:
-        """``(size, last written)`` of the sealed file on disk, or None without one."""
-        if self.path is None:
+        """``(size, last written)`` of the encrypted file and its log, or None
+        without one."""
+        if self.path is None or not self._keys:
             return None
         try:
             stat = self.path.stat()
         except OSError:
             return None
-        return stat.st_size, stat.st_mtime
+        return cipherdb.disk_bytes(self.path), stat.st_mtime
 
     def detail(self, account_id: str) -> dict[str, Any]:
         """Folders, size and date range of what one mailbox has in the index.
@@ -1682,7 +1804,7 @@ class MailIndex:
                         role=row[7],
                     )
                 )
-        except sqlite3.OperationalError as e:
+        except cipherdb.module().OperationalError as e:
             raise QueryError(f"That query cannot be run: {e}.") from e
         return hits, int(total)
 
@@ -1789,7 +1911,7 @@ class MailIndex:
                 ):
                     by_words.append(int(doc_id))
                     snippets[int(doc_id)] = (text or "", files or "")
-            except sqlite3.OperationalError:
+            except cipherdb.module().OperationalError:
                 by_words = []
         fused: dict[int, float] = {}
         for ranking in (by_meaning, by_words):
@@ -1860,24 +1982,6 @@ class MailIndex:
             for row in rows
         ]
         return hits, int(total)
-
-
-def _write_sealed(path: Path, key: bytes, data: bytes) -> None:
-    """Seal and write atomically, readable by the gateway's user only."""
-    blob = seal(key, data)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(blob)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except BaseException:
-        with contextlib.suppress(OSError):
-            tmp.unlink()
-        raise
-    os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------------------
@@ -1951,7 +2055,7 @@ class Indexer:
         self._poked: set[str] = set()
         self._everyone = True
         self._seeded: dict[str, float] = {}
-        # Folders found whole since this indexer started. One the snapshot
+        # Folders found whole since this indexer started. One the file
         # says is whole is checked once for what a later release reads again
         # (MailIndex.waiting) before it is skipped.
         self._checked: set[tuple[str, str, str]] = set()
@@ -1998,8 +2102,8 @@ class Indexer:
         if task is not None:
             task.cancel()
             # A round cut short may wait on a server to sign out: not for
-            # long, the snapshot comes first. The index is whole between two
-            # batches, so it can be written now.
+            # long, the file is closed first. The index is whole between two
+            # batches.
             await asyncio.wait([task], timeout=STOP_WAIT)
         await self.index.save(force=True)
 

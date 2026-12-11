@@ -135,3 +135,24 @@ def _fresh_probe_budget():
     if web is not None:
         web._probe_log.clear()
     yield
+
+
+def legacy_snapshot(index, path, key: bytes, *, drop: tuple[str, ...] = ()) -> None:
+    """Write what an index looked like before it was a file: its tables in a
+    SQLite database in memory, serialized and sealed (``mail_index.enc``).
+    ``drop``: statements run on that copy first (an older schema)."""
+    import sqlite3
+
+    from mail_mcp import cipherdb, fulltext
+
+    plain = sqlite3.connect(":memory:")
+    plain.executescript(
+        fulltext._SCHEMA + fulltext._VECTORS + fulltext._FILE_COUNTS
+        + fulltext._THEME_NAMES + fulltext._ATTACHED + fulltext._HOSTS
+    )
+    cipherdb.copy_tables(index.db, plain)
+    for statement in drop:
+        plain.execute(statement)
+    plain.commit()
+    fulltext._write_sealed(Path(path), key, plain.serialize())
+    plain.close()

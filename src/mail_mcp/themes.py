@@ -486,7 +486,7 @@ class ThemeCache:
 
     The vectors of the listed themes are kept for each list. What the
     language model named for each set of mailboxes is kept in the index
-    (:meth:`mail_mcp.fulltext.MailIndex.theme_names`), sealed with the mail
+    (:meth:`mail_mcp.fulltext.MailIndex.theme_names`), encrypted with the mail
     and saved at once, so that no run, not even after a restart, asks it
     again about a group it named.
     """

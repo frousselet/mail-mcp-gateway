@@ -5128,7 +5128,7 @@ def _with_housekeeping(app) -> None:
     """Run :func:`_maintenance` and the indexer for the app's lifetime.
 
     At the start the counts of the last run are read back. At the end what
-    took work to compute is written first (the index snapshot, the counts, the
+    took work to compute is written first (the index file, the counts, the
     calendar index), then the watches and clients are closed.
     """
     inner = app.router.lifespan_context
@@ -5168,7 +5168,7 @@ def _with_housekeeping(app) -> None:
                     # Before the index is saved: no vector arrives after it.
                     await server.SEMANTIC.stop()
                 if server.INDEXER is not None:
-                    # It writes the index snapshot if anything changed.
+                    # It folds the log of the index into its file.
                     await server.INDEXER.stop()
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()

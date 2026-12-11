@@ -645,7 +645,7 @@ def _record_refresh_reuse(client_id: str) -> None:
 
 
 def _build_index(store, habits=None):
-    """The full-text index, sealed with a key derived from the store's key."""
+    """The full-text index, encrypted with a key derived from the store's key."""
     from mail_mcp.fulltext import (
         DEFAULT_INTERVAL,
         DEFAULT_WORKERS,
@@ -656,7 +656,7 @@ def _build_index(store, habits=None):
     )
 
     path = os.environ.get("MAIL_INDEX_PATH", "").strip() or str(
-        store.path.with_name("mail_index.enc")
+        store.path.with_name("mail_index.db")
     )
     try:
         interval = float(os.environ.get("MAIL_INDEX_INTERVAL", "").strip() or DEFAULT_INTERVAL)
@@ -716,8 +716,8 @@ def _build_namer():
 
 
 def _build_calendar_index(store, embedder):
-    """The index of the events and tasks, in memory, with its sealed copy
-    next to the store (``calendar_index.enc``)."""
+    """The index of the events and tasks, in an encrypted file next to the
+    store (``calendar_index.db``)."""
     from mail_mcp.calendar_index import (
         DEFAULT_INTERVAL,
         KEY_PURPOSE,
@@ -738,7 +738,7 @@ def _build_calendar_index(store, embedder):
         ]
 
     index = CalendarIndex(
-        store.path.with_name("calendar_index.enc"), store.derived_keys(KEY_PURPOSE)
+        store.path.with_name("calendar_index.db"), store.derived_keys(KEY_PURPOSE)
     )
     return index, CalendarIndexer(index, accounts, interval=interval, embedder=embedder)
 

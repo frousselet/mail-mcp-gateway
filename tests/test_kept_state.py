@@ -15,7 +15,7 @@ import pytest
 from fake_imap import _message
 from test_calendar_index import _seed
 
-from mail_mcp import admin, calendar_index, calstats, mailstats, sealed, server, web
+from mail_mcp import admin, calendar_index, calstats, cipherdb, mailstats, sealed, server, web
 from mail_mcp.caldav_client import CalDavClient
 from mail_mcp.calendar_index import CalendarIndex, CalendarIndexer
 
@@ -257,8 +257,9 @@ async def test_the_calendar_index_comes_back_after_a_restart(
     while await indexer.compute_vectors():
         pass
     assert index.status("cal_test")["events"] == 3
-    await indexer.stop()  # the copy is written when the gateway stops
-    assert b"Dentiste" not in calendar_path.read_bytes()
+    await indexer.stop()  # the log is folded into the file when the gateway stops
+    assert index.path == calendar_path.with_suffix(".db")
+    assert b"Dentiste" not in _calendar_files(index)
 
     reopened = CalendarIndex(calendar_path, [key])
     assert await reopened.load() == "loaded"
@@ -276,23 +277,55 @@ async def test_the_calendar_index_comes_back_after_a_restart(
     await again.stop()
 
 
-async def test_the_calendar_copy_is_written_every_few_minutes_at_most(
+def _calendar_files(index) -> bytes:
+    return b"".join(f.read_bytes() for f in cipherdb.files(index.path) if f.exists())
+
+
+async def test_each_calendar_change_is_in_the_file_at_once(
     calendar_path, key, caldav_server, calendar_account
 ):
     _seed(caldav_server)
     index = CalendarIndex(calendar_path, [key])
     await index.load()
     indexer = _indexer(index, calendar_account, caldav_server)
-    await indexer.run_once()
+    await indexer.run_once()  # no save
+    other = CalendarIndex(calendar_path, [key])
+    assert await other.load() == "loaded"
+    assert other.status("cal_test")["events"] == 3
     assert index.dirty
-    assert await index.save() is True  # no copy yet: written at once
-    assert index.dirty is False
-    index.finish_account("cal_test")
-    assert index.dirty
-    assert await index.save() is False  # then not before SAVE_SECONDS
-    index.saved_at -= calendar_index.SAVE_SECONDS
     assert await index.save() is True
+    assert index.dirty is False
+    assert await index.save() is False  # nothing new
     await indexer.stop()
+
+
+async def test_the_sealed_copy_of_an_older_release_moves_into_the_file(
+    tmp_path, key, caldav_server, calendar_account
+):
+    import sqlite3
+
+    _seed(caldav_server)
+    index = CalendarIndex(tmp_path / "now" / "calendar_index.db", [key])
+    await _indexer(index, calendar_account, caldav_server).run_once()
+    plain = sqlite3.connect(":memory:")
+    plain.executescript(
+        "CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);" + calendar_index._SCHEMA
+    )
+    cipherdb.copy_tables(index.db, plain)
+    plain.commit()
+    legacy = tmp_path / "older" / "calendar_index.enc"
+    legacy.parent.mkdir()
+    sealed.SealedFile(legacy, [key], calendar_index.KEY_PURPOSE).write(plain.serialize())
+
+    moved = CalendarIndex(legacy, [key])
+    assert await moved.load() == "loaded"
+    assert moved.status("cal_test")["events"] == 3
+    assert moved.search("dentiste", ["cal_test"])[1] == 2
+    assert not legacy.exists()
+    assert b"Dentiste" not in _calendar_files(moved)
+    again = CalendarIndex(legacy, [key])
+    assert await again.load() == "loaded"
+    assert again.status("cal_test")["events"] == 3
 
 
 async def test_an_account_that_leaves_the_calendar_index_leaves_the_disk(
@@ -308,21 +341,27 @@ async def test_an_account_that_leaves_the_calendar_index_leaves_the_disk(
     )
     await indexer.run_once()
     await index.save(force=True)
-    assert calendar_path.exists()
+    assert CalendarIndex(calendar_path, [key]).status("cal_test")["events"] == 3
     wanted.clear()
     await indexer.step()
-    assert not calendar_path.exists()
+    # The file is made again: nothing of the entries in it.
+    again = CalendarIndex(calendar_path, [key])
+    assert await again.load() == "none"
+    assert again.status("cal_test") is None
+    assert b"Dentiste" not in _calendar_files(index)
+    assert await index.save() is False  # once is enough
     await indexer.stop()
 
 
-async def test_a_calendar_copy_of_another_format_is_set_aside(calendar_path, key, monkeypatch):
+async def test_a_calendar_file_of_another_format_is_set_aside(calendar_path, key, monkeypatch):
     index = CalendarIndex(calendar_path, [key])
     index.begin_account("cal_test", "print")
     await index.save(force=True)
     monkeypatch.setattr(calendar_index, "SCHEMA_VERSION", "2")
     later = CalendarIndex(calendar_path, [key])
+    assert later.found == cipherdb.SET_ASIDE
     assert await later.load() == "unreadable"
-    assert later.dirty  # replaced at the next save
+    assert later.path.with_name(later.path.name + ".unreadable").exists()
     stranger = CalendarIndex(calendar_path, [os.urandom(32)])
     assert await stranger.load() == "unreadable"
 

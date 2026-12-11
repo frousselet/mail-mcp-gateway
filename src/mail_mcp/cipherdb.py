@@ -180,3 +180,149 @@ def open_database(
         os.chmod(path, 0o600)
     _tune(db, cache_kib)
     return db, outcome
+
+
+def memory(*, schema: str = "", version: str = "", cache_kib: int = CACHE_KIB) -> Any:
+    """A database of the same SQLite in memory, never on disk: for an index
+    without a store (the tests), with the same ``info`` table."""
+    db = module().connect(":memory:", check_same_thread=False)
+    db.execute("PRAGMA temp_store = MEMORY")
+    db.execute(f"PRAGMA cache_size = -{max(64, int(cache_kib))}")
+    db.executescript(_INFO + schema)
+    if version:
+        db.execute("INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)", (version,))
+    db.commit()
+    return db
+
+
+def close(db: Any) -> None:
+    """Fold the write-ahead log into the database, then close it."""
+    checkpoint(db)
+    with contextlib.suppress(Exception):
+        db.close()
+
+
+def checkpoint(db: Any) -> None:
+    """Fold the write-ahead log into the database and empty it: what was
+    deleted is then gone from the log too."""
+    with contextlib.suppress(Exception):
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def quiet() -> None:
+    """SQLCipher writes a line to stderr for each page a wrong key cannot
+    open; the gateway says it once in its own log instead. Process-wide."""
+    with contextlib.suppress(Exception):
+        db = module().connect(":memory:")
+        try:
+            db.execute("PRAGMA cipher_log_level = NONE")
+        finally:
+            db.close()
+
+
+quiet()
+
+
+# --- the sealed snapshots of the releases that held an index in memory -------
+
+COPY_ROWS = 1000  # rows copied at a time
+
+
+def plain_from_snapshot(data: bytes) -> Any:
+    """A sealed snapshot, once opened (a serialized SQLite database), in memory."""
+    import sqlite3
+
+    db = sqlite3.connect(":memory:", check_same_thread=False)
+    db.execute("PRAGMA temp_store = MEMORY")
+    db.deserialize(data)
+    return db
+
+
+def copy_tables(source: Any, target: Any) -> int:
+    """Copy every table of ``source`` into the same tables of ``target``,
+    which already has them; returns how many rows were copied.
+
+    An FTS5 table is copied by its columns and rowid: FTS5 builds its own
+    tables again as the rows go in. A row of ``target`` with the same key is
+    replaced.
+    """
+    entries = source.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    virtual = [name for name, sql in entries if (sql or "").upper().startswith("CREATE VIRTUAL")]
+    copied = 0
+    for name, _sql in entries:
+        if any(name.startswith(f"{table}_") for table in virtual):
+            continue  # one of the tables of an FTS5 table
+        columns = [f'"{row[1]}"' for row in source.execute(f'PRAGMA table_info("{name}")')]
+        if not columns:
+            continue
+        if name in virtual:
+            columns.insert(0, "rowid")
+            target.execute(f'DELETE FROM "{name}"')
+        listed = ", ".join(columns)
+        insert = (
+            f'INSERT OR REPLACE INTO "{name}" ({listed}) '
+            f"VALUES ({', '.join('?' * len(columns))})"
+        )
+        cursor = source.execute(f'SELECT {listed} FROM "{name}"')
+        while rows := cursor.fetchmany(COPY_ROWS):
+            target.executemany(insert, rows)
+            copied += len(rows)
+        target.commit()
+    return copied
+
+
+# --- the check of the image ---------------------------------------------------
+
+
+def _check() -> int:
+    """Encrypt, search, read the files back: 0 when everything holds.
+
+    ``python -m mail_mcp.cipherdb --check``: run by the image's workflow,
+    natively and on an emulated processor without AVX2.
+    """
+    import tempfile
+
+    secret = "Rendez-vous chez Élise mercredi, code portail 4521"
+    schema = (
+        "CREATE VIRTUAL TABLE IF NOT EXISTS t USING fts5("
+        "body, tokenize = 'unicode61 remove_diacritics 2');"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "check.db"
+        first, second = os.urandom(32), os.urandom(32)
+        db, made = open_database(path, [first], schema=schema, version="1")
+        version = db.execute("PRAGMA cipher_version").fetchone()[0]
+        provider = db.execute("PRAGMA cipher_provider_version").fetchone()[0]
+        db.execute("INSERT INTO t (body) VALUES (?)", (secret,))
+        db.commit()
+        hits = db.execute("SELECT body FROM t WHERE t MATCH 'elise portail'").fetchall()
+        close(db)
+        raw = b"".join(file.read_bytes() for file in files(path) if file.exists())
+        clear = [word for word in ("portail", "Élise", "SQLite format") if word.encode() in raw]
+        db, rekeyed = open_database(path, [second, first], schema=schema, version="1")
+        again = db.execute("SELECT count(*) FROM t").fetchone()[0]
+        close(db)
+        db, refused = open_database(path, [os.urandom(32)], schema=schema, version="1")
+        close(db)
+    print(f"SQLCipher {version}, {provider}")
+    print(f"made: {made}; found: {len(hits)}; in clear in the files: {clear or 'nothing'}")
+    print(f"older key: {rekeyed}, {again} row; another key: {refused}")
+    good = (
+        made == CREATED and len(hits) == 1 and not clear
+        and rekeyed == REKEYED and again == 1 and refused == SET_ASIDE
+    )
+    print("ok" if good else "FAILED")
+    return 0 if good else 1
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:] == ["--check"]:
+        logging.basicConfig(level=logging.ERROR)
+        raise SystemExit(_check())
+    print("usage: python -m mail_mcp.cipherdb --check", file=sys.stderr)
+    raise SystemExit(2)
