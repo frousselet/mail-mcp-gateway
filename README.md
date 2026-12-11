@@ -116,6 +116,11 @@ the form, with the attendees, the title, the time, the place and the notes.
 A refusal saves nothing. An event without attendees, or a change to an
 event someone else organizes, writes to nobody and is not checked.
 
+When a mail or calendar server refuses a password and the client
+shows links, the call returns a link to the mailbox's or calendar's page in
+the gateway, where the user types the password again; the password never goes
+through the conversation. A second refusal returns the error itself.
+
 ### DLP
 
 Before anything goes out (`send_message`, `reply_message`, `forward_message`,
@@ -148,11 +153,6 @@ sent, a draft stays where it is, and an invitation is not saved) or **Block**
 new mailbox proposes *Warn* for every kind; mailboxes added before keep *Log*
 until you choose. An invitation follows the DLP of the mailbox whose
 guardrails it uses (see above), and only logs when there is none.
-
-When a mail or calendar server refuses a password and the client
-shows links, the call returns a link to the mailbox's or calendar's page in
-the gateway, where the user types the password again; the password never goes
-through the conversation. A second refusal returns the error itself.
 
 ### Sending as another address
 
