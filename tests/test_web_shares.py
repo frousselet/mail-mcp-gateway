@@ -255,5 +255,6 @@ async def test_the_index_of_a_share_is_turned_on_in_its_form(client, file_server
     page = await client.get(
         f"/shares/edit?connection_id={connection_id}&share_id={share.account_id}"
     )
-    assert 'id="index" name="index"' in page.text or 'name="index" ' in page.text
-    assert page.text.count(" checked") >= 4  # read only, index, OCR, natural language
+    # The edit form shows every switch as it was saved.
+    for name in ("read_only", "index", "index_ocr", "index_semantic"):
+        assert f'id="{name}" name="{name}" value="1" checked>' in page.text, name
