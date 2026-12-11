@@ -853,7 +853,7 @@ def _contacts_rows(connection: dict[str, Any]) -> str:
 
 def share_badge(read_only: bool) -> str:
     """What the agent may do with a share, in words."""
-    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can save files"), "write")
+    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can change files"), "write")
 
 
 def _share_rows(connection: dict[str, Any]) -> str:

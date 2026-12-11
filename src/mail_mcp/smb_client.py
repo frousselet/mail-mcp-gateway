@@ -26,8 +26,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import fnmatch
 import logging
+import os
+import secrets
 import threading
 import time
 import unicodedata
@@ -127,6 +130,22 @@ class Backend:
         """Create a file; never replace one."""
         raise NotImplementedError
 
+    def replace(self, source: list[str], target: list[str]) -> None:
+        """Put the file ``source`` in place of the file ``target``."""
+        raise NotImplementedError
+
+    def make_dir(self, names: list[str]) -> None:
+        """Create a folder; fail if anything of that name is there."""
+        raise NotImplementedError
+
+    def move(self, source: list[str], target: list[str]) -> None:
+        """Rename or move, inside the share; never over something there."""
+        raise NotImplementedError
+
+    def remove(self, names: list[str], is_dir: bool) -> None:
+        """Delete a file, a link, or an empty folder."""
+        raise NotImplementedError
+
     def close(self) -> None:
         pass
 
@@ -168,6 +187,9 @@ _STATUS_MESSAGES = {
     0xC0000033: "The file server does not accept that name.",  # OBJECT_NAME_INVALID
     0xC000007F: "The share is full.",  # DISK_FULL
     0xC0000056: "That file is being deleted.",  # DELETE_PENDING
+    0xC0000121: "The file server does not let that be deleted.",  # CANNOT_DELETE
+    0xC00000D4: "The file server cannot move that from one of its disks to another.",
+    # NOT_SAME_DEVICE
 }
 # The sign-in was refused: LOGON_FAILURE, WRONG_PASSWORD, PASSWORD_EXPIRED.
 _REFUSED = {0xC000006D, 0xC000006A, 0xC0000071}
@@ -438,6 +460,30 @@ class SmbBackend(Backend):
 
         self._call("the writing", write)
 
+    def replace(self, source: list[str], target: list[str]) -> None:
+        import smbclient
+
+        self._call("the replacing", smbclient.replace, self._unc(source), self._unc(target),
+                   **self._kwargs())
+
+    def make_dir(self, names: list[str]) -> None:
+        import smbclient
+
+        self._call("the folder creation", smbclient.mkdir, self._unc(names), **self._kwargs())
+
+    def move(self, source: list[str], target: list[str]) -> None:
+        import smbclient
+
+        self._call("the move", smbclient.rename, self._unc(source), self._unc(target),
+                   **self._kwargs())
+
+    def remove(self, names: list[str], is_dir: bool) -> None:
+        import smbclient
+
+        # Both open the name itself, a link included, never what it points to.
+        function = smbclient.rmdir if is_dir else smbclient.remove
+        self._call("the deletion", function, self._unc(names), **self._kwargs())
+
 
 class LocalBackend(Backend):
     """A folder of the disk standing for a share: for the tests only."""
@@ -469,6 +515,8 @@ class LocalBackend(Backend):
             return SmbError("That is a folder, not a file.")
         if isinstance(error, NotADirectoryError):
             return SmbError("That is a file, not a folder.")
+        if error.errno == errno.ENOTEMPTY:
+            return SmbError("That folder is not empty.")
         return SmbError(f"Error: {error}")
 
     def check(self) -> dict[str, Any]:
@@ -502,6 +550,37 @@ class LocalBackend(Backend):
         try:
             with self._path(names).open("xb") as handle:
                 handle.write(data)
+        except OSError as e:
+            raise self._fail(e) from e
+
+    def replace(self, source: list[str], target: list[str]) -> None:
+        try:
+            if self._path(target).is_dir():
+                raise IsADirectoryError(str(target))
+            os.replace(self._path(source), self._path(target))
+        except OSError as e:
+            raise self._fail(e) from e
+
+    def make_dir(self, names: list[str]) -> None:
+        try:
+            self._path(names).mkdir()
+        except OSError as e:
+            raise self._fail(e) from e
+
+    def move(self, source: list[str], target: list[str]) -> None:
+        try:
+            if self._path(target).exists() or self._path(target).is_symlink():
+                raise FileExistsError(str(target))
+            self._path(source).rename(self._path(target))
+        except OSError as e:
+            raise self._fail(e) from e
+
+    def remove(self, names: list[str], is_dir: bool) -> None:
+        try:
+            if is_dir:
+                self._path(names).rmdir()
+            else:
+                self._path(names).unlink()
         except OSError as e:
             raise self._fail(e) from e
 
@@ -574,19 +653,113 @@ class SmbClient:
         ))
         return info, data
 
-    async def write_new(self, path: str | None, data: bytes) -> FileInfo:
-        """Save a new file; a file already there is never replaced."""
+    def _writable(self) -> None:
         if self.account.read_only:
             raise SmbError(
                 f"The share {self.account.label} is connected read-only, so the agent "
-                "cannot save files there. Change that in the web UI if you meant to.")
+                "cannot change files there. Change that in the web UI if you meant to.")
+
+    def _named(self, path: str | None, what: str) -> list[str]:
         names = self._names(path)
         if not names:
-            raise SmbError("Name the file to save.")
+            raise SmbError(f"Name the {what} inside the share.")
+        return names
+
+    async def write_new(self, path: str | None, data: bytes) -> FileInfo:
+        """Save a new file; a file already there is never replaced."""
+        self._writable()
+        names = self._named(path, "file to save")
         await self._run(self._backend.write_new, names, data, timeout=max(
             self.account.timeout, 60.0
         ))
         return await self.stat(join(names))
+
+    async def write_over(self, path: str | None, data: bytes) -> FileInfo:
+        """Put new content in place of a file that is there.
+
+        The content goes to a new file beside it first, which then takes the
+        file's place in one step: a connection lost halfway leaves the old
+        file as it was (and at worst the new one under a hidden name).
+        """
+        self._writable()
+        names = self._named(path, "file to replace")
+        current = await self.stat(join(names))
+        if current.is_dir:
+            raise SmbError(f"{current.path} is a folder, not a file.")
+        if current.link:
+            raise SmbError(f"{current.path} is a link, and the gateway does not follow links.")
+        spare = [*names[:-1], f".~mmg-{secrets.token_hex(4)}-{names[-1]}"]
+        timeout = max(self.account.timeout, 60.0)
+        await self._run(self._backend.write_new, spare, data, timeout=timeout)
+        try:
+            await self._run(self._backend.replace, spare, names)
+        except SmbError:
+            with contextlib.suppress(SmbError):
+                await self._run(self._backend.remove, spare, False)
+            raise
+        return await self.stat(join(names))
+
+    async def make_dir(self, path: str | None) -> FileInfo:
+        """Create one folder, in a folder that is there."""
+        self._writable()
+        names = self._named(path, "folder to create")
+        await self._run(self._backend.make_dir, names)
+        return await self.stat(join(names))
+
+    async def move_target(
+        self, path: str | None, to: str | None
+    ) -> tuple[FileInfo, list[str]]:
+        """What ``move`` would move, and where: ``to`` is the new path, or a
+        folder that is there to put it in under its own name ("" for the top
+        of the share's folder). Raises if anything is already at that place."""
+        self._writable()
+        source = self._named(path, "file or folder to move")
+        target = self._names(to)
+        item = await self.stat(join(source))
+        if target:
+            try:
+                place = await self.stat(join(target))
+            except SmbError:
+                place = None
+            if place is not None and place.is_dir and not place.link:
+                target = [*target, source[-1]]
+        else:
+            target = [source[-1]]
+        if target == source:
+            raise SmbError(f"{item.path} is already there.")
+        if item.is_dir and target[: len(source)] == source:
+            raise SmbError(f"{item.path} cannot go inside itself.")
+        try:
+            there = await self.stat(join(target))
+        except SmbError:
+            there = None
+        if there is not None:
+            raise SmbError(
+                f"{there.path} is already there, and the gateway never replaces anything "
+                "when it moves: pick another name, or delete that one first.")
+        if target[:-1]:
+            parent = await self.stat(join(target[:-1]))
+            if not parent.is_dir or parent.link:
+                raise SmbError(f"{parent.path} is not a folder.")
+        return item, target
+
+    async def move(self, path: str | None, to: str | None) -> tuple[FileInfo, FileInfo]:
+        """Rename or move a file or a folder inside the share (see
+        :meth:`move_target`); returns what was moved, and where it is now."""
+        item, target = await self.move_target(path, to)
+        await self._run(self._backend.move, clean_path(item.path), target)
+        return item, await self.stat(join(target))
+
+    async def remove(self, path: str | None) -> FileInfo:
+        """Delete a file, or a folder that is empty. A link is deleted itself,
+        never what it points to. Returns what was deleted."""
+        self._writable()
+        names = self._named(path, "file or folder to delete")
+        item = await self.stat(join(names))
+        # A link to a folder is a folder to SMB (removed as one, link only);
+        # the disk folder of the tests marks links as files.
+        await self._run(self._backend.remove, names, item.is_dir)
+        return item
 
     async def find(
         self, query: str, path: str | None = "", *, limit: int = 100,

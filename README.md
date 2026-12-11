@@ -5,7 +5,7 @@ any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
 sort and send mail, leave mailing lists, read and write calendars and tasks, find
 people and sort arriving mail with the server's own filters or with rules the
-gateway runs itself, through **56 tools**.
+gateway runs itself, through **60 tools**.
 
 It is built to be run once and shared:
 
@@ -226,7 +226,7 @@ tools, one with a calendar account alone the 16 calendar and task tools.
 | a mailbox with filters (Sieve)      | `list_filters`, `get_filter`, `set_filter`, `delete_filter` |
 | a calendar account                  | the 10 event tools and the 6 task tools           |
 | an address book                     | `search_contacts`, `get_contact`                  |
-| a file share                        | `list_files`, `find_files`, `get_file`, `save_attachment` |
+| a file share                        | `list_files`, `find_files`, `get_file`, `save_attachment`, `put_file`, `make_folder`, `move_file`, `delete_file` |
 | a mailbox or a calendar account     | the `today` prompt                                |
 
 A call to a tool the connector does not show answers `Unknown tool`, with what
@@ -354,15 +354,25 @@ imported cards are written by others.
 | `find_files`        | Find files and folders by name, from a folder down: words (case and accents aside) or a pattern |
 | `get_file`          | Read one file, as `get_attachment` reads an attachment: pictures as pictures, PDF and office files as their text, text inline, anything else base64; same ceiling |
 | `save_attachment`   | Save an attachment of a message in a share, straight from the mail server; never replaces a file; `dry_run` |
+| `put_file`          | Save a file (text, or base64): a new one, or in place of a file with `replace`; `dry_run` |
+| `make_folder`       | Create a folder and the missing folders above it; `dry_run`      |
+| `move_file`         | Rename or move a file or a folder inside the share, never over anything there; `dry_run` |
+| `delete_file`       | Delete one file, link or empty folder, for good; `dry_run`       |
 
 The gateway is an SMB client: it signs in to a share that a Samba server, a
 NAS, a Mac or a Windows machine serves, and never serves files itself.
 Attach a share to a connector with **Add a share**: the server (from the list
 below), the share, a folder inside it if the agent should see only that
 folder, and the account. A share is **Read only** by default: the agent finds
-and reads files, and never saves one. Turned off, the agent may also save new
-files there (`save_attachment`); it still never replaces, moves or deletes
-one.
+and reads files, and never saves one. Turned off, the agent may also save,
+replace, create folders, move and delete there.
+
+SMB has no trash, so the writing tools are careful: `save_attachment` and
+`move_file` never replace anything; `put_file` replaces a file only with
+`replace=true`, and writes the new content beside it first, then swaps the
+two in one step, so a lost connection leaves the old file whole; `delete_file`
+deletes one file, one link (never what it points to) or one empty folder, and
+never a folder with something in it. All of them take `dry_run`.
 
 A file of a share can go out as an attachment: `send_message`,
 `reply_message`, `save_draft`, `edit_message` and `update_draft` take

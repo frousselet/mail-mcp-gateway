@@ -668,7 +668,7 @@
  "Add a share": "공유 폴더 추가",
  "Add share": "공유 폴더 추가",
  "The agent finds and reads files, and never saves one.": "에이전트는 파일을 찾고 읽기만 하며, 저장하지 않습니다.",
- "Can save files": "파일을 저장할 수 있음",
+ "Can change files": "파일을 변경할 수 있음",
  "Share added. The agent can use it right away.": "공유 폴더가 추가되었습니다. 에이전트가 바로 사용할 수 있습니다.",
  "Share settings saved.": "공유 폴더 설정이 저장되었습니다.",
  "Share removed from that connector.": "해당 커넥터에서 공유 폴더를 제거했습니다.",
