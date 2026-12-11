@@ -2467,6 +2467,22 @@ async function testContacts(button) {
   }
 }
 
+// --- share form ------------------------------------------------------------
+const SHARE_FIELDS = ['host', 'share', 'folder', 'username', 'secret', 'connection_id', 'share_id'];
+
+async function testShare(button) {
+  const restore = busy(button, T('Testing'));
+  setStatus('probe', T('Testing'), 'busy');
+  try {
+    const result = await postJSON('/test-share', fields(SHARE_FIELDS));
+    setStatus('probe', result.message, result.ok ? 'ok' : 'error');
+  } catch (error) {
+    setStatus('probe', error.message, 'error');
+  } finally {
+    restore();
+  }
+}
+
 // --- copy ------------------------------------------------------------------
 async function copyValue(button) {
   const source = $(button.dataset.copy);
@@ -3010,6 +3026,7 @@ const ACTIONS = {
   'test-mailbox': testMailbox,
   'test-calendar': testCalendar,
   'test-contacts': testContacts,
+  'test-share': testShare,
   copy: copyValue,
   'reveal-secret': revealSecret,
 };

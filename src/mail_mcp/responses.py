@@ -4,9 +4,9 @@ The answer an agent got explains what it did next, so the log keeps it, with
 three limits:
 
 - the text is cut at :data:`RESPONSE_CHARS` characters;
-- an attachment is never kept: for ``get_attachment``, and for
-  ``get_raw_message`` (a whole message, attachments included), only the first
-  line of the answer (name, type and size) is;
+- a file is never kept: for ``get_attachment``, ``get_file`` (a file of a
+  share), and ``get_raw_message`` (a whole message, attachments included),
+  only the first line of the answer (name, type and size) is;
 - pictures, sounds and embedded files an answer carries are named with their
   type and size, never copied.
 
@@ -36,7 +36,7 @@ logger = logging.getLogger("mail-mcp.responses")
 RESPONSE_CHARS = 4000
 NONCE_BYTES = 12
 # Tools whose answer is a file: only its first line (name, type, size) is kept.
-FILE_TOOLS = frozenset({"get_attachment", "get_raw_message"})
+FILE_TOOLS = frozenset({"get_attachment", "get_raw_message", "get_file"})
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS responses (

@@ -20,6 +20,7 @@ MAIL = "mail"
 FILTERS = "filters"  # Sieve on the mail server, for the mailboxes with the option
 CALENDARS = "calendars"  # events and tasks
 CONTACTS = "contacts"
+SHARES = "shares"  # file shares (SMB)
 
 TOOLS: dict[str, str] = {
     "list_accounts": ACCOUNTS,
@@ -78,6 +79,12 @@ TOOLS: dict[str, str] = {
     # Contacts
     "search_contacts": CONTACTS,
     "get_contact": CONTACTS,
+    # File shares. save_attachment needs a mailbox too; it says so when called
+    # without one.
+    "list_files": SHARES,
+    "find_files": SHARES,
+    "get_file": SHARES,
+    "save_attachment": SHARES,
 }
 
 # A prompt is shown when the connector holds one of its kinds.
@@ -99,11 +106,13 @@ MISSING: dict[str, str] = {
     FILTERS: "mailbox with filters (Sieve)",
     CALENDARS: "calendar account",
     CONTACTS: "address book",
+    SHARES: "file share",
 }
 
 
 def kinds(
-    mailboxes: Iterable[Any], calendars: Iterable[Any], address_books: Iterable[Any]
+    mailboxes: Iterable[Any], calendars: Iterable[Any], address_books: Iterable[Any],
+    shares: Iterable[Any] = (),
 ) -> frozenset[str]:
     """The kinds of a connector, from its accounts (objects or stored records)."""
     boxes = list(mailboxes)
@@ -116,6 +125,8 @@ def kinds(
         held.add(CALENDARS)
     if any(True for _ in address_books):
         held.add(CONTACTS)
+    if any(True for _ in shares):
+        held.add(SHARES)
     return frozenset(held)
 
 
@@ -125,6 +136,7 @@ def record_kinds(record: dict[str, Any]) -> frozenset[str]:
         record.get("accounts", {}).values(),
         record.get("calendars", {}).values(),
         record.get("contacts", {}).values(),
+        record.get("shares", {}).values(),
     )
 
 

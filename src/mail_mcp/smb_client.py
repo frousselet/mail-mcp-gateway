@@ -1,0 +1,635 @@
+"""The SMB client: what the gateway does on a file share.
+
+It speaks SMB 2 and 3 through smbprotocol (pure Python), always signed and
+always encrypted (SMB 3): a server that cannot encrypt is refused, as a mail
+server without TLS is. It signs in with NTLM, the username and password of
+the share account.
+
+Where it connects: only to an address of a server the administrator listed
+(:func:`mail_mcp.netguard.smb_addresses`), resolved once. smbprotocol follows
+DFS referrals to other servers by itself, and keeps them in a cache shared by
+the whole process; here every connection goes through a cache that refuses
+any server but the checked address (:class:`_PinnedConnections`), and
+referrals are never kept (:func:`_no_referrals`). Each share account has its
+own connections, so two users never share an SMB session.
+
+smbprotocol blocks: every call runs in a worker thread, one at a time for a
+given share, within the account's timeout. A server that stops answering
+loses its connection, and the next call opens a new one.
+
+The work itself is done by a *backend*, so that the tests can run the same
+client on a folder of the disk (:class:`LocalBackend`); the gateway always
+uses :class:`SmbBackend`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import fnmatch
+import logging
+import threading
+import time
+import unicodedata
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from mail_mcp import netguard
+from mail_mcp.shares import ShareAccount, SharePathError, clean_path, join
+
+logger = logging.getLogger("mail-mcp.smb")
+
+# FILE_ATTRIBUTE_* (MS-FSCC 2.6).
+ATTR_HIDDEN = 0x2
+ATTR_DIRECTORY = 0x10
+ATTR_REPARSE_POINT = 0x400
+
+# How long find_files walks the folders before it answers with what it found.
+FIND_SECONDS = 60.0
+
+
+class SmbError(Exception):
+    """A failure to show the agent: ``message`` for it, ``detail`` for the log."""
+
+    def __init__(self, message: str, detail: str = "", account_id: str = ""):
+        super().__init__(message)
+        self.message = message
+        self.detail = detail
+        self.account_id = account_id
+
+    def __str__(self) -> str:
+        return self.message
+
+
+@dataclass
+class FileInfo:
+    """One file or folder, as the agent sees it."""
+
+    path: str  # inside the share's folder, "/" between names
+    name: str
+    is_dir: bool
+    size: int = 0
+    modified: datetime | None = None
+    hidden: bool = False
+    link: bool = False  # a reparse point (a link): never followed
+
+
+def _fold(text: str) -> str:
+    """Case and accents set aside, for matching names."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+class NameMatcher:
+    """Does a file name match what the agent looks for?
+
+    With ``*`` or ``?``, a pattern on the whole name (``*.pdf``); otherwise
+    every word must be in the name. Case and accents never count.
+    """
+
+    def __init__(self, query: str):
+        self.query = query.strip()
+        folded = _fold(self.query)
+        self.pattern = folded if any(c in folded for c in "*?[") else ""
+        self.words = [] if self.pattern else folded.split()
+
+    def __call__(self, name: str) -> bool:
+        folded = _fold(name)
+        if self.pattern:
+            return fnmatch.fnmatchcase(folded, self.pattern)
+        return all(word in folded for word in self.words)
+
+
+# ---------------------------------------------------------------------------
+# Backends: blocking, called in a worker thread
+# ---------------------------------------------------------------------------
+
+
+class Backend:
+    """The operations of a share, by folder names inside its folder."""
+
+    def check(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def list_dir(self, names: list[str], pattern: str = "*") -> list[FileInfo]:
+        raise NotImplementedError
+
+    def stat(self, names: list[str]) -> FileInfo:
+        raise NotImplementedError
+
+    def read(self, names: list[str], limit: int) -> bytes:
+        """At most ``limit`` bytes of a file, from its start."""
+        raise NotImplementedError
+
+    def write_new(self, names: list[str], data: bytes) -> None:
+        """Create a file; never replace one."""
+        raise NotImplementedError
+
+    def close(self) -> None:
+        pass
+
+    def abort(self) -> None:
+        """Drop the connection from another thread (a call that hangs)."""
+        self.close()
+
+
+def _status(error: BaseException) -> int:
+    """The NT status an smbprotocol error carries, or 0."""
+    status = getattr(error, "ntstatus", None)
+    if status is None:
+        try:
+            status = getattr(error, "status", None)
+        except Exception:  # SMBResponseException reads it from the header
+            status = None
+    return int(status or 0)
+
+
+# NT status codes (MS-ERREF 2.3.1) and what the agent is told.
+_STATUS_MESSAGES = {
+    0xC000006D: "The file server {host} refused the username or the password.",  # LOGON_FAILURE
+    0xC000006A: "The file server {host} refused the username or the password.",  # WRONG_PASSWORD
+    0xC0000072: "The account {username} is disabled on {host}.",  # ACCOUNT_DISABLED
+    0xC0000234: "The account {username} is locked out on {host}.",  # ACCOUNT_LOCKED_OUT
+    0xC0000071: "The password of {username} on {host} has expired.",  # PASSWORD_EXPIRED
+    0xC00000CC: "{host} has no share named {share!r}.",  # BAD_NETWORK_NAME
+    0xC0000022: "The file server refused this to {username} (access denied).",  # ACCESS_DENIED
+    0xC0000061: "The file server refused this to {username} (access denied).",
+    0xC0000034: "There is no such file or folder in the share.",  # OBJECT_NAME_NOT_FOUND
+    0xC000003A: "There is no such file or folder in the share.",  # OBJECT_PATH_NOT_FOUND
+    0xC000000F: "There is no such file or folder in the share.",  # NO_SUCH_FILE
+    0xC0000225: "There is no such file or folder in the share.",  # NOT_FOUND
+    0xC0000035: "A file or folder of that name is already there.",  # OBJECT_NAME_COLLISION
+    0xC00000BA: "That is a folder, not a file.",  # FILE_IS_A_DIRECTORY
+    0xC0000103: "That is a file, not a folder.",  # NOT_A_DIRECTORY
+    0xC0000043: "Another program holds that file open.",  # SHARING_VIOLATION
+    0xC0000101: "That folder is not empty.",  # DIRECTORY_NOT_EMPTY
+    0xC0000033: "The file server does not accept that name.",  # OBJECT_NAME_INVALID
+    0xC000007F: "The share is full.",  # DISK_FULL
+    0xC0000056: "That file is being deleted.",  # DELETE_PENDING
+}
+# The sign-in was refused: LOGON_FAILURE, WRONG_PASSWORD, PASSWORD_EXPIRED.
+_REFUSED = {0xC000006D, 0xC000006A, 0xC0000071}
+# The server dropped the session: the next call signs in again.
+_SESSION_GONE = {0xC0000203, 0xC00000C9}  # USER_SESSION_DELETED, NETWORK_NAME_DELETED
+
+
+def _when(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, int | float) and value > 0:
+        return datetime.fromtimestamp(value, tz=UTC)
+    return None
+
+
+class _PinnedConnections(dict):
+    """smbprotocol's connection cache, for one share account: it refuses any
+    server but the address that was checked.
+
+    smbprotocol looks a server up in the cache before it connects to it, for
+    the server of the path and for any server a DFS referral names. A server
+    other than the checked one stops there, before any connection is made.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.allowed: set[str] = set()
+
+    def get(self, key, default=None):
+        if key not in self.allowed:
+            raise SmbError(
+                "The file server pointed to another server (a DFS referral), and the "
+                "gateway only opens the server it was given.",
+                detail=f"refused connection key {key}",
+            )
+        return super().get(key, default)
+
+
+def _no_referrals() -> None:
+    """Never keep a DFS referral: smbprotocol keeps them for the whole process
+    (any user's paths), and follows them to other servers."""
+    from smbclient import ClientConfig
+
+    config = ClientConfig(skip_dfs=True)
+    config.cache_referral = lambda referral: None
+
+
+class SmbBackend(Backend):
+    """A share over SMB, through smbprotocol's ``smbclient`` functions."""
+
+    def __init__(self, account: ShareAccount):
+        self.account = account
+        self._connections = _PinnedConnections()
+        self._server = ""  # the checked address this backend connects to
+
+    # --- connection ---
+
+    def _kwargs(self) -> dict[str, Any]:
+        return {
+            "username": self.account.username,
+            "password": self.account.secret,
+            "port": self.account.port,
+            "encrypt": True,
+            "connection_timeout": self.account.timeout,
+            "connection_cache": self._connections,
+            "auth_protocol": "ntlm",
+        }
+
+    def _connect(self) -> str:
+        import smbclient
+
+        if self._server:
+            return self._server
+        _no_referrals()
+        try:
+            addresses = netguard.smb_addresses(self.account.host, self.account.port)
+        except netguard.TargetError as e:
+            raise SmbError(str(e)) from e
+        except OSError as e:
+            raise SmbError(
+                f"The file server {self.account.host} cannot be found: {e}.") from e
+        errors: list[Exception] = []
+        for address in addresses:
+            key = f"{address.lower()}:{self.account.port}"
+            self._connections.allowed = {key}
+            try:
+                smbclient.register_session(address, **self._kwargs())
+            except Exception as e:
+                errors.append(e)
+                self._drop()
+                continue
+            self._server = address
+            return address
+        self._connections.allowed = set()
+        raise self._error(errors[0] if errors else OSError("no address"), during="connect")
+
+    def _drop(self) -> None:
+        import smbclient
+
+        with contextlib.suppress(Exception):
+            smbclient.reset_connection_cache(
+                fail_on_error=False, connection_cache=self._connections
+            )
+        self._connections.clear()
+
+    def close(self) -> None:
+        self._drop()
+        self._server = ""
+        self._connections.allowed = set()
+
+    def _unc(self, names: list[str]) -> str:
+        server = self._connect()
+        parts = [server, self.account.share, *self.account.folder_names(), *names]
+        return "\\\\" + "\\".join(parts)
+
+    def _call(self, during: str, function, *args, **kwargs):
+        """Run one smbclient call, once more on a fresh connection if the old
+        one was closed under it (the server restarted, an idle timeout)."""
+        from smbprotocol.exceptions import SMBConnectionClosed
+
+        try:
+            return function(*args, **kwargs)
+        except SmbError:
+            raise
+        except SMBConnectionClosed:
+            server = self._server
+            self.close()
+            if self._connect() != server:  # the path names the old address
+                raise SmbError(
+                    f"The connection to {self.account.host} was lost; try again."
+                ) from None
+        except Exception as e:
+            if _status(e) in _SESSION_GONE or (
+                isinstance(e, ValueError) and "Failed to connect" in str(e)
+            ):
+                self.close()
+            raise self._error(e, during=during) from e
+        try:
+            return function(*args, **kwargs)
+        except SmbError:
+            raise
+        except Exception as e:
+            self.close()
+            raise self._error(e, during=during) from e
+
+    def _error(self, error: Exception, *, during: str) -> SmbError:
+        """What went wrong, in words for the agent; the library's text goes to
+        the detail (the log)."""
+        from smbprotocol.exceptions import SMBAuthenticationError, SMBException
+
+        account = self.account
+        detail = f"{type(error).__name__}: {error}"
+        status = _status(error)
+        message = _STATUS_MESSAGES.get(status, "")
+        if message:
+            message = message.format(
+                host=account.host, share=account.share, username=account.username
+            )
+        elif isinstance(error, SMBAuthenticationError):
+            message = f"The file server {account.host} refused the username or the password."
+        elif isinstance(error, SMBException) and "encrypt" in str(error).lower():
+            message = (
+                f"The file server {account.host} cannot encrypt the connection (SMB 3), "
+                "and the gateway does not open a share in the clear."
+            )
+        elif isinstance(error, ValueError) and "Failed to connect" in str(error):
+            message = f"Cannot connect to the file server at {account.host}:{account.port}."
+        elif isinstance(error, SMBException | OSError):
+            message = f"The file server {account.host} answered with an error during {during}."
+        else:
+            message = f"Unexpected error during {during} on {account.host}."
+        # Only a refused sign-in names the account: the agent's client may then
+        # show the user a link to enter the password again.
+        refused = status in _REFUSED or isinstance(error, SMBAuthenticationError)
+        return SmbError(message, detail=detail, account_id=account.account_id if refused else "")
+
+    # --- operations ---
+
+    def check(self) -> dict[str, Any]:
+        try:
+            entries = self.list_dir([])
+        except SmbError as e:
+            if e.message != _STATUS_MESSAGES[0xC0000034]:
+                raise
+            # A missing share answers as a missing path once smbprotocol has
+            # asked the server for a DFS referral: say what was looked for.
+            where = f" (or no folder {self.account.folder!r} in it)" if self.account.folder else ""
+            raise SmbError(
+                f"{self.account.host} has no share named {self.account.share!r}{where}.",
+                detail=e.detail,
+            ) from e
+        return {"server": self._server, "items": len(entries)}
+
+    def list_dir(self, names: list[str], pattern: str = "*") -> list[FileInfo]:
+        import smbclient
+
+        unc = self._unc(names)
+
+        def scan() -> list[FileInfo]:
+            found: list[FileInfo] = []
+            with smbclient.scandir(unc, search_pattern=pattern or "*", **self._kwargs()) as it:
+                for entry in it:
+                    info = entry.smb_info
+                    attributes = int(info.file_attributes)
+                    found.append(FileInfo(
+                        path=join([*names, entry.name]),
+                        name=entry.name,
+                        is_dir=bool(attributes & ATTR_DIRECTORY),
+                        size=int(info.end_of_file),
+                        modified=_when(info.last_write_time),
+                        hidden=bool(attributes & ATTR_HIDDEN),
+                        link=bool(attributes & ATTR_REPARSE_POINT),
+                    ))
+            return found
+
+        return self._call("the listing", scan)
+
+    def stat(self, names: list[str]) -> FileInfo:
+        import smbclient
+
+        unc = self._unc(names)
+        result = self._call(
+            "the lookup", smbclient.stat, unc, follow_symlinks=False, **self._kwargs()
+        )
+        attributes = int(getattr(result, "st_file_attributes", 0) or 0)
+        return FileInfo(
+            path=join(names),
+            name=names[-1] if names else "",
+            is_dir=bool(attributes & ATTR_DIRECTORY),
+            size=int(result.st_size),
+            modified=_when(result.st_mtime),
+            hidden=bool(attributes & ATTR_HIDDEN),
+            link=bool(attributes & ATTR_REPARSE_POINT),
+        )
+
+    def read(self, names: list[str], limit: int) -> bytes:
+        import smbclient
+
+        unc = self._unc(names)
+
+        def read() -> bytes:
+            with smbclient.open_file(
+                unc, mode="rb", share_access="r", buffering=0, **self._kwargs()
+            ) as handle:
+                chunks: list[bytes] = []
+                left = limit
+                while left > 0:
+                    chunk = handle.read(left)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    left -= len(chunk)
+                return b"".join(chunks)
+
+        return self._call("the reading", read)
+
+    def write_new(self, names: list[str], data: bytes) -> None:
+        import smbclient
+
+        unc = self._unc(names)
+
+        def write() -> None:
+            with smbclient.open_file(unc, mode="xb", buffering=0, **self._kwargs()) as handle:
+                view = memoryview(data)
+                while view:
+                    written = handle.write(view)
+                    view = view[written:]
+
+        self._call("the writing", write)
+
+
+class LocalBackend(Backend):
+    """A folder of the disk standing for a share: for the tests only."""
+
+    def __init__(self, root: str | Path, account: ShareAccount | None = None):
+        self.root = Path(root)
+        self.account = account
+        self.calls: list[str] = []
+
+    def _path(self, names: list[str]) -> Path:
+        folder = self.account.folder_names() if self.account else []
+        return self.root.joinpath(*folder, *names)
+
+    def _info(self, path: Path, names: list[str]) -> FileInfo:
+        stat = path.lstat()
+        return FileInfo(
+            path=join(names), name=names[-1] if names else "",
+            is_dir=path.is_dir() and not path.is_symlink(), size=stat.st_size,
+            modified=datetime.fromtimestamp(stat.st_mtime, tz=UTC),
+            hidden=(names[-1] if names else "").startswith("."), link=path.is_symlink(),
+        )
+
+    def _fail(self, error: OSError) -> SmbError:
+        if isinstance(error, FileNotFoundError):
+            return SmbError("There is no such file or folder in the share.")
+        if isinstance(error, FileExistsError):
+            return SmbError("A file or folder of that name is already there.")
+        if isinstance(error, IsADirectoryError):
+            return SmbError("That is a folder, not a file.")
+        if isinstance(error, NotADirectoryError):
+            return SmbError("That is a file, not a folder.")
+        return SmbError(f"Error: {error}")
+
+    def check(self) -> dict[str, Any]:
+        return {"server": "local", "items": len(self.list_dir([]))}
+
+    def list_dir(self, names: list[str], pattern: str = "*") -> list[FileInfo]:
+        self.calls.append("list:" + join(names))
+        try:
+            entries = sorted(self._path(names).iterdir())
+        except OSError as e:
+            raise self._fail(e) from e
+        return [
+            self._info(entry, [*names, entry.name]) for entry in entries
+            if fnmatch.fnmatch(entry.name.lower(), (pattern or "*").lower())
+        ]
+
+    def stat(self, names: list[str]) -> FileInfo:
+        try:
+            return self._info(self._path(names), names)
+        except OSError as e:
+            raise self._fail(e) from e
+
+    def read(self, names: list[str], limit: int) -> bytes:
+        try:
+            with self._path(names).open("rb") as handle:
+                return handle.read(limit)
+        except OSError as e:
+            raise self._fail(e) from e
+
+    def write_new(self, names: list[str], data: bytes) -> None:
+        try:
+            with self._path(names).open("xb") as handle:
+                handle.write(data)
+        except OSError as e:
+            raise self._fail(e) from e
+
+
+# ---------------------------------------------------------------------------
+# The client the tools use
+# ---------------------------------------------------------------------------
+
+
+class SmbClient:
+    """One share account's client: calls in turn, in a worker thread."""
+
+    def __init__(self, account: ShareAccount, *, backend: Backend | None = None):
+        self.account = account
+        self._backend = backend or SmbBackend(account)
+        self._lock = asyncio.Lock()
+        self._thread_lock = threading.Lock()
+        self._last_used = 0.0
+
+    def _names(self, path: str | None) -> list[str]:
+        try:
+            return clean_path(path)
+        except SharePathError as e:
+            raise SmbError(str(e)) from e
+
+    async def _run(self, function, *args, timeout: float | None = None):
+        async with self._lock:
+            self._last_used = time.time()
+
+            def work():
+                with self._thread_lock:
+                    return function(*args)
+
+            try:
+                return await asyncio.wait_for(
+                    asyncio.to_thread(work), timeout or self.account.timeout + 5
+                )
+            except TimeoutError:
+                # The thread may still wait on the socket: closing it frees it.
+                await asyncio.to_thread(self._backend.abort)
+                raise SmbError(
+                    f"The file server {self.account.host} did not answer in time."
+                ) from None
+
+    async def check(self) -> dict[str, Any]:
+        return await self._run(self._backend.check)
+
+    async def list_dir(self, path: str | None = "", pattern: str = "*") -> list[FileInfo]:
+        names = self._names(path)
+        return await self._run(self._backend.list_dir, names, pattern or "*")
+
+    async def stat(self, path: str | None) -> FileInfo:
+        names = self._names(path)
+        if not names:
+            raise SmbError("Name a file inside the share.")
+        return await self._run(self._backend.stat, names)
+
+    async def read(self, path: str | None, limit: int) -> tuple[FileInfo, bytes]:
+        """The file at ``path`` and at most ``limit`` bytes of it (one more
+        than the caller's ceiling tells a whole file from a cut one)."""
+        info = await self.stat(path)
+        if info.is_dir:
+            raise SmbError(
+                f"{info.path} is a folder: list_files shows what it holds.")
+        if info.link:
+            raise SmbError(
+                f"{info.path} is a link, and the gateway does not follow links.")
+        data = await self._run(self._backend.read, self._names(path), limit, timeout=max(
+            self.account.timeout, 60.0
+        ))
+        return info, data
+
+    async def write_new(self, path: str | None, data: bytes) -> FileInfo:
+        """Save a new file; a file already there is never replaced."""
+        if self.account.read_only:
+            raise SmbError(
+                f"The share {self.account.label} is connected read-only, so the agent "
+                "cannot save files there. Change that in the web UI if you meant to.")
+        names = self._names(path)
+        if not names:
+            raise SmbError("Name the file to save.")
+        await self._run(self._backend.write_new, names, data, timeout=max(
+            self.account.timeout, 60.0
+        ))
+        return await self.stat(join(names))
+
+    async def find(
+        self, query: str, path: str | None = "", *, limit: int = 100,
+        seconds: float = FIND_SECONDS,
+    ) -> tuple[list[FileInfo], dict[str, Any]]:
+        """Files and folders whose name matches ``query``, from ``path`` down.
+
+        Folders are read one at a time, breadth first; links are listed but
+        never entered. It stops at ``limit`` matches, or after ``seconds``
+        (it then says how far it got).
+        """
+        matcher = NameMatcher(query)
+        start = self._names(path)
+        found: list[FileInfo] = []
+        queue: list[list[str]] = [start]
+        read = 0
+        deadline = time.monotonic() + seconds
+        stopped = ""
+        while queue:
+            if time.monotonic() > deadline:
+                stopped = "time"
+                break
+            names = queue.pop(0)
+            try:
+                entries = await self.list_dir(join(names))
+            except SmbError as e:
+                if names == start:
+                    raise
+                logger.info("Skipping %s on %s: %s", join(names), self.account.address, e)
+                continue
+            read += 1
+            for entry in sorted(entries, key=lambda e: e.name.lower()):
+                if matcher(entry.name):
+                    found.append(entry)
+                    if len(found) >= limit:
+                        stopped = "limit"
+                        break
+                if entry.is_dir and not entry.link:
+                    queue.append(clean_path(entry.path))
+            if stopped:
+                break
+        return found, {"folders_read": read, "left": len(queue), "stopped": stopped}
+
+    async def close(self) -> None:
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(self._backend.close)

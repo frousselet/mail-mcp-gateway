@@ -12,11 +12,13 @@ from mail_mcp import server, toolsets
 from mail_mcp.accounts import AccountSet, MailAccount
 from mail_mcp.calendars import CalendarAccount
 from mail_mcp.contacts import ContactsAccount
+from mail_mcp.shares import ShareAccount
 
 HEADERS = {"Accept": "application/json, text/event-stream"}
 
 MAIL_TOOLS = {name for name, kind in toolsets.TOOLS.items() if kind == toolsets.MAIL}
 CALENDAR_TOOLS = {name for name, kind in toolsets.TOOLS.items() if kind == toolsets.CALENDARS}
+SHARE_TOOLS = {name for name, kind in toolsets.TOOLS.items() if kind == toolsets.SHARES}
 
 
 def _mailbox(imap_server, **settings) -> MailAccount:
@@ -62,6 +64,20 @@ async def calendar_only(owner):
     store = server.STORE
     connection = await store.create_connection(owner_id=owner, label="Calendar only")
     await store.add_calendar(connection.connection_id, _calendar(), owner_id=owner)
+    yield store.get_connection(connection.connection_id)
+    await store.delete_connection(connection.connection_id)
+
+
+@pytest.fixture
+async def share_only(owner):
+    """A connector with one file share and nothing else."""
+    store = server.STORE
+    connection = await store.create_connection(owner_id=owner, label="Share only")
+    await store.add_share(
+        connection.connection_id,
+        ShareAccount(host="nas.test", share="docs", username="mmg", secret="x"),
+        owner_id=owner,
+    )
     yield store.get_connection(connection.connection_id)
     await store.delete_connection(connection.connection_id)
 
@@ -122,6 +138,8 @@ def test_the_kinds_of_a_connector(imap_server):
         toolsets.ACCOUNTS, toolsets.CALENDARS, toolsets.CONTACTS,
     }
     assert toolsets.kinds([], [], []) == {toolsets.ACCOUNTS}
+    share = ShareAccount(host="nas.test", share="docs")
+    assert toolsets.kinds([], [], [], [share]) == {toolsets.ACCOUNTS, toolsets.SHARES}
 
 
 async def test_the_stored_kinds_match_the_accounts(mail_only, owner):
@@ -268,3 +286,27 @@ async def test_the_single_mailbox_mode_shows_its_mailbox_tools(monkeypatch, acco
     tools = {tool.name for tool in await server.mcp.list_tools()}
     assert tools == MAIL_TOOLS | {"list_accounts"}
     assert "list_calendars" not in server.mcp.instructions
+
+
+async def test_a_share_alone_shows_the_file_tools_alone(client, share_only):  # noqa: F811
+    assert server.STORE.connection_kinds()[share_only.connection_id] == {
+        toolsets.ACCOUNTS, toolsets.SHARES,
+    }
+    token = await _token(client, share_only)
+    session_id = await _mcp_session(client, token)
+    tools = await _listed(client, token, session_id, "tools/list", "tools")
+    assert tools == SHARE_TOOLS | {"list_accounts"}
+    assert {"list_files", "find_files", "get_file", "save_attachment"} <= tools
+    prompts = await _listed(client, token, session_id, "prompts/list", "prompts")
+    assert prompts == set()
+
+    instructions = await _instructions(client, token)
+    assert instructions.startswith("Read files of file shares (SMB) for the accounts")
+    assert "`list_files`" in instructions
+    assert "list_messages" not in instructions
+    assert "save_draft" not in instructions  # the links with the mail need a mailbox
+
+    refused = await _rpc(
+        client, token, session_id, "tools/call", {"name": "list_messages", "arguments": {}}
+    )
+    assert "This connector has no mailbox." in str(refused)
