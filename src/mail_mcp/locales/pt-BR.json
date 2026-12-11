@@ -1455,5 +1455,6 @@
  "Log": "Registrar",
  "Warn": "Avisar",
  "Block": "Bloquear",
- "DLP": "DLP"
+ "DLP": "DLP",
+ "Ignore": "Ignorar"
 }

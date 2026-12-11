@@ -1380,5 +1380,6 @@
  "Log": "记录",
  "Warn": "警告",
  "Block": "阻止",
- "DLP": "DLP"
+ "DLP": "DLP",
+ "Ignore": "忽略"
 }

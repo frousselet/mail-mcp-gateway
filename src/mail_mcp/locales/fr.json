@@ -1455,5 +1455,6 @@
  "Log": "Journal",
  "Warn": "Avertir",
  "Block": "Bloquer",
- "DLP": "DLP"
+ "DLP": "DLP",
+ "Ignore": "Ignorer"
 }

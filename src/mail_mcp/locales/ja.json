@@ -1380,5 +1380,6 @@
  "Log": "記録",
  "Warn": "警告",
  "Block": "ブロック",
- "DLP": "DLP"
+ "DLP": "DLP",
+ "Ignore": "無視"
 }

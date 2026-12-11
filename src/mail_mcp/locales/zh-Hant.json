@@ -1380,5 +1380,6 @@
  "Log": "記錄",
  "Warn": "警告",
  "Block": "封鎖",
- "DLP": "DLP"
+ "DLP": "DLP",
+ "Ignore": "忽略"
 }

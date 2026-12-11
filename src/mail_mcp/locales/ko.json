@@ -1380,5 +1380,6 @@
  "Log": "기록",
  "Warn": "경고",
  "Block": "차단",
- "DLP": "DLP"
+ "DLP": "DLP",
+ "Ignore": "무시"
 }

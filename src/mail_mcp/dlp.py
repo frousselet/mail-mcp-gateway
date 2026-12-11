@@ -64,7 +64,9 @@ LABELS = {
     "new_recipient": N_("Unknown recipient"),
 }
 ACTIONS = ("off", "log", "warn", "block")
-ACTION_LABELS = {"off": N_("Off"), "log": N_("Log"), "warn": N_("Warn"), "block": N_("Block")}
+ACTION_LABELS = {
+    "off": N_("Ignore"), "log": N_("Log"), "warn": N_("Warn"), "block": N_("Block"),
+}
 # A mailbox saved before this module existed logs only; the form of a new
 # mailbox proposes a warning for every kind.
 DEFAULT_ACTION = "log"

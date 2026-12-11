@@ -139,7 +139,7 @@ The check digits keep false positives down, as Microsoft Purview does for the
 same numbers. SIREN and SIRET numbers are not looked for: the Sirene register
 is open data. Check digits are read by python-stdnum (LGPL 2.1 or later).
 
-Each mailbox chooses, kind by kind, in its settings (*DLP*): **Off**, **Log**
+Each mailbox chooses, kind by kind, in its settings (*DLP*): **Ignore**, **Log**
 (the call's entry on the Activity page lists what was found, masked: `FR76
 •••• 0189`, never the whole value), **Warn** (the confirmation form lists it;
 where the client shows no form, the message is saved to Drafts instead of
