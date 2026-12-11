@@ -79,6 +79,9 @@ def _literal(value: str) -> bytes:
 
 
 class _Handler(socketserver.StreamRequestHandler):
+    # Each reply is written line by line: without TCP_NODELAY, Nagle holds
+    # the next line until the client acknowledges the first one.
+    disable_nagle_algorithm = True
     state: FakeSieveState
     context: ssl.SSLContext
 
@@ -210,7 +213,11 @@ class FakeSieveServer:
         context.load_cert_chain(cert, key)
         self.server.context = context
         self.host, self.port = self.server.server_address
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.01},  # shutdown() waits up to one interval
+            daemon=True,
+        )
 
     def __enter__(self) -> FakeSieveServer:
         self.thread.start()

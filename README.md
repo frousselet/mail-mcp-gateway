@@ -952,8 +952,10 @@ the mail received (Sent, Drafts, Junk and Trash left out).
   fails, it is tried again an hour later, except after an illegal
   instruction; without it, the themes take their names from the list only.
   The image builds llama.cpp for processors with AVX, F16C and FMA, without
-  AVX2, and every image build runs it on an emulated AMD Piledriver (QEMU's
-  `Opteron_G5`).
+  AVX2, and every published image runs it first on an emulated AMD Piledriver
+  (QEMU's `Opteron_G5`); a pull request runs it there only when the
+  Dockerfile, `uv.lock`, `pyproject.toml`, `docker/`, `namer.py` or the
+  workflow change.
 
 How well it works: on a made-up mailbox of 20 topics in French and English
 (540 messages), the real model of the search by meaning put 80% of the

@@ -13,7 +13,9 @@
 # starts the image and asks the web service for its OAuth metadata, and checks
 # the model of the search by meaning, the OCR, the encrypted indexes and the
 # language model that names the themes (also on an emulated processor without
-# AVX2), before anything is pushed.
+# AVX2), before anything is pushed. On a pull request, the language model runs
+# on the emulated processor only when what builds or runs it changes (4 to 7
+# minutes saved otherwise); main, tags, runs by hand and Mondays always run it.
 name: Docker image
 
 on:
@@ -29,6 +31,7 @@ on:
 permissions:
   contents: read
   packages: write
+  pull-requests: read  # the files a pull request changes
 
 concurrency:
   group: docker-image-${{ github.ref }}
@@ -79,6 +82,27 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
+
+      # The language model on the emulated processor: always, but on a pull
+      # request only when the build of llama.cpp, the model or the code that
+      # loads it may change.
+      - name: Files changed
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          emulate=true
+          if [ "$EVENT" = pull_request ]; then
+            if files=$(gh api --paginate "$FILES_URL" --jq '.[].filename'); then
+              printf '%s\n' "$files"
+              printf '%s\n' "$files" \
+                | grep -qE '^(Dockerfile|uv\.lock|pyproject\.toml|docker/|src/mail_mcp/namer\.py|\.github/workflows/)' \
+                || emulate=false
+            fi
+          fi
+          echo "emulate_namer=$emulate" | tee -a "$GITHUB_OUTPUT"
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
@@ -224,10 +248,14 @@ jobs:
       # made-up groups: here in its child process, as the gateway runs it, and
       # on the same emulated processor without AVX2 in the process itself
       # (QEMU would run the child natively).
-      - name: Theme names, native and without AVX2
+      - name: Theme names
         run: |
           docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
             -m mail_mcp.namer --check --child
+
+      - name: Theme names without AVX2
+        if: steps.changes.outputs.emulate_namer == 'true'
+        run: |
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
           docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.namer --check
