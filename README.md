@@ -473,13 +473,19 @@ database the key cannot open is set aside (`file_index.db.unreadable`) and
 the shares are read again; when no share is indexed any more, the file is
 deleted.
 
-It is brought up to date every hour, right after the agent changes a file
+It is brought up to date every hour, right after the agent writes a file
 through the gateway, and right after the share is changed. A round lists
 every folder (links are never entered; hidden folders, recycle bins and
 snapshots are left out) and compares each file's size and date with the
-index: only the new and changed files are read, newest first, a few at a
-time so that the other shares get their turn. A folder that cannot be listed
-keeps what the index holds of it. The round shows on the **Tasks** page, and
+index. A new file with the name, size and date of exactly one file already
+read (moved or copied there) takes its text and vector without being read;
+the other new and changed files are read, newest first, a few at a time so
+that the other shares get their turn. A folder that cannot be listed
+keeps what the index holds of it. A file or folder the agent moves or
+deletes with `move_file` or `delete_file` is followed in the index at once,
+without a round. `search_files` checks that each file it found is still in
+the share: one that is gone leaves the answer and the index (a share that
+cannot be reached keeps its results). The round shows on the **Tasks** page, and
 each share's figures in the administration's **File indexing** section.
 
 ### Mailing lists

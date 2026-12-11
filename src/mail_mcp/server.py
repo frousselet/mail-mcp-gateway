@@ -113,7 +113,7 @@ from mail_mcp.sieve import (
     check_name,
     refused_actions,
 )
-from mail_mcp.smb_client import SmbClient, SmbError
+from mail_mcp.smb_client import SmbClient, SmbError, missing
 from mail_mcp.smtp_client import SmtpError
 
 logging.basicConfig(
@@ -1149,10 +1149,15 @@ def _resolve_share(selector: str | None) -> tuple[ShareAccount, SmbClient]:
     """Find the share a call is about and its live SMB client."""
     share = _current_share_set().resolve(selector)
     activity.note_account(share.address)
+    return share, _share_client(share)
+
+
+def _share_client(share: ShareAccount) -> SmbClient:
+    """The live client of a share of the connection behind this call."""
     if _MULTITENANT and REGISTRY is not None:
         token = get_access_token()
-        return share, REGISTRY.smb_for(token.client_id if token else "", share)
-    return share, SmbClient(share)
+        return REGISTRY.smb_for(token.client_id if token else "", share)
+    return SmbClient(share)
 
 
 async def _share_files(
@@ -5742,15 +5747,25 @@ async def _search_files(query: str, *, path: str, limit: int, share: str | None)
                 vector = await embedder.query(query.strip()[:1000])
             except SemanticError as e:
                 note = f"The search by meaning failed ({e}): by words only."
-    total: int | None = None
-    if vector is not None:
-        hits = await asyncio.to_thread(
-            FILE_INDEX.search_meaning, query, vector, ids, under=under, limit=count
-        )
-    else:
-        hits, total = await asyncio.to_thread(
-            FILE_INDEX.search, query, ids, under=under, limit=count
-        )
+    by_id = {item.account_id: item for item in covered}
+    for attempt in range(GONE_PASSES):
+        total: int | None = None
+        if vector is not None:
+            hits = await asyncio.to_thread(
+                FILE_INDEX.search_meaning, query, vector, ids, under=under, limit=count
+            )
+        else:
+            hits, total = await asyncio.to_thread(
+                FILE_INDEX.search, query, ids, under=under, limit=count
+            )
+        gone = await _gone_from_shares(hits, by_id)
+        if not gone:
+            break
+        for hit in gone:
+            await asyncio.to_thread(FILE_INDEX.removed, hit.account_id, hit.path)
+        if attempt == GONE_PASSES - 1:  # the last answer: without them
+            hits = [hit for hit in hits if hit not in gone]
+            total = None if total is None else max(len(hits), total - len(gone))
     statuses = {item.account_id: FILE_INDEX.status(item.account_id) for item in covered}
     coverage = {item.account_id: FILE_INDEX.vector_status(item.account_id) for item in by_meaning}
     return formatting.format_indexed_files(
@@ -5764,6 +5779,31 @@ async def _search_files(query: str, *, path: str, limit: int, share: str | None)
         note=note,
         left_out=[item for item in chosen if not item.index],
     )
+
+
+# How many times search_files asks the index again when files it found are
+# gone from the share (each time without them).
+GONE_PASSES = 3
+
+
+async def _gone_from_shares(hits: list, shares: dict[str, ShareAccount]) -> list:
+    """The hits whose file is not in the share any more. A share that cannot
+    be reached keeps its hits: only an answer "not there" drops one."""
+    gone = []
+    unreachable: set[str] = set()
+    for hit in hits:
+        share = shares.get(hit.account_id)
+        if share is None or hit.account_id in unreachable:
+            continue
+        try:
+            await _share_client(share).stat(hit.path)
+        except Exception as e:
+            if missing(e):
+                gone.append(hit)
+            else:
+                unreachable.add(hit.account_id)
+                logger.info("search_files: %s not checked (%s)", share.address, e)
+    return gone
 
 
 FILE_PICTURE_NOTE = (
@@ -5910,6 +5950,19 @@ def _files_changed(account: ShareAccount) -> None:
         FILE_INDEXER.poke(account.account_id)
 
 
+async def _index_follows(account: ShareAccount, change: str, *paths: str) -> None:
+    """The agent moved or deleted a file of this share: its index follows at
+    once (``change``: "moved" or "removed"), without listing the share again.
+    If the index cannot, the share is listed again instead."""
+    if FILE_INDEX is None or not FILE_INDEX.available or not account.index:
+        return
+    try:
+        await asyncio.to_thread(getattr(FILE_INDEX, change), account.account_id, *paths)
+    except Exception as e:
+        logger.warning("File index of %s: %s", account.address, e)
+        _files_changed(account)
+
+
 def _share_place(account: ShareAccount, path: str) -> str:
     """A path of a share as a file manager writes it."""
     return f"{account.address}/{path}" if path else account.address
@@ -5921,7 +5974,7 @@ async def _absent(client: SmbClient, path: str) -> bool:
     try:
         await client.stat(path)
     except SmbError as e:
-        if e.message == "There is no such file or folder in the share.":
+        if missing(e):
             return True
         raise
     return False
@@ -6077,7 +6130,7 @@ async def move_file(
         if dry_run:
             return f"Would move the {kind} {item.path} to {place}. Nothing moved."
         _item, moved = await client.move(item.path, "/".join(target))
-        _files_changed(account)
+        await _index_follows(account, "moved", item.path, moved.path)
         return f"Moved the {kind} {item.path} to {_share_place(account, moved.path)}."
     except Exception as e:
         return _handle(e)
@@ -6118,7 +6171,7 @@ async def delete_file(path: str, share: str | None = None, dry_run: bool = False
         if dry_run:
             return f"Would delete the {what} {where}, for good. Nothing deleted."
         await client.remove(item.path)
-        _files_changed(account)
+        await _index_follows(account, "removed", item.path)
         return f"Deleted the {what} {where}."
     except Exception as e:
         return _handle(e)
