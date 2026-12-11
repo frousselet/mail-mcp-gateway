@@ -216,7 +216,7 @@ async def test_the_period_bounds_every_figure(client, connection, activity_log, 
     assert 'Calls</div><div class="stat-value">2</div>' in week
     assert "old_tool" not in week and "recent_tool" in week
     assert "<span>Calls per day</span><span class=\"sub\">Last 7 days</span>" in week
-    assert "When agents call" in week and "Time per tool" in week
+    assert ">Call times<" in week and "Time per tool" in week
 
     day = (await client.get("/logs", params={"period": "24h"})).text
     assert "<span>Calls per hour</span><span class=\"sub\">Last 24 hours</span>" in day

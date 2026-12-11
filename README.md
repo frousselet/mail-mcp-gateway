@@ -168,7 +168,7 @@ filters it. Tick **Index events and tasks** on a calendar account (off by
 default) and the gateway keeps its own index of every event and task of every
 calendar and task list, whatever their dates: `search_calendars` searches the
 titles, places, categories, organizer, attendees and notes at once, case and
-accents ignored. Tick **Search by meaning too** and it also finds them by what
+accents ignored. Tick **Search by meaning** and it also finds them by what
 they are about, with the model of the mail's search by meaning (see below).
 
 The index is held in memory, with a copy on disk sealed like the mail's index
@@ -275,7 +275,7 @@ unsubscribe address may be a forger's. A read-only mailbox cannot unsubscribe.
 | `set_filter`     | Write a whole script, checked by the server first; `dry_run`     |
 | `delete_filter`  | Delete a script that is not active; `dry_run`                    |
 
-Tick **Let the agent read and change the filters (Sieve)** in a mailbox's
+Tick **Sieve filters** in a mailbox's
 settings to use them. The gateway reaches the server's ManageSieve service
 (RFC 5804, port 4190, STARTTLS or SSL/TLS, never in clear) with the mailbox's
 password; the server is the IMAP server unless another one is given. Dovecot
@@ -312,7 +312,7 @@ With *Read only*, the agent can read the filters but not change them.
 | `set_rules` | Replace the rules; `dry_run` tries them on the whole inbox         |
 
 Many services give a client no filters to write (iCloud, Gmail, and every
-server without ManageSieve). Tick **Apply rules in the gateway** in a
+server without ManageSieve). Tick **Gateway rules** in a
 mailbox's settings and the gateway sorts the mail itself: it watches the
 inbox, reads each new message's header (without marking it read), runs the
 rules and carries out what they decide with IMAP. You write the rules on the
@@ -404,10 +404,10 @@ a message caught does the same whatever its list:
   subdomains. Hosts that anyone can publish on (`docs.google.com`,
   `firebasestorage.googleapis.com`, `pastebin.com`, IPFS gateways...) are
   never caught by their domain alone; a link list still catches the exact
-  link on them. **Never catch these domains** exempts domains of your own.
+  link on them. **Ignored domains** exempts domains of your own.
 - **What it does**: by default the message moves to Junk, with the
   `$Junk` keyword, and `$Phishing` (the IANA keyword for likely phishing)
-  when a phishing list caught it. With **Leave it in the inbox for my rules**,
+  when a phishing list caught it. With **Leave in the inbox**,
   the rules in the gateway decide: they read which list caught the message
   in an added header, `X-Gateway-Blocklist: phishing-database`, for example
   `if header :is "X-Gateway-Blocklist" "openphish" { fileinto "Suspect"; }`.
@@ -417,8 +417,7 @@ a message caught does the same whatever its list:
 - **Mail already there**: the lists check new mail as it arrives. **Scan the
   inbox** reads all the mail already in it, newest first, without marking it
   read, in the background, with a progress bar, and lists what
-  the lists caught, each ticked. Nothing moves until **Move the ticked
-  messages to Junk**: untick a message to keep it. Moved messages get the
+  the lists caught, each ticked. Nothing moves until **Move to Junk**: untick a message to keep it. Moved messages get the
   same keywords as new mail caught by the lists.
 - **Scan from the index**: for a mailbox with the full-text index, the index
   keeps what the lists look at in each message of the inbox: the domains of
@@ -540,7 +539,7 @@ are kept for it, in memory.
 
 ### Search by meaning
 
-`search_fulltext` finds the words of a query. Tick **Search by meaning too** on
+`search_fulltext` finds the words of a query. Tick **Search by meaning** on
 an indexed mailbox (off by default) and `search_semantic` also finds messages
 by what they are about, whatever their words: "facture EDF à payer" finds
 "Votre facture d'électricité de novembre est disponible", "réunion des
@@ -600,8 +599,8 @@ agents been doing? It has three views, as tabs at the top.
   opening on the latest weeks. Then the calls per day, the
   most used tools (or an unfinished connector, or open sign-up), each
   connector with its fortnight as a sparkline (Working, Waiting for the agent,
-  Not finished, Quiet this week), and the latest calls. Below, **Your mail**
-  and **Your calendars** in four figures each, and the themes of your mail (see
+  Not finished, Idle), and the latest calls. Below, **Mail**
+  and **Calendars** in four figures each, and the themes of your mail (see
   below).
 - **Mail** adds up every mailbox of the signed-in user, in the same sections
   as a mailbox's own page (see Statistics): Volume, Senders, Spam and
@@ -626,7 +625,7 @@ them. A browser that asks for Chinese without a script or region gets
 simplified Chinese, and traditional for `zh-TW`, `zh-HK`, `zh-MO` or
 `zh-Hant`; one that asks for Portuguese without a region gets the Brazilian
 catalog, and the European one for `pt-PT` and the other regions. **Language** in the account menu overrides that for the
-person, on every browser they sign in from; *Same as the browser* goes back to
+person, on every browser they sign in from; *Browser language* goes back to
 the default. Numbers, percentages, months and days follow the language too.
 
 What the agent reads (tool descriptions, results and errors, over MCP) stays in
@@ -656,12 +655,12 @@ pause in seconds (600 by default); `0` turns the checks off.
 
 ### Themes of your mail
 
-Under **Your mail**, a cloud shows what all your mail received is about,
+On the dashboard, a cloud shows what all your mail received is about,
 whatever its age: one name per theme, up to 40, the bigger the more messages
 (the size follows the square root of a theme's share of the biggest, so the
 area of a name follows its count), the biggest in the middle; the count and
 share of each theme are in its tooltip. It uses the vectors of the search by
-meaning, so only the mailboxes with **Search by meaning too** count, and only
+meaning, so only the mailboxes with **Search by meaning** count, and only
 the mail received (Sent, Drafts, Junk and Trash left out).
 
 - **Your list of themes**: the names come first from a list of 20 themes, in

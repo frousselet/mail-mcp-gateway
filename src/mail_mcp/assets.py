@@ -2401,7 +2401,7 @@ function onAuthChange() {
   const panel = $('oauth_fields');
   if (panel) panel.hidden = !oauth;
   const label = $('secret_label_text');
-  if (label) label.textContent = oauth ? T('OAuth refresh token') : T('Password or app password');
+  if (label) label.textContent = oauth ? T('OAuth refresh token') : T('Password');
 }
 
 // --- calendar form ---------------------------------------------------------

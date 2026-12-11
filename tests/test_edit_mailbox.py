@@ -204,7 +204,7 @@ async def test_the_mailbox_form_can_allow_sending_for_its_connector(client, imap
     page = await client.get(
         f"/mailboxes/edit?connection_id={connection_id}&account_id={account_id}"
     )
-    assert "Sending is off for this connector." in page.text
+    assert "Sending off" in page.text
 
     # Saving without the switch leaves sending off.
     response = await client.post(

@@ -151,7 +151,7 @@ async def test_search_by_meaning_is_ticked_computed_and_shown(monkeypatch, clien
     # The Overview groups the mail by theme in the background, then says why
     # there is none: three messages are not enough.
     home = await client.get("/")
-    assert "Themes of your mail" in home.text
+    assert ">Themes<" in home.text
     assert "Grouping your mail by theme." in home.text
     assert 'data-poll="/stats/pending"' in home.text
     for _ in range(100):

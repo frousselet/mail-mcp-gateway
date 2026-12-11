@@ -1272,7 +1272,7 @@ async def _search_meaning(
         names = ", ".join(box.address for box in chosen) or "this connection"
         raise ToolError(
             f"{names}: no search by meaning. Its owner can turn it on in the web UI "
-            "(Edit mailbox, Full-text index, Search by meaning too). Use "
+            "(Edit mailbox, Full-text index, Search by meaning). Use "
             "search_fulltext meanwhile."
         )
     embedder = SEMANTIC.embedder
@@ -3051,7 +3051,7 @@ def _rules_mailbox(selector: str | None) -> tuple[MailAccount, ImapClient, str]:
     if not mailbox.rules_on:
         raise ToolError(
             f"Rules in the gateway are off for {mailbox.address}. The owner turns them on "
-            "in the mailbox's settings in the web UI (Apply rules in the gateway)."
+            "in the mailbox's settings in the web UI (Gateway rules)."
         )
     token = get_access_token()
     connection = STORE.get_connection_by_client_id(token.client_id if token else "")

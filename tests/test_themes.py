@@ -424,7 +424,7 @@ def test_the_overview_shows_the_themes_or_says_why_not():
     found = find_themes(dates, subjects, matrix, now=NOW, listed=_listed(("Factures", 0)),
                         namer=Namer())
     html = ui._themes_chart(_figures(themes=found))
-    assert "Themes of your mail" in html
+    assert ">Themes<" in html
     assert "90 messages received since March 2014" in html
     assert "still being read" not in html
     assert 'class="cloud"' in html
@@ -442,7 +442,7 @@ def test_the_overview_shows_the_themes_or_says_why_not():
     naming = ui._themes_chart(_figures(themes=other, themes_naming=True))
     assert "950 messages received. Naming more themes</span>" in naming
 
-    assert "Search by meaning too" in ui._themes_chart(_figures(themes_wanted=False))
+    assert "\u201cSearch by meaning\u201d" in ui._themes_chart(_figures(themes_wanted=False))
     assert "/themes" not in ui._themes_chart(_figures(themes_wanted=False))
     assert "Grouping your mail by theme." in ui._themes_chart(_figures())
     assert "could not be found" in ui._themes_chart(

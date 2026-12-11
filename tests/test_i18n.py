@@ -267,7 +267,7 @@ async def test_the_persons_language_wins_over_the_browser(client, gateway):
     assert "language" not in store.get_user(user)
     page = await client.get("/account", headers={"Accept-Language": FRENCH})
     assert '<html lang="fr"' in page.text
-    assert '<option value="auto" lang="" selected>Comme le navigateur</option>' in page.text
+    assert '<option value="auto" lang="" selected>Langue du navigateur</option>' in page.text
 
 
 async def test_an_unknown_language_is_not_kept(client, gateway):

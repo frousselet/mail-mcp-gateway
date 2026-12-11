@@ -387,7 +387,7 @@ async def test_rules_tools_need_the_rules_on(tools):
     await server.STORE.update_account(tools.connection.connection_id, tools.account)
     out = await server.get_rules()
     assert "Rules in the gateway are off" in out
-    assert "Apply rules in the gateway" in out
+    assert "(Gateway rules)" in out
 
 
 def test_a_read_only_mailbox_cannot_have_rules(account):
