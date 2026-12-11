@@ -73,7 +73,14 @@ async def test_the_owner_sees_every_user(client, gateway):
     assert "owner@example.test" in page.text and "bob@example.test" in page.text
     assert f'href="/admin/users/{gateway.bob}"' in page.text
     assert 'href="/admin" aria-current="page">' in page.text
-    assert "Sign-up" in page.text and "Closed" in page.text
+    # One section at a time: the users first, the others in the menu beside.
+    assert '<a href="/admin" aria-current="page">Users</a>' in page.text
+    assert '<a href="/admin?section=signup">Sign-up</a>' in page.text and "Closed" not in page.text
+    signup = await client.get("/admin", params={"section": "signup"})
+    assert '<a href="/admin?section=signup" aria-current="page">Sign-up</a>' in signup.text
+    assert "Closed" in signup.text and "bob@example.test" not in signup.text
+    unknown = await client.get("/admin", params={"section": "nothing"})
+    assert '<a href="/admin" aria-current="page">Users</a>' in unknown.text
 
 
 @pytest.mark.parametrize(
@@ -235,7 +242,7 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
         if status and status["messages"] == 3:
             break
         await asyncio.sleep(0.05)
-    page = await client.get("/admin")
+    page = await client.get("/admin", params={"section": "index"})
     assert "Full-text index" in page.text
     assert '<strong>3</strong><span>Text</span>' in page.text
     table = page.text.split('class="index-table')[1].split("</table>")[0]
@@ -254,7 +261,10 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
     assert re.search(r'action="/admin/index/round"><input type="hidden" name="csrf"', part.text)
 
     response = await client.post("/admin/index/round", data={})
-    assert response.headers["location"] == "/admin?notice=index_round"
+    assert response.headers["location"] == "/admin?section=index&notice=index_round"
+    # Asked for one of the two index sections, the fragment holds that one alone.
+    only = await client.get("/admin/indexes", params={"only": "calendars"})
+    assert '<span>Text</span>' not in only.text
 
 
 def _heading(html: str, tag: str, text: str, *, ident: str = "") -> bool:
@@ -690,11 +700,11 @@ def _calls(days_ago: list[float], owner: str = "usr_x") -> None:
 async def test_a_longer_retention_is_saved_at_once(client, gateway):
     _calls([200, 1])
     response = await client.post("/admin/activity", data={"retention": "forever"})
-    assert response.headers["location"] == "/admin?notice=retention"
+    assert response.headers["location"] == "/admin?section=log&notice=retention"
     assert server.ACTIVITY.retention == "forever"
     assert gateway.store.activity_retention() == "forever"
     assert len(server.ACTIVITY.read(limit=None)) == 2
-    page = await client.get("/admin?notice=retention")
+    page = await client.get("/admin?section=log&notice=retention")
     assert "Activity log retention saved." in page.text
     assert "Keeps every call" in page.text
 
@@ -708,8 +718,9 @@ async def test_a_shorter_retention_asks_before_deleting(client, gateway):
     assert server.ACTIVITY.retention == "1y"  # nothing changed yet
     assert gateway.store.activity_retention() is None
 
+    assert 'href="/admin?section=log"' in asked.text  # Cancel goes back to the log
     done = await client.post("/admin/activity", data={"retention": "30d", "confirm": "1"})
-    assert done.headers["location"] == "/admin?notice=retention"
+    assert done.headers["location"] == "/admin?section=log&notice=retention"
     assert server.ACTIVITY.retention == "30d"
     assert [entry.tool for entry in server.ACTIVITY.read(limit=None)] == ["t1"]
     assert "t200" not in server.ACTIVITY.path.read_text()
@@ -722,13 +733,13 @@ async def test_turning_the_log_off_deletes_it(client, gateway):
     await client.post("/admin/activity", data={"retention": "off", "confirm": "1"})
     assert not server.ACTIVITY.path.exists()
     assert not server.ACTIVITY.enabled
-    assert "Not recording" in (await client.get("/admin")).text
+    assert "Not recording" in (await client.get("/admin?section=log")).text
 
 
 async def test_a_shorter_retention_with_nothing_to_delete_needs_no_question(client, gateway):
     _calls([1])
     response = await client.post("/admin/activity", data={"retention": "7d"})
-    assert response.headers["location"] == "/admin?notice=retention"
+    assert response.headers["location"] == "/admin?section=log&notice=retention"
     assert server.ACTIVITY.retention == "7d"
 
 
@@ -747,10 +758,11 @@ async def test_the_saved_retention_applies_when_the_gateway_starts(gateway):
 
 
 async def test_the_system_section(client, gateway):
-    page = await client.get("/admin")
+    page = await client.get("/admin?section=system")
     assert '<h2 id="system">System</h2>' in page.text
     assert "MCP tools" in page.text and "Valid access tokens" in page.text
-    assert '<h2 id="activity-log">Activity log</h2>' in page.text
+    log = await client.get("/admin?section=log")
+    assert '<h2 id="activity-log">Activity log</h2>' in log.text
 
 
 # --- one mailbox in detail -----------------------------------------------------
@@ -829,7 +841,8 @@ async def test_the_mailbox_page(client, gateway, account, tmp_path, monkeypatch)
 
     listed = await client.get(f"/admin/users/{gateway.bob}")
     assert f'href="/admin/mailboxes/{account_id}"' in listed.text
-    assert f'href="/admin/mailboxes/{account_id}"' in (await client.get("/admin")).text
+    indexed = await client.get("/admin?section=index")
+    assert f'href="/admin/mailboxes/{account_id}"' in indexed.text
 
 
 async def test_a_mailbox_without_a_curve_or_index_says_so(client, gateway, account):

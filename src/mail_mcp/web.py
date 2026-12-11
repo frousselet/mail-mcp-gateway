@@ -594,7 +594,7 @@ def _connector_path(connection_id: str) -> str:
 
 def _redirect(path: str, notice: str = "") -> RedirectResponse:
     """POST then redirect: a refresh must not re-run what just happened."""
-    target = f"{path}?notice={notice}" if notice else path
+    target = f"{path}{'&' if '?' in path else '?'}notice={notice}" if notice else path
     return RedirectResponse(target, status_code=303)
 
 
@@ -3889,9 +3889,11 @@ async def admin_indexes(request: Request) -> Response:
         return JSONResponse({"error": "not found"}, status_code=404)
     store = _store()
     index = _admin_indexes_view(store, _every_mailbox(store))
-    return HTMLResponse(
-        ui.admin_indexes_fragment(index, time.time(), busy=admin.index_busy(index))
-    )
+    only = request.query_params.get("only", "")
+    return HTMLResponse(ui.admin_indexes_fragment(
+        index, time.time(), busy=admin.index_busy(index),
+        only=only if only in ("mail", "calendars") else "",
+    ))
 
 
 def _signup_state(store) -> str:
@@ -3946,6 +3948,7 @@ async def admin_home(request: Request) -> Response:
             signup=_signup_state(store),
             now=time.time(),
             notice=_notice_text(request.query_params.get("notice", ""), ADMIN_NOTICES),
+            section=request.query_params.get("section", "users"),
             system=admin.system_view(
                 store=store, log=log, history=COUNTER.history, entries=entries,
                 tools=await _tool_count(),
@@ -4000,14 +4003,14 @@ async def admin_activity_retention(request: Request) -> Response:
                     fields={"retention": choice, "confirm": "1"},
                     confirm_label=tr("Delete them") if choice != "off" else tr("Delete the log"),
                     email=_email_of(uid),
-                    cancel="/admin#activity-log",
+                    cancel="/admin?section=log",
                 )
             )
     await _store().set_activity_retention(choice)
     removed = await asyncio.to_thread(log.set_retention, choice)
     if removed:
         logger.info("Activity log retention set to %s: %d call(s) deleted", choice, removed)
-    return _redirect("/admin", "retention")
+    return _redirect("/admin?section=log", "retention")
 
 
 @mcp.custom_route("/admin/mailboxes/{account_id}", methods=["GET"])
@@ -4062,7 +4065,7 @@ async def admin_index_round(request: Request) -> Response:
     if await _form(request) is None:
         return _expired()
     _reindex()
-    return _redirect("/admin", "index_round")
+    return _redirect("/admin?section=index", "index_round")
 
 
 def _admin_target(request: Request):
