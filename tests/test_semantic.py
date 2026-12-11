@@ -10,11 +10,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import legacy_snapshot
 from fake_imap import _message
 
-from mail_mcp import semantic, server
+from mail_mcp import cipherdb, semantic, server
 from mail_mcp.accounts import AccountSet
-from mail_mcp.fulltext import Indexer, MailIndex, _write_sealed
+from mail_mcp.fulltext import Indexer, MailIndex
 from mail_mcp.semantic import (
     PASSAGE_TOKENS,
     QUERY_TOKENS,
@@ -263,8 +264,9 @@ async def test_the_vectors_are_sealed_with_the_index_and_reload(
 ):
     await indexer.run_once()
     await _compute(meaning)
-    assert await index.save(force=True)
-    assert b"Invoice" not in index_path.read_bytes()
+    await index.save(force=True)
+    on_disk = b"".join(f.read_bytes() for f in cipherdb.files(index.path) if f.exists())
+    assert b"Invoice" not in on_disk
     again = MailIndex(index_path, [key])
     assert await again.load() == "loaded"
     assert again.vector_count() == 3
@@ -273,13 +275,12 @@ async def test_the_vectors_are_sealed_with_the_index_and_reload(
 
 
 async def test_an_index_saved_before_the_vectors_existed_keeps_its_mail(
-    indexer, index, index_path, box, key, meaning
+    indexer, index, box, key, meaning, tmp_path
 ):
     await indexer.run_once()
-    index.db.execute("DROP TABLE vectors")
-    index.db.execute("DROP INDEX docs_date")
-    _write_sealed(index_path, key, index.db.serialize())
-    older = MailIndex(index_path, [key])
+    legacy = tmp_path / "older" / "mail_index.enc"
+    legacy_snapshot(index, legacy, key, drop=("DROP TABLE vectors", "DROP INDEX docs_date"))
+    older = MailIndex(legacy, [key])
     assert await older.load() == "loaded"
     assert older.status(box.account_id)["messages"] == 3
     assert len(older.pending_vectors([box.account_id], 10)) == 3

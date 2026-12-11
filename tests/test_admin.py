@@ -399,7 +399,7 @@ def test_the_index_view_reads_each_step_and_each_calendar():
         def snapshot_info(self):
             return None
 
-        def size_bytes(self):
+        def memory_bytes(self):
             return 0
 
     class CalIndex:

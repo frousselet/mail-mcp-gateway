@@ -314,13 +314,12 @@ titles, places, categories, organizer, attendees and notes at once, case and
 accents ignored. Tick **Natural-language search** and it also finds them by what
 they are about, with the model of the mail's search by meaning (see below).
 
-The index is held in memory, with a copy on disk sealed like the mail's index
-(AES-256-GCM under a key derived from the store's key: `calendar_index.enc`
-next to the store), so a restart reads neither the entries nor their vectors
-again. The copy is written at most every five minutes while entries change,
-at once when an account leaves the index, and when the gateway stops; a copy
-the key cannot open is set aside and the index is read again from the CalDAV
-server. It is brought up to date every
+The index is a file encrypted like the mail's index (SQLCipher, under a key
+derived from the store's key: `calendar_index.db` next to the store), so a
+restart reads neither the entries nor their vectors again. Each change is
+written as it is made; an account that leaves the index takes its entries out
+of the file at once; a file the key cannot open is set aside and the index is
+read again from the CalDAV server. It is brought up to date every
 `MAIL_INDEX_INTERVAL` seconds (900 by default), right after the agent changes
 an event or a task, and right after the calendar account is changed. A round
 lists the entries of each calendar with their ETags (`PROPFIND`, depth 1) and
@@ -711,24 +710,26 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
   like the other files, with 90 s of CPU and 120 s in all. Changing the option
   reads the mailbox again, but the vectors of the search by meaning are kept,
   since they do not read the files.
-- **Where it lives**: in memory, in a SQLite FTS5 database. The disk only ever
-  holds a snapshot sealed with AES-256-GCM, under a key derived with HKDF from
-  the store's key, which lives off the data volume. SQLite writes nothing to
-  disk for an in-memory database, so no part of the index is ever written in
-  clear, not even a temporary file. The snapshot is `MAIL_INDEX_PATH`
-  (`/data/mail_index.enc` in the compose file).
-- **What it costs**: memory, about twice the text it holds (a few hundred MB
-  for tens of thousands of messages), and a whole-file write of the snapshot at
-  most once an hour, when the gateway stops, and right away when a mailbox
-  leaves the index. The hour runs from the last write, restarts included, and
-  a new index is written after its first round. The snapshot also keeps which
-  folders were read in full and their `STATUS` then: after a restart, only the
-  folders that changed are listed again.
+- **Where it lives**: in a SQLite FTS5 file encrypted page by page by
+  SQLCipher 4 (AES-256, an HMAC-SHA512 per page), under a key derived with HKDF
+  from the store's key, which lives off the data volume. No page reaches the
+  disk in clear, the write-ahead log included, and sorts stay in memory. The
+  file is `MAIL_INDEX_PATH` (`/data/mail_index.db` in the compose file; a name
+  ending in `.enc`, as in the compose files of older releases, gives the same
+  name ending in `.db`).
+- **What it costs**: disk, about twice the text it holds (a few hundred MB for
+  tens of thousands of messages); in memory, a cache of 32 MB of pages and the
+  vectors of the search by meaning (384 bytes a message). Each change is
+  written as it is made, so a restart, even an abrupt one, loses at most the
+  last commits. The file also keeps which folders were read in full and their
+  `STATUS` then: after a restart, only the folders that changed are listed
+  again. Releases before this one held the index in memory with a sealed
+  snapshot (`mail_index.enc`): it is copied into the file at the first start,
+  then deleted.
 - **Stopping in time**: Docker kills a container 10 seconds after asking it to
   stop. The gateway answers the requests that wait for news (the live
   activity page) at once, gives the other open requests 3 seconds, then
-  writes the index snapshot, the counts and the calendar index before it
-  closes its connections. A round cut short gets 3 seconds to end.
+  closes the indexes and writes the counts before it closes its connections. A round cut short gets 3 seconds to end.
 - **How it stays current**: the inbox is watched with IMAP IDLE, on a
   connection of its own, so new mail is indexed the moment the server
   announces it. Every folder is also looked at, each mailbox at its own pace:
@@ -743,10 +744,11 @@ ignored, ranked by relevance, with an excerpt of the text around the match.
   per mailbox and per round until the backlog is read), vanished UIDs are
   dropped, a new UIDVALIDITY re-reads it. Adding, changing or removing a
   mailbox brings the index up to date at once.
-- **Turning it off** deletes that mailbox's mail from memory and from the
-  snapshot at once (the file itself goes when no mailbox is indexed). A
-  snapshot the key cannot open is replaced, and the index is rebuilt from the
-  mail servers: it is a cache, so it can be left out of backups.
+- **Turning it off** deletes that mailbox's mail from the file at once
+  (deleted pages are overwritten; the file is made again when no mailbox is
+  indexed). A file the key cannot open is set aside (`mail_index.db.unreadable`)
+  and the index is rebuilt from the mail servers: it is a cache, so it can be
+  left out of backups.
 
 The connectors page shows, under each indexed mailbox, how many messages the
 index holds, what is left to read, when it last ran and its pace at this time
@@ -899,8 +901,7 @@ the mail received (Sent, Drafts, Junk and Trash left out).
   Groups with the same name are one theme. A group keeps its name as long as
   its middle hardly moves (cosine 0.92), so the model is only asked about new
   groups, after a restart too: the names and the middles of their groups are
-  kept in the full-text index, sealed with the mail they come from (the
-  snapshot is saved as soon as the model has named new groups), and dropped
+  kept in the full-text index, encrypted with the mail they come from, and dropped
   with it when a mailbox leaves the index or the search by meaning. A group
   left without a name goes to "Other", out of the cloud.
 - **The language model**: [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B)
@@ -1034,7 +1035,7 @@ administrator made one. Every other account gets a "page not found" there.
   update and state. The files are counted message by message as they are read;
   mail indexed by an earlier release, before the counts, is read again, newest
   first, so that every file is indexed and counted. Below, the
-  size in memory, the encrypted file, the last round and how long it took, the
+  memory it takes, the encrypted file, the last round and how long it took, the
   round interval, the search by meaning overall, and the files and OCR of every
   mailbox in all. **Update the index now** starts a round. The line of each
   mailbox on the connectors page gives the same figures in a sentence.
@@ -1339,7 +1340,8 @@ picks the one to act on.
 | `message.py`        | Parsing: encoded headers, multipart, HTML, attachments     |
 | `composer.py`       | Building new mail, replies and forwards                    |
 | `search.py`         | IMAP SEARCH criteria from named filters                    |
-| `fulltext.py`       | The full-text index, its sealed snapshot and its rounds    |
+| `fulltext.py`       | The full-text index, its encrypted file and its rounds     |
+| `cipherdb.py`       | SQLite files encrypted page by page (SQLCipher)            |
 | `sealed.py`         | Files sealed with AES-256-GCM, kept between restarts       |
 | `semantic.py`       | Search by meaning: the model process and the vectors       |
 | `extract.py`        | Text of attached files, PDF and office in a confined child |
@@ -1424,12 +1426,13 @@ picks the one to act on.
   a mailbox that is not drafts only, allowed recipients and room under the
   limits (see *Sending guardrails*).
 - The full-text index (off by default, per mailbox) is the only place the
-  gateway keeps mail content. It sits in memory; on disk there is only an
-  AES-256-GCM snapshot under a key derived from the store's key, written with
-  owner-only permissions, and a mailbox taken out of the index is removed from
-  it at once. The figures of the statistics (with the names of senders,
-  recipients and attendees) and the calendar index are kept the same way, each
-  file under a key of its own (`sealed.py`). Search queries are matched as quoted text, so FTS5 syntax typed
+  gateway keeps mail content. It is a file encrypted page by page by SQLCipher
+  under a key derived from the store's key, with owner-only permissions, and a
+  mailbox taken out of the index is removed from it at once (deleted pages are
+  overwritten). The calendar index is kept the same way, under a key of its
+  own (`cipherdb.py`). The figures of the statistics (with the names of
+  senders, recipients and attendees) are sealed with AES-256-GCM, each file
+  under a key of its own (`sealed.py`). Search queries are matched as quoted text, so FTS5 syntax typed
   by an agent (or planted in a message it read) is never run as syntax, and
   results only ever come from the mailboxes of the connector asking. SQLite
   tokenizes text written by strangers there: pull a recent image regularly to

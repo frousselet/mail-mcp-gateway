@@ -11,9 +11,9 @@
 #
 # Every run first passes the test suite on the versions in uv.lock, then
 # starts the image and asks the web service for its OAuth metadata, and checks
-# the model of the search by meaning, the OCR and the language model that
-# names the themes (also on an emulated processor without AVX2), before
-# anything is pushed.
+# the model of the search by meaning, the OCR, the encrypted indexes and the
+# language model that names the themes (also on an emulated processor without
+# AVX2), before anything is pushed.
 name: Docker image
 
 on:
@@ -176,6 +176,18 @@ jobs:
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
           docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.ocr --check
+
+      # The indexes live in files encrypted by SQLCipher: a database must be
+      # made, searched, opened again under an older key and refused to another
+      # one, with no word in clear on disk, here and on the same emulated
+      # processor without AVX2.
+      - name: Encrypted indexes, native and without AVX2
+        run: |
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
+            -m mail_mcp.cipherdb --check
+          QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
+          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
+            -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.cipherdb --check
 
       # The reader of attachments, in the image and its confinement: nobody,
       # no socket of any kind, no new process, no other program; threads still.

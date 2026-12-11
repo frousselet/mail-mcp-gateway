@@ -11,14 +11,16 @@ What it holds: for each entry of a calendar or task list (an event or a task,
 with its changed occurrences), its title, place, categories, organizer and
 attendees, notes, dates and state.
 
-Where: in memory, in a SQLite FTS5 database, with a sealed copy on disk
-(:mod:`mail_mcp.sealed`: AES-256-GCM under a key derived from the store's key)
-so that a restart does not read every calendar again, nor compute the vectors
-again. The copy is written at most every :data:`SAVE_SECONDS` while entries
-change, at once when an account leaves the index, and when the gateway stops.
-A copy the key cannot open is set aside, and the index is read again from the
-CalDAV servers: one listing per calendar, then the entries by batches of
-:data:`BATCH`.
+Where: in a SQLite FTS5 file encrypted page by page by SQLCipher
+(:mod:`mail_mcp.cipherdb`, ``calendar_index.db`` next to the store), under a
+key derived from the store's key; in memory, a cache of :data:`CACHE_KIB` of
+pages and the vectors once a search loaded them. Each change is written as it
+is made; when an account leaves the index, its entries are deleted (deleted
+pages are overwritten), and when none is left the file is made again. A file
+the key cannot open is set aside, and the index is read again from the CalDAV
+servers: one listing per calendar, then the entries by batches of
+:data:`BATCH`. The sealed copy that older releases kept
+(``calendar_index.enc``) is moved into the file at the first start.
 
 How it stays current: every ``MAIL_INDEX_INTERVAL`` (15 minutes by default),
 right after the agent changes an event or a task through the gateway, and
@@ -33,6 +35,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import Callable
@@ -41,7 +44,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from mail_mcp import jobs, sealed
+from mail_mcp import cipherdb, jobs, sealed
 from mail_mcp.caldav_client import CalDavClient, CalDavError
 from mail_mcp.calendars import CalendarAccount
 from mail_mcp.events import EventError, master_of, parse_events, person, zone
@@ -51,10 +54,10 @@ from mail_mcp.tasks import master_task, parse_tasks
 logger = logging.getLogger("mail-mcp.calendar-index")
 
 DEFAULT_INTERVAL = 900
-SCHEMA_VERSION = "1"  # of the sealed copy: another one is set aside and read again
+SCHEMA_VERSION = "1"  # of the file: another one is set aside and read again
 KEY_PURPOSE = b"mail-mcp calendar index v1"
-SAVE_SECONDS = 300  # at most one copy written every five minutes while entries change
-STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the copy is written
+CACHE_KIB = 4 * 1024  # pages of the file kept in memory
+STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the file is closed
 BATCH = 100  # entries read per request
 VECTOR_BATCH = 32  # entries handed to the model at a time
 NOTES_CHARS = 20_000  # text kept per entry
@@ -65,20 +68,19 @@ RRF_K = 60  # reciprocal rank fusion of the meaning and the words
 FUSED = 100  # candidates taken from each ranking, at least; twice the results asked for
 
 _SCHEMA = """
-CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE accounts (
+CREATE TABLE IF NOT EXISTS accounts (
     account_id TEXT PRIMARY KEY,
     fingerprint TEXT NOT NULL,
     synced_at REAL NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE collections (
+CREATE TABLE IF NOT EXISTS collections (
     account_id TEXT NOT NULL,
     href TEXT NOT NULL,
     name TEXT NOT NULL,
     PRIMARY KEY (account_id, href)
 );
-CREATE TABLE items (
+CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id TEXT NOT NULL,
     collection TEXT NOT NULL,
@@ -97,12 +99,22 @@ CREATE TABLE items (
     at REAL,
     UNIQUE (account_id, href)
 );
-CREATE VIRTUAL TABLE fts USING fts5(
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
     summary, place, people, notes,
     tokenize = 'unicode61 remove_diacritics 2'
 );
-CREATE TABLE vectors (item_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS vectors (item_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
 """
+
+
+def _database_paths(path: str | Path | None) -> tuple[Path | None, Path | None]:
+    """``(database, sealed copy of an older release)``."""
+    if not path:
+        return None, None
+    given = Path(path)
+    if given.suffix == ".enc":
+        return given.with_suffix(".db"), given
+    return given, given.with_suffix(".enc")
 
 
 @dataclass
@@ -226,12 +238,14 @@ def fingerprint(account: CalendarAccount) -> str:
 
 
 class CalendarIndex:
-    """The SQLite FTS5 database in memory, and its sealed copy on disk.
+    """The SQLite FTS5 database, in a file encrypted page by page.
 
-    Every method that touches the database runs on the event loop; only the
-    sealing and the file run in a worker thread, on a copy. ``path`` and
-    ``keys``: where the copy goes and the keys of its purpose
-    (:data:`KEY_PURPOSE`), current first; without them, memory only.
+    The file is a SQLCipher database (:mod:`mail_mcp.cipherdb`) under the
+    keys of :data:`KEY_PURPOSE`, current first; without ``path`` or keys, the
+    database is in memory. Every method that touches it runs on the event
+    loop and commits what it changed. ``path`` may name the sealed copy of an
+    older release (``calendar_index.enc``): the database is then the same
+    name ending in ``.db``, and the copy is moved into it once.
     """
 
     def __init__(self, path: str | Path | None = None, keys: list[bytes] | None = None) -> None:
@@ -239,95 +253,144 @@ class CalendarIndex:
         self.problem = ""
         self._vectors_version = 0
         self._matrix: tuple[int, Any, Any] | None = None
-        self.file = sealed.SealedFile(path, keys or [], KEY_PURPOSE) if path else None
+        self._keys = [key for key in keys or [] if key]
+        self.path, self.legacy = _database_paths(path)
         self.loaded = False
         self.saved_at = 0.0
-        self._stale = False  # sealed under an older key: written again
-        self.db = self._connect()
+        self.found = cipherdb.CREATED
+        self.db = self._open()
+        self._saved_changes = self.db.total_changes
+
+    def _open(self) -> Any:
         try:
-            self.db.executescript(_SCHEMA)
-            self.db.execute(
-                "INSERT OR REPLACE INTO info (key, value) VALUES ('schema', ?)",
-                (SCHEMA_VERSION,),
-            )
-            self.db.commit()
-        except sqlite3.OperationalError as e:
+            if self.path is None or not self._keys:
+                db = cipherdb.memory(schema=_SCHEMA, version=SCHEMA_VERSION)
+                self.found = cipherdb.CREATED
+            else:
+                db, self.found = cipherdb.open_database(
+                    self.path, self._keys, schema=_SCHEMA, version=SCHEMA_VERSION,
+                    cache_kib=CACHE_KIB,
+                )
+        except cipherdb.module().OperationalError as e:
             self.available = False
             self.problem = f"this SQLite build cannot create the index ({e}); it needs FTS5"
             logger.error("Calendar index disabled: %s", self.problem)
-        self._saved_changes = self.db.total_changes
-
-    @staticmethod
-    def _connect() -> sqlite3.Connection:
-        db = sqlite3.connect(":memory:", check_same_thread=False)
-        db.execute("PRAGMA temp_store = MEMORY")
+            return cipherdb.module().connect(":memory:", check_same_thread=False)
+        # The file holds entries of an earlier run: when no account is left,
+        # it is made again (see :meth:`save`).
+        self._held = self.found in (cipherdb.OPENED, cipherdb.REKEYED)
         return db
 
-    # --- the sealed copy --------------------------------------------------------
+    # --- the file ---------------------------------------------------------------
 
     @property
     def dirty(self) -> bool:
-        return self._stale or self.db.total_changes != self._saved_changes
+        """Something changed since the last :meth:`save`."""
+        return self.db.total_changes != self._saved_changes
 
     async def load(self) -> str:
-        """Read the sealed copy into memory: "none", "loaded" or "unreadable"."""
+        """What the last run left: "none", "loaded" or "unreadable"; the
+        sealed copy of an older release is moved into the file first."""
         self.loaded = True
-        file = self.file
-        if not self.available or file is None or not file.usable:
+        if not self.available or self.path is None or not self._keys:
             return "none"
-        data, stale = await asyncio.to_thread(file.read)
-        if data is None:
-            return "unreadable" if file.path.exists() else "none"
-        db = self._connect()
-        try:
-            db.deserialize(data)
-            row = db.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
-            if not row or row[0] != SCHEMA_VERSION:
-                raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
-        except sqlite3.DatabaseError as e:
-            db.close()
-            logger.warning(
-                "Setting the calendar index copy aside (%s): it is read again from the servers.",
-                e,
-            )
-            self._stale = True
-            return "unreadable"
-        self.db.close()
-        self.db = db
-        self._vectors_changed()
-        self._saved_changes = db.total_changes
-        self._stale = stale
+        if self.legacy is not None and self.legacy.exists():
+            moved = await self._move_legacy()
+            if moved != "none":
+                return moved
         with contextlib.suppress(OSError):
-            self.saved_at = file.path.stat().st_mtime
-        count = db.execute("SELECT count(*) FROM items").fetchone()[0]
-        logger.info("Loaded the calendar index from %s: %d entries.", file.path, count)
+            self.saved_at = self.path.stat().st_mtime
+        if self.found == cipherdb.SET_ASIDE:
+            return "unreadable"
+        count = self.db.execute("SELECT count(*) FROM items").fetchone()[0]
+        if self.found == cipherdb.CREATED or not count:
+            return "none"
+        logger.info("Opened the calendar index %s: %d entries.", self.path, count)
         return "loaded"
 
-    async def save(self, *, force: bool = False) -> bool:
-        """Write the sealed copy if anything changed (every few minutes,
-        unless forced); True when written."""
-        file = self.file
-        if not self.available or file is None or not file.usable or not self.dirty:
-            return False
-        if not force and time.time() - self.saved_at < SAVE_SECONDS:
-            return False
-        changes = self.db.total_changes
-        empty = self.db.execute("SELECT count(*) FROM accounts").fetchone()[0] == 0
-        data = None if empty else self.db.serialize()
-        self._saved_changes, self._stale, self.saved_at = changes, False, time.time()
+    async def _move_legacy(self) -> str:
+        legacy = self.legacy
+        assert legacy is not None and self.path is not None
+        file = sealed.SealedFile(legacy, self._keys, KEY_PURPOSE)
+        data, _stale = await asyncio.to_thread(file.read)
+        if data is None:
+            logger.warning(
+                "The calendar index copy %s cannot be opened: deleted, the calendars "
+                "are read again.", legacy,
+            )
+            await asyncio.to_thread(legacy.unlink, missing_ok=True)
+            return "unreadable"
         try:
-            if data is None:
-                await asyncio.to_thread(file.remove)  # nothing indexed: no file at all
-            else:
-                await asyncio.to_thread(file.write, data)
-        except OSError as e:
-            self._stale = True
-            logger.error("Could not write the calendar index copy %s: %s", file.path, e)
+            await asyncio.to_thread(self._copy_snapshot, data)
+        except (sqlite3.DatabaseError, cipherdb.module().DatabaseError) as e:
+            logger.warning("Discarding a calendar index copy of another format (%s).", e)
+            await asyncio.to_thread(legacy.unlink, missing_ok=True)
+            return "unreadable"
+        cipherdb.close(self.db)
+        cipherdb.delete(self.path)
+        moving = self.path.with_name(self.path.name + ".new")
+        for tail in ("", *cipherdb.EXTRA_FILES):
+            with contextlib.suppress(FileNotFoundError):
+                os.replace(f"{moving}{tail}", f"{self.path}{tail}")
+        self.db = self._open()
+        self._saved_changes = self.db.total_changes
+        self._vectors_changed()
+        await asyncio.to_thread(legacy.unlink, missing_ok=True)
+        count = self.db.execute("SELECT count(*) FROM items").fetchone()[0]
+        logger.info("Moved the calendar index copy %s into %s: %d entries.",
+                    legacy, self.path, count)
+        return "loaded"
+
+    def _copy_snapshot(self, data: bytes) -> None:
+        """In a worker thread: the copy, checked, into a new file."""
+        assert self.path is not None
+        moving = self.path.with_name(self.path.name + ".new")
+        plain = cipherdb.plain_from_snapshot(data)
+        try:
+            row = plain.execute("SELECT value FROM info WHERE key = 'schema'").fetchone()
+            if not row or row[0] != SCHEMA_VERSION:
+                raise sqlite3.DatabaseError(f"schema {row[0] if row else '?'}")
+            cipherdb.delete(moving)
+            target, _ = cipherdb.open_database(
+                moving, self._keys[:1], schema=_SCHEMA, version=SCHEMA_VERSION,
+                cache_kib=CACHE_KIB,
+            )
+            try:
+                cipherdb.copy_tables(plain, target)
+            finally:
+                cipherdb.close(target)
+        except BaseException:
+            cipherdb.delete(moving)
+            raise
+        finally:
+            plain.close()
+
+    async def save(self, *, force: bool = False) -> bool:
+        """The entries are written as they change: fold the log into the file
+        when ``force`` (an account left, the gateway stops), and make the file
+        again when no account is left. True when something changed since the
+        last call."""
+        if not self.available or self.path is None or not self._keys:
             return False
-        return True
+        changed = self.dirty
+        if self.db.execute("SELECT count(*) FROM accounts").fetchone()[0] == 0:
+            if not (changed or self._held):
+                return False
+            # Nothing indexed: a new file, so that nothing of the entries stays
+            # in the free pages or the full-text segments of the old one.
+            cipherdb.close(self.db)
+            cipherdb.delete(self.path)
+            self.db = self._open()
+            self._vectors_changed()
+        elif force:
+            cipherdb.checkpoint(self.db)
+        self._saved_changes, self.saved_at = self.db.total_changes, time.time()
+        return changed
 
     def disk_bytes(self) -> int:
-        return self.file.size() if self.file is not None else 0
+        if self.path is None or not self._keys:
+            return 0
+        return cipherdb.disk_bytes(self.path)
 
     # --- accounts and collections -------------------------------------------
 
@@ -597,7 +660,7 @@ class CalendarIndex:
                 f"WHERE fts MATCH ? AND {clause} ORDER BY bm25(fts, {weights}) LIMIT ?",
                 [expression, *params, limit],
             ).fetchall()
-        except sqlite3.OperationalError as e:
+        except cipherdb.module().OperationalError as e:
             raise QueryError(f"That query cannot be run: {e}.") from e
         return self._hits([row[0] for row in rows], {row[0]: row[1] for row in rows}), int(total)
 
@@ -636,7 +699,7 @@ class CalendarIndex:
                 ):
                     by_words.append(int(item_id))
                     snippets[int(item_id)] = text or ""
-            except sqlite3.OperationalError:
+            except cipherdb.module().OperationalError:
                 by_words = []
         fused: dict[int, float] = {}
         for ranking in (by_meaning, by_words):
@@ -723,7 +786,8 @@ class CalendarIndexer:
         self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
-        """Stop the rounds and write the sealed copy, before the clients sign out."""
+        """Stop the rounds and fold the log into the file, before the clients
+        sign out."""
         task, self._task = self._task, None
         if task is not None:
             task.cancel()

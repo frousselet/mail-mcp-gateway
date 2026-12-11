@@ -3720,10 +3720,8 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
     storage = [_fact(_ico("memory-stick", "", "sm"), _size(index["memory_bytes"]),
                      tr("in memory"))]
     if index["snapshot_bytes"] is not None:
-        saved = (tr("encrypted file, saved {age} ago", age=_short_age(index["saved_at"], now))
-                 if index["saved_at"] else tr("encrypted file, saved"))
         storage.append(_fact(_ico("lock", "", "sm"), _size(index["snapshot_bytes"]),
-                             tr("on disk"), title=saved))
+                             tr("on disk")))
     else:
         storage.append(_fact(_ico("lock", "idle", "sm"), tr("No file"), tr("Not written yet")))
     strip = _fact_groups(
@@ -3731,8 +3729,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         (tr("Storage"), storage),
         tip=tr(
             "Text: messages read, with their attachments as each mailbox asks. "
-            "Natural language: newest first. Files: messages whose attached files are read. "
-            "The encrypted file is saved at most once an hour, and when the gateway stops.")
+            "Natural language: newest first. Files: messages whose attached files are read.")
         + (" " + tr("Themes: a language model names the themes of the home page, apart "
                     "from the index and at low priority, on {threads} threads.",
                     threads=num(naming["threads"]))

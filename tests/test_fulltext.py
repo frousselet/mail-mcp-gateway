@@ -1,4 +1,5 @@
-"""The gateway's own full-text index: building it, keeping it current, sealing it."""
+"""The gateway's own full-text index: building it, keeping it current, and its
+encrypted file."""
 
 from __future__ import annotations
 
@@ -9,13 +10,13 @@ import time
 from dataclasses import replace
 
 import pytest
+from conftest import legacy_snapshot
 from fake_imap import Mailbox, _message
 
-from mail_mcp import server
+from mail_mcp import cipherdb, server
 from mail_mcp.accounts import AccountSet
 from mail_mcp.fulltext import (
     FETCH_BYTES,
-    HEADER,
     KEY_PURPOSE,
     Document,
     Indexer,
@@ -282,20 +283,30 @@ async def test_a_mailbox_pointed_elsewhere_starts_over(indexer, index, box):
     assert index.status(box.account_id)["messages"] == 0
 
 
-async def test_turning_the_index_off_deletes_the_mail_from_disk(index, index_path, box):
+def _on_disk(index: MailIndex) -> bytes:
+    """Every byte of the index's files: the database and its journals."""
+    return b"".join(f.read_bytes() for f in cipherdb.files(index.path) if f.exists())
+
+
+async def test_turning_the_index_off_deletes_the_mail_from_disk(index, index_path, box, key):
     boxes = [box]
     indexer = Indexer(index, lambda: boxes)
     await indexer.run_once()
     await index.save(force=True)
-    assert index_path.exists()
+    assert MailIndex(index_path, [key]).account_ids() == {box.account_id}
 
     boxes[0] = replace(box, index=False)
-    await indexer.run_once()
+    await indexer._due_round()
     assert index.status(box.account_id) is None
-    assert not index_path.exists()
+    # The file is made again: nothing of the mail in it, nor in its free pages.
+    again = MailIndex(index_path, [key])
+    assert await again.load() == "none"
+    assert again.account_ids() == set()
+    assert again.search("jeudi", [box.account_id]) == ([], 0)
+    assert await index.save() is False  # once is enough
 
 
-async def test_removing_one_mailbox_rewrites_the_snapshot_without_it(
+async def test_removing_one_mailbox_takes_its_mail_out_of_the_file(
     index, index_path, box, key
 ):
     other = replace(box, account_id="box_other", label="other")
@@ -320,24 +331,71 @@ def test_mail_of_a_mailbox_the_index_lost_track_of_is_dropped_too(index):
     assert index.search("orphan", ["box_orphan"]) == ([], 0)
 
 
-# --- the snapshot on disk ----------------------------------------------------
+# --- the file on disk ----------------------------------------------------------
 
 
-async def test_the_snapshot_is_sealed_private_and_reloads(indexer, index, index_path, box, key):
+async def test_the_file_is_encrypted_private_and_reloads(indexer, index, index_path, box, key):
     await indexer.run_once()
-    assert await index.save(force=True)
-    blob = index_path.read_bytes()
-    assert blob.startswith(HEADER)
+    await index.save(force=True)
+    assert index.path == index_path.with_suffix(".db")
+    on_disk = _on_disk(index)
     for clear in (b"jeudi", b"Invoice", b"billing@acme.test", b"SQLite format"):
-        assert clear not in blob
-    assert stat.S_IMODE(index_path.stat().st_mode) == 0o600
-    assert not index_path.with_name(index_path.name + ".tmp").exists()
+        assert clear not in on_disk
+    for file in cipherdb.files(index.path):
+        if file.exists():
+            assert stat.S_IMODE(file.stat().st_mode) == 0o600, file
 
     reopened = MailIndex(index_path, [key])
     assert await reopened.load() == "loaded"
     assert _uids(reopened.search("jeudi", [box.account_id])[0]) == [2]
     # Nothing changed since: the next round adds nothing and saves nothing.
     assert reopened.dirty is False
+
+
+async def test_each_change_is_in_the_file_at_once(indexer, index, index_path, box, key):
+    await indexer.run_once()  # no save: the mail is written as it goes in
+    other = MailIndex(index_path, [key])
+    assert await other.load() == "loaded"
+    assert _uids(other.search("jeudi", [box.account_id])[0]) == [2]
+    await indexer.stop()  # the log is folded into the file
+    wal = index.path.with_name(index.path.name + "-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
+
+
+async def test_the_snapshot_of_an_older_release_moves_into_the_file(
+    indexer, index, box, key, tmp_path
+):
+    await indexer.run_once()
+    index.unchanged[(box.account_id, "print", "INBOX")] = (1, 2, 3)
+    await index.save()
+    legacy = tmp_path / "older" / "mail_index.enc"
+    legacy_snapshot(index, legacy, key)
+
+    moved = MailIndex(legacy, [key])
+    assert moved.path == legacy.with_suffix(".db")
+    assert await moved.load() == "loaded"
+    assert _uids(moved.search("jeudi", [box.account_id])[0]) == [2]
+    assert moved.unchanged == index.unchanged
+    assert not legacy.exists()
+    assert sorted(p.name for p in legacy.parent.iterdir() if ".new" in p.name) == []
+    for clear in (b"jeudi", b"Invoice"):
+        assert clear not in _on_disk(moved)
+    # Opened again: from the file, the snapshot is gone.
+    again = MailIndex(legacy, [key])
+    assert await again.load() == "loaded"
+    assert again.status(box.account_id)["messages"] == moved.status(box.account_id)["messages"]
+
+
+async def test_a_snapshot_no_key_opens_is_deleted_and_the_mail_read_again(
+    indexer, index, box, key, tmp_path
+):
+    await indexer.run_once()
+    legacy = tmp_path / "older" / "mail_index.enc"
+    legacy_snapshot(index, legacy, os.urandom(32))
+    stranger = MailIndex(legacy, [key])
+    assert await stranger.load() == "unreadable"
+    assert not legacy.exists()
+    assert stranger.account_ids() == set()
 
 
 async def test_theme_names_are_sealed_with_the_mail_and_go_with_it(
@@ -349,8 +407,8 @@ async def test_theme_names_are_sealed_with_the_mail_and_go_with_it(
     assert index.set_theme_names([other, box.account_id], names)
     assert not index.set_theme_names([box.account_id, other], names)  # nothing new
     assert index.set_theme_names([box.account_id], names[:1])
-    assert await index.save(force=True)
-    assert "Randonnée".encode() not in index_path.read_bytes()
+    await index.save(force=True)
+    assert "Randonnée".encode() not in _on_disk(index)
 
     reopened = MailIndex(index_path, [key])
     assert await reopened.load() == "loaded"
@@ -370,42 +428,6 @@ async def test_theme_names_are_sealed_with_the_mail_and_go_with_it(
     reopened.set_theme_names(["box_third"], names)
     reopened.set_vector_model("another-model")
     assert reopened.theme_names(["box_third"]) == []
-
-
-async def test_a_new_index_is_written_at_once_then_hourly_or_when_it_stops(
-    indexer, index, index_path
-):
-    await indexer.run_once()
-    # No snapshot yet: the first round is written at once, not an hour later.
-    assert await index.save() is True
-    assert index_path.exists()
-    written = index_path.stat().st_mtime_ns
-    index.dirty = True
-    assert await index.save() is False  # then nothing until an hour has passed
-    assert index_path.stat().st_mtime_ns == written
-    await indexer.stop()
-    assert index_path.stat().st_mtime_ns != written
-
-
-async def test_a_restart_does_not_put_the_next_snapshot_off_by_an_hour(
-    indexer, index, index_path, key
-):
-    await indexer.run_once()
-    await index.save(force=True)
-    fifty_minutes_ago = time.time() - 50 * 60
-    os.utime(index_path, (fifty_minutes_ago, fifty_minutes_ago))
-    reopened = MailIndex(index_path, [key])
-    assert await reopened.load() == "loaded"
-    assert reopened.saved_at == pytest.approx(fifty_minutes_ago)
-    reopened.dirty = True
-    assert await reopened.save() is False  # ten minutes left of the hour
-
-    an_hour_ago = time.time() - 61 * 60
-    os.utime(index_path, (an_hour_ago, an_hour_ago))
-    again = MailIndex(index_path, [key])
-    assert await again.load() == "loaded"
-    again.dirty = True
-    assert await again.save() is True  # the hour since the last write is over
 
 
 async def test_a_restart_lists_only_the_folders_that_changed(
@@ -430,8 +452,8 @@ async def test_a_restart_lists_only_the_folders_that_changed(
     assert reopened.unchanged == {}
 
 
-async def test_a_round_that_hangs_does_not_keep_the_snapshot_from_being_written(
-    index, index_path, monkeypatch
+async def test_a_round_that_hangs_does_not_keep_the_file_from_being_closed(
+    index, index_path, key, monkeypatch
 ):
     import mail_mcp.fulltext as fulltext
 
@@ -451,32 +473,37 @@ async def test_a_round_that_hangs_does_not_keep_the_snapshot_from_being_written(
     started = time.monotonic()
     await indexer.stop()
     assert time.monotonic() - started < 2
-    assert index_path.exists()
+    assert MailIndex(index_path, [key]).account_ids() == {"box"}
     task.cancel()
 
 
-async def test_a_snapshot_under_an_older_key_is_resealed(indexer, index, index_path, box, key):
+async def test_a_file_under_an_older_key_is_encrypted_again(
+    indexer, index, index_path, box, key
+):
     await indexer.run_once()
     await index.save(force=True)
     new_key = os.urandom(32)
 
     rotated = MailIndex(index_path, [new_key, key])
+    assert rotated.found == cipherdb.REKEYED
     assert await rotated.load() == "loaded"
-    assert rotated.dirty is True
-    await rotated.save(force=True)
 
     only_new = MailIndex(index_path, [new_key])
+    assert only_new.found == cipherdb.OPENED
     assert await only_new.load() == "loaded"
     assert _uids(only_new.search("jeudi", [box.account_id])[0]) == [2]
 
 
-async def test_a_snapshot_the_key_cannot_open_is_rebuilt(indexer, index, index_path, box):
+async def test_a_file_the_key_cannot_open_is_set_aside_and_rebuilt(
+    indexer, index, index_path, box
+):
     await indexer.run_once()
     await index.save(force=True)
     stranger = MailIndex(index_path, [os.urandom(32)])
     assert await stranger.load() == "unreadable"
     assert stranger.search("jeudi", [box.account_id]) == ([], 0)
-    index_path.write_bytes(b"garbage")
+    assert index.path.with_name(index.path.name + ".unreadable").exists()
+    index.path.write_bytes(b"garbage")
     assert await MailIndex(index_path, [os.urandom(32)]).load() == "unreadable"
 
 
