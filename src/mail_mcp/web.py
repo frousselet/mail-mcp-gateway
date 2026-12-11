@@ -86,6 +86,7 @@ from mail_mcp import (
     blocklists,
     calstats,
     discovery,
+    dlp,
     growth,
     health,
     i18n,
@@ -1619,6 +1620,7 @@ def _account_from_form(form: Any) -> MailAccount:
         allowed_recipients=field("allowed_recipients"),
         send_limit_day=count("send_limit_day"),
         send_limit_minute=count("send_limit_minute"),
+        dlp={category: field(f"dlp_{category}") for category in dlp.CATEGORIES},
         index=bool(form.get("index")),
         index_attachments=bool(form.get("index_attachments")),
         index_ocr=bool(form.get("index_ocr")),
@@ -1730,6 +1732,7 @@ def _mailbox_values(box: MailAccount) -> dict[str, Any]:
         "allowed_recipients": ", ".join(box.allowed_recipients),
         "send_limit_day": box.send_limit_day,
         "send_limit_minute": box.send_limit_minute,
+        **{f"dlp_{category}": dlp.action_of(box.dlp, category) for category in dlp.CATEGORIES},
         "index": box.index,
         "index_attachments": box.index_attachments,
         "index_ocr": box.index_ocr,
@@ -3490,6 +3493,7 @@ def _entry_view(entry) -> dict[str, Any]:
         "detail": entry.detail,
         "duration_ms": entry.duration_ms,
         "id": entry.id,
+        "findings": list(getattr(entry, "findings", None) or []),
     }
 
 

@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from mail_mcp.dlp import settings as dlp_settings
 from mail_mcp.i18n import tr
 
 # Transport security for a mail server socket.
@@ -109,6 +110,10 @@ class MailAccount:
     # How many messages may go out, per day and per minute (0: no limit).
     send_limit_day: int = 0
     send_limit_minute: int = 0
+    # DLP: what happens when a message on its way out holds each kind of
+    # sensitive data (mail_mcp.dlp), kind -> off | log | warn | block. A kind
+    # left out logs only.
+    dlp: dict[str, str] = field(default_factory=dict)
     # Keep a full-text index of this mailbox on the gateway (search_fulltext).
     index: bool = False
     # Read the attached text, PDF and office files into that index too.
@@ -161,6 +166,7 @@ class MailAccount:
         self.allowed_recipients = _recipient_rules(self.allowed_recipients)
         self.send_limit_day = _count(self.send_limit_day)
         self.send_limit_minute = _count(self.send_limit_minute)
+        self.dlp = dlp_settings(self.dlp)
         self.sieve_host = (self.sieve_host or "").strip()
         self.sieve_security = (self.sieve_security or SECURITY_STARTTLS).strip().lower()
 

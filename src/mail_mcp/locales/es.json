@@ -1470,5 +1470,17 @@
   "one": "{count} movido a Correo no deseado",
   "other": "{count} movidos a Correo no deseado"
  },
+ "IBAN": "IBAN",
+ "Card number": "Número de tarjeta",
+ "NIR": "NIR",
+ "Private key": "Clave privada",
+ "API token": "Token de API",
+ "One-time code": "Código de un solo uso",
+ "Unknown recipient": "Destinatario desconocido",
+ "Log": "Registrar",
+ "Warn": "Avisar",
+ "Block": "Bloquear",
+ "DLP": "DLP",
+ "Ignore": "Ignorar",
  "Name saved.": "Nombre guardado."
 }

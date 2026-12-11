@@ -1395,5 +1395,17 @@
  "{count} moved to Junk": {
   "other": "스팸함으로 {count}개 이동됨"
  },
+ "IBAN": "IBAN",
+ "Card number": "카드 번호",
+ "NIR": "NIR",
+ "Private key": "개인 키",
+ "API token": "API 토큰",
+ "One-time code": "일회용 코드",
+ "Unknown recipient": "알 수 없는 받는 사람",
+ "Log": "기록",
+ "Warn": "경고",
+ "Block": "차단",
+ "DLP": "DLP",
+ "Ignore": "무시",
  "Name saved.": "이름이 저장되었습니다."
 }

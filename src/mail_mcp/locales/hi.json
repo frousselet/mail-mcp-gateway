@@ -1470,5 +1470,17 @@
   "one": "{count} जंक में ले जाया गया",
   "other": "{count} जंक में ले जाए गए"
  },
+ "IBAN": "IBAN",
+ "Card number": "कार्ड नंबर",
+ "NIR": "NIR",
+ "Private key": "निजी कुंजी",
+ "API token": "API टोकन",
+ "One-time code": "वन-टाइम कोड",
+ "Unknown recipient": "अज्ञात प्राप्तकर्ता",
+ "Log": "लॉग",
+ "Warn": "चेतावनी",
+ "Block": "ब्लॉक",
+ "DLP": "DLP",
+ "Ignore": "अनदेखा करें",
  "Name saved.": "नाम सहेजा गया।"
 }

@@ -1356,6 +1356,28 @@ class MailIndex:
 
     # --- reading ------------------------------------------------------------
 
+    def knows(self, account_id: str, address: str) -> bool | None:
+        """Whether ``address`` wrote to, or was written to by, this mailbox,
+        Junk left out; None when the mailbox is not indexed."""
+        address = address.strip().lower()
+        words = re.findall(r"\w+", address)
+        if "@" not in address or not words:
+            return False
+        if self.db.execute(
+            "SELECT 1 FROM accounts WHERE account_id = ?", (account_id,)
+        ).fetchone() is None:
+            return None
+        phrase = '"' + " ".join(words) + '"'
+        exact = re.compile(rf"(?<![\w.+-]){re.escape(address)}(?![\w-]|\.\w)")
+        rows = self.db.execute(
+            "SELECT fts.sender, fts.recipients FROM fts JOIN docs d ON d.id = fts.rowid "
+            "LEFT JOIN folders f ON f.account_id = d.account_id AND f.raw = d.folder "
+            "WHERE d.account_id = ? AND coalesce(f.role, '') != 'junk' "
+            "AND fts MATCH ? LIMIT 200",
+            (account_id, "{sender recipients} : " + phrase),
+        ).fetchall()
+        return any(exact.search(f"{sender} {recipients}".lower()) for sender, recipients in rows)
+
     def status(self, account_id: str) -> dict[str, Any] | None:
         """Where the index of one mailbox stands, for the UI and the tools."""
         row = self.db.execute(

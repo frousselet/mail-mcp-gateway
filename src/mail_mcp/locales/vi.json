@@ -1395,5 +1395,17 @@
  "{count} moved to Junk": {
   "other": "Đã chuyển {count} vào Thư rác"
  },
+ "IBAN": "IBAN",
+ "Card number": "Số thẻ",
+ "NIR": "NIR",
+ "Private key": "Khóa riêng tư",
+ "API token": "Token API",
+ "One-time code": "Mã dùng một lần",
+ "Unknown recipient": "Người nhận lạ",
+ "Log": "Ghi nhật ký",
+ "Warn": "Cảnh báo",
+ "Block": "Chặn",
+ "DLP": "DLP",
+ "Ignore": "Bỏ qua",
  "Name saved.": "Đã lưu tên."
 }

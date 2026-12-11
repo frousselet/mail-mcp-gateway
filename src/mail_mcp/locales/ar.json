@@ -1770,5 +1770,17 @@
   "many": "نُقلت {count} رسالة إلى البريد غير المرغوب فيه",
   "other": "نُقلت {count} رسالة إلى البريد غير المرغوب فيه"
  },
+ "IBAN": "IBAN",
+ "Card number": "رقم البطاقة",
+ "NIR": "NIR",
+ "Private key": "المفتاح الخاص",
+ "API token": "رمز API",
+ "One-time code": "رمز لمرة واحدة",
+ "Unknown recipient": "مستلم غير معروف",
+ "Log": "تسجيل",
+ "Warn": "تحذير",
+ "Block": "حظر",
+ "DLP": "DLP",
+ "Ignore": "تجاهل",
  "Name saved.": "حُفظ الاسم."
 }

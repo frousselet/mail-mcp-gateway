@@ -113,6 +113,9 @@ class ActivityEntry:
     detail: str = ""
     duration_ms: int = 0
     id: str = ""  # set when the answer of the call is kept
+    # DLP: the sensitive data the call tried to send, masked (mail_mcp.dlp),
+    # each {"category", "sample", "where", "action"}.
+    findings: list[dict[str, str]] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, default=str)
@@ -178,6 +181,17 @@ def note_error(message: str, status: str = "error") -> None:
     if entry is not None:
         entry.status = status
         entry.detail = message[:VALUE_LIMIT]
+
+
+def note_findings(findings: list[dict[str, str]]) -> None:
+    """The sensitive data a call sends or tried to send, masked already."""
+    entry = _CURRENT.get()
+    if entry is not None:
+        entry.findings = [
+            {key: str(item.get(key, ""))[:VALUE_LIMIT]
+             for key in ("category", "sample", "where", "action")}
+            for item in findings[:20]
+        ]
 
 
 def note_detail(message: str) -> None:
