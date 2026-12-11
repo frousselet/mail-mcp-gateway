@@ -116,6 +116,7 @@ class ActivityEntry:
     # DLP: the sensitive data the call tried to send, masked (mail_mcp.dlp),
     # each {"category", "sample", "where", "action"}.
     findings: list[dict[str, str]] = field(default_factory=list)
+    masked: int = 0  # values masked in the answer (a masking connector)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, default=str)
@@ -192,6 +193,13 @@ def note_findings(findings: list[dict[str, str]]) -> None:
              for key in ("category", "sample", "where", "action")}
             for item in findings[:20]
         ]
+
+
+def note_masked(count: int) -> None:
+    """How many values the answer of a call had masked."""
+    entry = _CURRENT.get()
+    if entry is not None:
+        entry.masked += count
 
 
 def note_detail(message: str) -> None:

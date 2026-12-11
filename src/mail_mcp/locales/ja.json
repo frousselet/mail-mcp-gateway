@@ -1381,5 +1381,11 @@
  "Warn": "警告",
  "Block": "ブロック",
  "DLP": "DLP",
- "Ignore": "無視"
+ "Ignore": "無視",
+ "Sign-in link": "サインインリンク",
+ "Masking": "マスキング",
+ "One-time codes, sign-in links, card numbers, IBAN": "ワンタイムコード、サインインリンク、カード番号、IBAN",
+ "Deactivate": "無効にする",
+ "Masking on.": "マスキングを有効にしました。",
+ "Masking off.": "マスキングを無効にしました。"
 }

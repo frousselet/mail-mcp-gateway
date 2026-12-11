@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from email import message_from_bytes, policy
 from email.message import Message
 from typing import Any
+from urllib.parse import urlsplit
 
 from stdnum import iban as iban_number
 from stdnum import luhn
@@ -62,6 +63,7 @@ LABELS = {
     "code": N_("One-time code"),
     "password": N_("Password"),
     "new_recipient": N_("Unknown recipient"),
+    "link": N_("Sign-in link"),
 }
 ACTIONS = ("off", "log", "warn", "block")
 ACTION_LABELS = {
@@ -206,20 +208,39 @@ class _Spans:
 
 def find(text: str, where: str = "") -> list[Finding]:
     """The sensitive data in ``text``, masked, one finding per distinct value."""
-    if not text:
-        return []
-    text = text[:TEXT_CHARS]
-    spans = _Spans()
     found: list[Finding] = []
     seen: set[tuple[str, str]] = set()
+    for finding, _, _, key in _scan(text[:TEXT_CHARS] if text else "", where):
+        if (finding.category, key) not in seen:
+            seen.add((finding.category, key))
+            found.append(finding)
+    return found
+
+
+def _scan(
+    text: str, where: str = "", *, links: bool = False
+) -> list[tuple[Finding, int, int, str]]:
+    """Every finding in ``text`` with where it stands: ``(finding, start, end, key)``.
+
+    ``links``: also the links that sign someone in or reset a password, which
+    are masked in what the agent reads but not looked for in what it sends.
+    """
+    if not text:
+        return []
+    spans = _Spans()
+    found: list[tuple[Finding, int, int, str]] = []
 
     def add(category: str, sample: str, start: int, end: int, key: str = "") -> None:
         spans.take(start, end)
-        marker = (category, key or sample)
-        if marker in seen:
-            return
-        seen.add(marker)
-        found.append(Finding(category, sample, where))
+        found.append((Finding(category, sample, where), start, end, key or sample))
+
+    if links:
+        for match in _URL.finditer(text):
+            url = match.group(0).rstrip(".,;:!?)]}'\"")
+            parts = urlsplit(url)
+            if _ACCESS_LINK.search(f"{parts.path}?{parts.query}#{parts.fragment}"):
+                add("link", f"{parts.scheme}://{parts.netloc}/••••",
+                    match.start(), match.start() + len(url), url)
 
     for match in _PRIVATE_KEY.finditer(text):
         add("private_key", "", match.start(), match.end(), str(match.start()))
@@ -263,8 +284,36 @@ def find(text: str, where: str = "") -> list[Finding]:
         start, end = match.span(1)
         if len(value) < 4 or _HIDDEN_VALUE.match(value) or not spans.free(start, end):
             continue
+        if value.lower().startswith(("http://", "https://", "www.")):
+            continue  # "mot de passe : https://..." is a link, not the password
         add("password", "••••", start, end, value)
     return found
+
+
+# What the agent never reads where its connector masks: the data a message
+# carries to let someone in, or to pay.
+MASKED = ("code", "link", "card", "iban")
+_URL = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_ACCESS_LINK = re.compile(
+    r"(?i)reset|password|passwd|mot-?de-?passe|motdepasse|recover|forgot|oubli"
+    r"|magic|one-?time|otp|verify|verification|v[ée]rif|confirm|activat|login|log-in"
+    r"|signin|sign-in|sign_in|connexion|auth|token|invite|invitation"
+)
+
+
+def mask(text: str) -> tuple[str, int]:
+    """``text`` with its one-time codes, sign-in links, card numbers and IBAN
+    replaced by their masked sample; and how many were."""
+    if not text:
+        return text, 0
+    hits = [
+        (start, end, finding.sample)
+        for finding, start, end, _ in _scan(text, links=True)
+        if finding.category in MASKED
+    ]
+    for start, end, sample in sorted(hits, reverse=True):
+        text = text[:start] + sample + text[end:]
+    return text, len(hits)
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +413,21 @@ async def scan_message(raw: bytes, *, ocr: bool = False) -> list[Finding]:
     if files:
         texts += await asyncio.to_thread(_read_files, files, ocr)
     return scan_texts(texts)
+
+
+async def masked_in_message(raw: bytes) -> int:
+    """How many values :func:`mask` would hide in a whole message: its
+    subject, text, the messages it forwards and the text of its files."""
+    try:
+        message = message_from_bytes(raw, policy=policy.default)
+    except Exception:
+        return 0
+    texts: list[tuple[str, str]] = []
+    files: list[extract.File] = []
+    _pieces(message, ocr=False, label="", depth=0, texts=texts, files=files)
+    if files:
+        texts += await asyncio.to_thread(_read_files, files, False)
+    return sum(mask(text)[1] for _, text in texts)
 
 
 def scan_texts(pieces: list[tuple[str, str]]) -> list[Finding]:

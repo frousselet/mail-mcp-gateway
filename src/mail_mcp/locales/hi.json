@@ -1456,5 +1456,11 @@
  "Warn": "चेतावनी",
  "Block": "ब्लॉक",
  "DLP": "DLP",
- "Ignore": "अनदेखा करें"
+ "Ignore": "अनदेखा करें",
+ "Sign-in link": "साइन-इन लिंक",
+ "Masking": "मास्किंग",
+ "One-time codes, sign-in links, card numbers, IBAN": "वन-टाइम कोड, साइन-इन लिंक, कार्ड नंबर, IBAN",
+ "Deactivate": "निष्क्रिय करें",
+ "Masking on.": "मास्किंग चालू।",
+ "Masking off.": "मास्किंग बंद।"
 }

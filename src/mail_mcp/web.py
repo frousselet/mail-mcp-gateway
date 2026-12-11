@@ -475,6 +475,7 @@ def _connection_view(
         "client_id": connection.client_id,
         "label": connection.label,
         "can_send": connection.can_send,
+        "masking": connection.masking,
         "mcp_url": connector_mcp_url(base_url, connection.connection_id),
         "redirect_uris": _redirect_uris(),
         "accounts": [
@@ -537,6 +538,8 @@ NOTICES = {
     "default_changed": N_("Default account changed."),
     "sending_allowed": N_("This connector may now send mail, within each mailbox's limits."),
     "sending_stopped": N_("This connector may no longer send mail. Drafts still work."),
+    "masking_on": N_("Masking on."),
+    "masking_off": N_("Masking off."),
     "mailbox_updated": N_("Mailbox updated. The agent uses the new settings from its next call."),
     "calendar_updated": N_("Calendar updated. The agent uses the new settings from its next call."),
     "passkey_removed": N_("Passkey removed."),
@@ -2513,6 +2516,25 @@ async def connection_sending(request: Request) -> Response:
                      "sending_allowed" if allowed else "sending_stopped")
 
 
+@mcp.custom_route("/connections/{connection_id}/masking", methods=["POST"])
+async def connection_masking(request: Request) -> Response:
+    """Mask, or stop masking, the codes, links, cards and IBAN the agent reads."""
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection_id = request.path_params["connection_id"]
+    on = str(form.get("on", "")) == "1"
+    if store is None or not await store.set_masking(connection_id, on, owner_id=uid):
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    logger.info("User %s %s masking for connector %s", uid, "turned on" if on else "turned off",
+                connection_id)
+    return _redirect(_connector_path(connection_id), "masking_on" if on else "masking_off")
+
+
 @mcp.custom_route("/calendars/default", methods=["POST"])
 async def calendar_default(request: Request) -> Response:
     uid = _uid(request)
@@ -3200,6 +3222,7 @@ def _entry_view(entry) -> dict[str, Any]:
         "duration_ms": entry.duration_ms,
         "id": entry.id,
         "findings": list(getattr(entry, "findings", None) or []),
+        "masked": int(getattr(entry, "masked", 0) or 0),
     }
 
 

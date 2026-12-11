@@ -154,6 +154,23 @@ new mailbox proposes *Warn* for every kind; mailboxes added before keep *Log*
 until you choose. An invitation follows the DLP of the mailbox whose
 guardrails it uses (see above), and only logs when there is none.
 
+#### Masking
+
+The other way round, a connector can mask what the agent reads (*Masking* on
+the connector's page): one-time codes, sign-in and password reset links, card
+numbers and IBAN come back as `••••••`, `https://accounts.example.com/••••`,
+`•••• 1111`, `FR76 •••• 0189`, in tool answers and resources alike. A mail
+that talks the agent into sending them cannot: it never read them (private
+data, untrusted content and a way out, in one agent, is what Simon Willison
+calls the lethal trifecta). Through a masking connector, `get_raw_message` and
+`get_attachment` with `raw` refuse a message or file that holds any of them,
+since its bytes would carry them unmasked, and a picture that holds one, read
+by OCR, comes back as its masked text instead of the picture. A picture OCR
+cannot read is shown as it is. A new connector masks; connectors created
+before keep reading everything until you turn it on. The Activity page counts
+what each call masked. In single-mailbox mode, `MAIL_MASKING=true` does the
+same.
+
 ### Sending as another address
 
 The address you sign in with is not always the address you write from. An

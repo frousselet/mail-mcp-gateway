@@ -1756,5 +1756,11 @@
  "Warn": "تحذير",
  "Block": "حظر",
  "DLP": "DLP",
- "Ignore": "تجاهل"
+ "Ignore": "تجاهل",
+ "Sign-in link": "رابط تسجيل الدخول",
+ "Masking": "الإخفاء",
+ "One-time codes, sign-in links, card numbers, IBAN": "رموز لمرة واحدة، روابط تسجيل الدخول، أرقام البطاقات، IBAN",
+ "Deactivate": "إلغاء التفعيل",
+ "Masking on.": "تم تفعيل الإخفاء.",
+ "Masking off.": "تم إيقاف الإخفاء."
 }
