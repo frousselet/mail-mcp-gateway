@@ -1634,6 +1634,8 @@
  "Block": "Stankañ",
  "DLP": "DLP",
  "Ignore": "Leuskel",
+ "Protected folders": "Teuliadoù gwarezet",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "Unan dre linenn. Un teuliad a ya e is-teuliadoù gantañ. N'o lenn morse an ajant.",
  "Sign-in link": "Liamm kennaskañ",
  "Masking": "Kuzhat",
  "One-time codes, sign-in links, card numbers, IBAN": "Kodoù unpraz, liammoù kennaskañ, kartennoù, IBAN",

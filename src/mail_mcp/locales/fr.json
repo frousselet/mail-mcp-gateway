@@ -1480,6 +1480,8 @@
  "Block": "Bloquer",
  "DLP": "DLP",
  "Ignore": "Ignorer",
+ "Protected folders": "Dossiers protégés",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "Un par ligne. Un dossier couvre ses sous-dossiers. L'agent ne les lit jamais.",
  "Sign-in link": "Lien de connexion",
  "Masking": "Masquage",
  "One-time codes, sign-in links, card numbers, IBAN": "Codes à usage unique, liens de connexion, cartes bancaires, IBAN",

@@ -1780,6 +1780,8 @@
  "Block": "حظر",
  "DLP": "DLP",
  "Ignore": "تجاهل",
+ "Protected folders": "المجلدات المحمية",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "مجلد في كل سطر. يشمل المجلد مجلداته الفرعية. لا يقرؤها الوكيل أبدًا.",
  "Sign-in link": "رابط تسجيل الدخول",
  "Masking": "الإخفاء",
  "One-time codes, sign-in links, card numbers, IBAN": "رموز لمرة واحدة، روابط تسجيل الدخول، أرقام البطاقات، IBAN",

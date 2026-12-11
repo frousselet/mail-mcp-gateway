@@ -2202,6 +2202,13 @@ def mailbox_form_page(
         "</select></label>"
         for category in dlp.CATEGORIES
     ) + "</div>"
+    guard += (
+        f'<label class="field" for="protected_folders">'
+        f'{_named(tr("Protected folders"), tr("One a line. A folder covers its subfolders. The agent never reads them."))}'
+        f'<textarea id="protected_folders" class="short" name="protected_folders" rows="3" '
+        f'dir="auto" spellcheck="false" autocomplete="off">'
+        f'{esc(str((values or {}).get("protected_folders") or ""))}</textarea></label>'
+    )
 
     index = (
         _switch("index", tr("Index this mailbox"),

@@ -1405,6 +1405,8 @@
  "Block": "차단",
  "DLP": "DLP",
  "Ignore": "무시",
+ "Protected folders": "보호 폴더",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "한 줄에 하나씩. 하위 폴더도 포함됩니다. 에이전트는 절대 읽지 않습니다.",
  "Sign-in link": "로그인 링크",
  "Masking": "마스킹",
  "One-time codes, sign-in links, card numbers, IBAN": "일회용 코드, 로그인 링크, 카드 번호, IBAN",

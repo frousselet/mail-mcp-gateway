@@ -1405,6 +1405,8 @@
  "Block": "Chặn",
  "DLP": "DLP",
  "Ignore": "Bỏ qua",
+ "Protected folders": "Thư mục được bảo vệ",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "Mỗi dòng một thư mục. Thư mục bao gồm cả thư mục con. Tác tử không bao giờ đọc chúng.",
  "Sign-in link": "Liên kết đăng nhập",
  "Masking": "Che dữ liệu",
  "One-time codes, sign-in links, card numbers, IBAN": "Mã dùng một lần, liên kết đăng nhập, số thẻ, IBAN",

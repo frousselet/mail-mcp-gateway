@@ -1405,6 +1405,8 @@
  "Block": "封鎖",
  "DLP": "DLP",
  "Ignore": "忽略",
+ "Protected folders": "受保護的資料夾",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "每行一個。資料夾包含其子資料夾。代理永遠不會讀取它們。",
  "Sign-in link": "登入連結",
  "Masking": "遮蔽",
  "One-time codes, sign-in links, card numbers, IBAN": "一次性驗證碼、登入連結、卡號、IBAN",

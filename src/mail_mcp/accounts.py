@@ -29,6 +29,19 @@ _ADDRESS_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
+def folder_names(value: Any) -> list[str]:
+    """Folder names from a setting: one per line (a string) or a list, each
+    once, case aside."""
+    if isinstance(value, str):
+        value = value.splitlines()
+    out: list[str] = []
+    for item in value or []:
+        name = str(item).strip().strip("/").strip()
+        if name and name.casefold() not in {kept.casefold() for kept in out}:
+            out.append(name)
+    return out
+
+
 def _recipient_rules(value: Any) -> list[str]:
     """Allowed recipients as typed (commas, semicolons, lines), normalised.
 
@@ -114,6 +127,9 @@ class MailAccount:
     # sensitive data (mail_mcp.dlp), kind -> off | log | warn | block. A kind
     # left out logs only.
     dlp: dict[str, str] = field(default_factory=dict)
+    # DLP: folders the agent never reads (mail_mcp.protected), with their
+    # subfolders: names as the mail client shows them, or roles.
+    protected_folders: list[str] = field(default_factory=list)
     # Keep a full-text index of this mailbox on the gateway (search_fulltext).
     index: bool = False
     # Read the attached text, PDF and office files into that index too.
@@ -167,6 +183,7 @@ class MailAccount:
         self.send_limit_day = _count(self.send_limit_day)
         self.send_limit_minute = _count(self.send_limit_minute)
         self.dlp = dlp_settings(self.dlp)
+        self.protected_folders = folder_names(self.protected_folders)
         self.sieve_host = (self.sieve_host or "").strip()
         self.sieve_security = (self.sieve_security or SECURITY_STARTTLS).strip().lower()
 
