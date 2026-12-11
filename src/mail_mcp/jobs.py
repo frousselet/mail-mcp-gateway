@@ -39,6 +39,7 @@ STATES = (RUNNING, QUEUED, FAILED, SCHEDULED, DONE, STOPPED)
 INDEX = "index"  # the full-text index of a mailbox
 MEANING = "meaning"  # the vectors of a mailbox, for the search by meaning
 CALENDAR_INDEX = "calendar_index"  # the index of a calendar account
+FILE_INDEX = "file_index"  # the index of the files of a share
 WATCH = "watch"  # the watch of an inbox (rules, lists, new mail for the index)
 SCAN = "scan"  # an inbox read with the lists, on demand
 TRIAL = "trial"  # rules tried on a whole inbox, on demand
@@ -50,8 +51,8 @@ CHECK = "check"  # a server checked
 BLOCKLIST = "blocklist"  # a list of fraudulent domains downloaded
 HOUSEKEEPING = "housekeeping"  # expired tokens, old calls, idle connections
 KINDS = (
-    INDEX, MEANING, CALENDAR_INDEX, WATCH, SCAN, TRIAL, THEMES, COUNT, CALENDAR_COUNT,
-    SHARE_COUNT, CHECK, BLOCKLIST, HOUSEKEEPING,
+    INDEX, MEANING, CALENDAR_INDEX, FILE_INDEX, WATCH, SCAN, TRIAL, THEMES, COUNT,
+    CALENDAR_COUNT, SHARE_COUNT, CHECK, BLOCKLIST, HOUSEKEEPING,
 )
 ONCE = frozenset({SCAN, TRIAL})
 

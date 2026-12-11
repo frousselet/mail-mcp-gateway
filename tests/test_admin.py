@@ -1285,3 +1285,42 @@ def test_the_naming_view_reads_the_namer():
     view = admin.naming_view(namer)
     assert view["running"] and view["since"] == 100.0 and view["groups"] == 3
     assert view["last_groups"] == 2 and view["model"] == "Qwen3.5-2B-GGUF"
+
+
+def test_the_file_index_has_its_own_section():
+    from mail_mcp.shares import ShareAccount
+
+    class Index:
+        available, problem = True, ""
+
+        def status(self, account_id):
+            if account_id == "shr_2":
+                return None
+            return {"synced_at": 1.0, "error": "", "folders": 4, "files": 10, "pending": 3,
+                    "read": 5, "names": 2, "failed": 0}
+
+        def vector_status(self, account_id):
+            return (2, 7)
+
+        def disk_bytes(self):
+            return 4096
+
+    shares = [
+        (ShareAccount(host="nas.test", share="docs", account_id="shr_1", index=True,
+                      index_semantic=True), "owner@example.test"),
+        (ShareAccount(host="nas.test", share="photos", account_id="shr_2", index=True),
+         "bob@example.test"),
+        (ShareAccount(host="nas.test", share="other", account_id="shr_3"), "bob@example.test"),
+    ]
+    files = admin.file_index_view(Index(), shares, semantic=object())
+    assert [row["account_id"] for row in files["shares"]] == ["shr_1", "shr_2"]
+    assert files["shares"][0]["text"] == (7, 10) and files["shares"][0]["vectors"] == (2, 7)
+    assert files["files"] == 10 and files["pending"] == 3 and files["waiting"] == 1
+    view = _view([], file_index=files)
+    assert admin.index_busy(view)
+    html = ui.index_sections(view, time.time(), busy=True, only="files")
+    assert '<h2 id="file-index">File indexing</h2>' in html
+    assert "10 files" in html and "4 folders" in html
+    assert "smb://nas.test/photos" in html and "Waiting for its first round." in html
+    assert "Calendar indexing" not in html and "Mail indexing" not in html
+    assert admin.file_index_view(None, shares) == {"enabled": False}

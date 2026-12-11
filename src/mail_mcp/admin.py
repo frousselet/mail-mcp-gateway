@@ -705,6 +705,8 @@ def index_view(
     calendars: list[tuple[CalendarAccount, str]] | None = None,
     calendar_index: Any = None,
     namer: Any = None,
+    shares: list[tuple[Any, str]] | None = None,
+    file_index: Any = None,
 ) -> dict[str, Any]:
     """Where the full-text index stands, overall and for each indexed mailbox,
     and the index of the calendars.
@@ -774,6 +776,7 @@ def index_view(
             total - done for box in boxes if box["vectors"] for done, total in [box["vectors"]]
         ),
         "calendars": calendar_index_view(calendar_index, calendars or [], semantic),
+        "file_index": file_index_view(file_index, shares or [], semantic),
         "naming": naming_view(namer),
         "files": {
             "mailboxes": len(counted),
@@ -830,15 +833,69 @@ def calendar_index_view(
     }
 
 
+def file_index_view(
+    index: Any, shares: list[tuple[Any, str]], semantic: Any = None
+) -> dict[str, Any]:
+    """Where the index of the files stands, for each indexed share."""
+    if index is None:
+        return {"enabled": False}
+    embedder = getattr(semantic, "embedder", None)
+    # A stopped model leaves vectors to compute that nothing computes: not "reading".
+    computing = semantic is not None and (embedder is None or embedder.available)
+    rows = []
+    for share, owner in shares:
+        if not share.index:
+            continue
+        status = index.status(share.account_id) if index.available else None
+        by_meaning = semantic is not None and share.index_semantic
+        rows.append(
+            {
+                "account_id": share.account_id,
+                "address": share.address,
+                "owner": owner,
+                "ocr": share.index_ocr,
+                "semantic": by_meaning,
+                # (files read, files listed): the text gauge
+                "text": (
+                    (status["files"] - status["pending"], status["files"])
+                    if status is not None else None
+                ),
+                "vectors": (
+                    index.vector_status(share.account_id)
+                    if by_meaning and status is not None
+                    else None
+                ),
+                "status": status,
+            }
+        )
+    return {
+        "enabled": True,
+        "available": index.available,
+        "problem": index.problem,
+        "disk_bytes": index.disk_bytes() if index.available else 0,
+        "shares": rows,
+        "files": sum(row["status"]["files"] for row in rows if row["status"]),
+        "waiting": sum(1 for row in rows if row["status"] is None),
+        "pending": sum(row["status"]["pending"] for row in rows if row["status"]),
+        "failing": sum(1 for row in rows if row["status"] and row["status"]["error"]),
+        "meaning_left": sum(
+            total - done for row in rows if row["vectors"] for done, total in [row["vectors"]]
+        ) if computing else 0,
+    }
+
+
 def index_busy(view: dict[str, Any]) -> bool:
     """True while an index still has something to read, or the themes are
     being named: the admin page then updates its index sections by itself."""
     if not view.get("enabled") or not view.get("available"):
         return False
     calendars = view.get("calendars") or {}
+    files = view.get("file_index") or {}
     return bool(
         view["backlog"] or view["waiting"] or view["meaning_left"]
         or (calendars.get("enabled") and (calendars["waiting"] or calendars["meaning_left"]))
+        or (files.get("enabled") and (
+            files["waiting"] or files["pending"] or files["meaning_left"]))
         or (view.get("naming") or {}).get("running")
     )
 
