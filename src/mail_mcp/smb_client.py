@@ -146,6 +146,11 @@ class Backend:
         """Delete a file, a link, or an empty folder."""
         raise NotImplementedError
 
+    def space(self) -> tuple[int, int] | None:
+        """The size of the disk the share is on and what is free on it, in
+        bytes, as the server tells them; None when it does not."""
+        return None
+
     def close(self) -> None:
         pass
 
@@ -484,6 +489,18 @@ class SmbBackend(Backend):
         function = smbclient.rmdir if is_dir else smbclient.remove
         self._call("the deletion", function, self._unc(names), **self._kwargs())
 
+    def space(self) -> tuple[int, int] | None:
+        import smbclient
+
+        unc = self._unc([])
+        try:
+            volume = self._call("the disk size", smbclient.stat_volume, unc, **self._kwargs())
+        except SmbError as e:
+            logger.info("No disk size from %s: %s", self.account.host, e.detail or e)
+            return None
+        total = int(volume.total_size)
+        return (total, min(total, int(volume.caller_available_size))) if total > 0 else None
+
 
 class LocalBackend(Backend):
     """A folder of the disk standing for a share: for the tests only."""
@@ -521,6 +538,12 @@ class LocalBackend(Backend):
 
     def check(self) -> dict[str, Any]:
         return {"server": "local", "items": len(self.list_dir([]))}
+
+    def space(self) -> tuple[int, int] | None:
+        import shutil
+
+        usage = shutil.disk_usage(self._path([]))
+        return usage.total, usage.free
 
     def list_dir(self, names: list[str], pattern: str = "*") -> list[FileInfo]:
         self.calls.append("list:" + join(names))
@@ -632,6 +655,10 @@ class SmbClient:
 
     async def check(self) -> dict[str, Any]:
         return await self._run(self._backend.check)
+
+    async def space(self) -> tuple[int, int] | None:
+        """The size of the share's disk and its free bytes, if the server says."""
+        return await self._run(self._backend.space)
 
     async def list_dir(self, path: str | None = "", pattern: str = "*") -> list[FileInfo]:
         names = self._names(path)

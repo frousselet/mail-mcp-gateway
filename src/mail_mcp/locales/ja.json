@@ -1415,5 +1415,21 @@
  "One-time codes, sign-in links, card numbers, IBAN": "ワンタイムコード、サインインリンク、カード番号、IBAN",
  "Deactivate": "無効にする",
  "Masking on.": "マスキングを有効にしました。",
- "Masking off.": "マスキングを無効にしました。"
+ "Masking off.": "マスキングを無効にしました。",
+ "{count} file in the last year": {
+  "other": "過去1年間に {count} 個のファイル"
+ },
+ "{count} share": {
+  "other": "{count} 件の共有フォルダ"
+ },
+ "Saved the file {path}": "ファイル {path} を保存しました",
+ "Replaced the file {path}": "ファイル {path} を置き換えました",
+ "Moved {path} to {to}": "{path} を {to} に移動しました",
+ "Deleted {path}": "{path} を削除しました",
+ "Saved an attachment in {folder}": "添付ファイルを {folder} に保存しました",
+ "File count": "ファイルの集計",
+ "Reading your shares.": "共有フォルダを読み取っています。",
+ "Age": "経過期間",
+ "Types": "種類",
+ "Largest files": "大きいファイル"
 }

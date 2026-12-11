@@ -44,6 +44,13 @@ _PROPFIND = (
     "<d:resourcetype/><d:getcontentlength/><d:getlastmodified/>"
     "</d:prop></d:propfind>"
 )
+# The size of the space of the folder (RFC 4331).
+_QUOTA = (
+    '<?xml version="1.0" encoding="utf-8"?>'
+    '<d:propfind xmlns:d="DAV:"><d:prop>'
+    "<d:quota-available-bytes/><d:quota-used-bytes/>"
+    "</d:prop></d:propfind>"
+)
 _NOT_FOUND = "There is no such file or folder in the share."
 _TAKEN = "A file or folder of that name is already there."
 
@@ -215,6 +222,41 @@ class WebDavBackend(Backend):
                 detail=e.detail,
             ) from e
         return {"server": self.account.host, "items": len(entries)}
+
+    def space(self) -> tuple[int, int] | None:
+        """The quota of the folder (RFC 4331): what is used and what is left
+        make the whole. A server without quotas answers 404 for them."""
+        try:
+            response = self._send(
+                "PROPFIND", self._url([], folder=True), during="the disk size",
+                content=_QUOTA,
+                headers={"Depth": "0", "Content-Type": "application/xml; charset=utf-8"},
+            )
+        except SmbError as e:
+            logger.info("No disk size from %s: %s", self.account.host, e.detail or e)
+            return None
+        if response.status_code != 207:
+            return None
+        try:
+            tree = ET.fromstring(response.content)
+        except ET.ParseError:
+            return None
+        values: dict[str, int] = {}
+        for propstat in tree.iter(f"{_DAV}propstat"):
+            if " 200 " not in f" {propstat.findtext(f'{_DAV}status') or ''} ":
+                continue
+            for name in ("quota-available-bytes", "quota-used-bytes"):
+                text = (propstat.findtext(f"{_DAV}prop/{_DAV}{name}") or "").strip()
+                if text and name not in values:
+                    try:
+                        values[name] = int(text)
+                    except ValueError:
+                        continue
+        free, used = values.get("quota-available-bytes"), values.get("quota-used-bytes")
+        # Nextcloud says -3 (or another negative number) for "no quota".
+        if free is None or used is None or free < 0 or used < 0 or free + used <= 0:
+            return None
+        return free + used, free
 
     def list_dir(self, names: list[str], pattern: str = "*") -> list[FileInfo]:
         listed = self._propfind(names, "1", folder=True)

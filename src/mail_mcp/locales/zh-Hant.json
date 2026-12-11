@@ -1415,5 +1415,21 @@
  "One-time codes, sign-in links, card numbers, IBAN": "一次性驗證碼、登入連結、卡號、IBAN",
  "Deactivate": "停用",
  "Masking on.": "已啟用遮蔽。",
- "Masking off.": "已停用遮蔽。"
+ "Masking off.": "已停用遮蔽。",
+ "{count} file in the last year": {
+  "other": "過去一年 {count} 個檔案"
+ },
+ "{count} share": {
+  "other": "{count} 個共用資料夾"
+ },
+ "Saved the file {path}": "儲存了檔案 {path}",
+ "Replaced the file {path}": "取代了檔案 {path}",
+ "Moved {path} to {to}": "將 {path} 移至 {to}",
+ "Deleted {path}": "刪除了 {path}",
+ "Saved an attachment in {folder}": "將附件儲存到 {folder}",
+ "File count": "檔案統計",
+ "Reading your shares.": "正在讀取你的共用資料夾。",
+ "Age": "時長",
+ "Types": "類型",
+ "Largest files": "最大的檔案"
 }
