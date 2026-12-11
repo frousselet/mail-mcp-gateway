@@ -355,7 +355,9 @@ async def test_an_attachment_is_never_kept(
     client, connection, sealed_log, imap_server, monkeypatch
 ):
     uid = _attachment(imap_server)
-    await _run_tools(client, connection, [("get_attachment", {"uid": uid, "part_id": "2"})])
+    await _run_tools(
+        client, connection, [("get_attachment", {"uid": uid, "part_id": "2", "raw": True})]
+    )
     entry = sealed_log.read(owner_id=OWNER)[0]
     kept = sealed_log.response(entry.id, OWNER)
     assert kept.text.startswith("scan.pdf (application/pdf,")

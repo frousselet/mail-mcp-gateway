@@ -40,7 +40,7 @@ them.
 | `search_trash`     | Search Trash in the same index, or list its newest messages     |
 | `get_message`      | Read one message in full, with its attachment list              |
 | `get_thread`       | The other messages of a conversation, here and in Sent          |
-| `get_attachment`   | Download one attachment (text inline, anything else base64, up to `MAIL_ATTACHMENT_MAX_BYTES`, 10 MB by default) |
+| `get_attachment`   | Read one attachment: pictures (JPEG, PNG, GIF, WebP) as pictures, PDF and office files as their text (OCR for scans), text files inline, anything else base64 (`raw` for base64 always); up to `MAIL_ATTACHMENT_MAX_BYTES`, 10 MB by default |
 | `get_raw_message`  | Download one message whole, as a .eml file (`message/rfc822`), without marking it read; same ceiling as attachments |
 
 ### Writing

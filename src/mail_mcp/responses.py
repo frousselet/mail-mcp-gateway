@@ -133,7 +133,7 @@ def capture(tool: str, result: Any, *, limit: int = RESPONSE_CHARS) -> Response 
     file_left_out = False
     if tool in FILE_TOOLS and not text.startswith("Error"):
         first, _, rest = text.partition("\n")
-        file_left_out = bool(rest.strip())
+        file_left_out = bool(rest.strip()) or bool(withheld)
         text = first
         withheld = []
     total = len(text)
