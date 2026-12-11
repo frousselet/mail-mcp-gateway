@@ -1369,5 +1369,16 @@
  },
  "{count} moved to Junk": {
   "other": "{count} 通を迷惑メールに移動"
- }
+ },
+ "IBAN": "IBAN",
+ "Card number": "カード番号",
+ "NIR": "NIR",
+ "Private key": "秘密鍵",
+ "API token": "APIトークン",
+ "One-time code": "ワンタイムコード",
+ "Unknown recipient": "不明な受信者",
+ "Log": "記録",
+ "Warn": "警告",
+ "Block": "ブロック",
+ "DLP": "DLP"
 }

@@ -116,6 +116,39 @@ the form, with the attendees, the title, the time, the place and the notes.
 A refusal saves nothing. An event without attendees, or a change to an
 event someone else organizes, writes to nobody and is not checked.
 
+### DLP
+
+Before anything goes out (`send_message`, `reply_message`, `forward_message`,
+`send_draft`, and invitations), the gateway reads what it carries, on this
+server only: the subject, the text, the messages it forwards and the attached
+files (read as the index reads them, in the same sandbox; pictures with OCR
+when the mailbox has it on). It looks for:
+
+| Kind | How |
+| --- | --- |
+| IBAN | the pattern and its check digits (ISO 13616) |
+| Card number | a known network's first digits and the Luhn digit |
+| NIR | a French social security number and its key |
+| Private key | a PEM or OpenSSH private key block |
+| API token | the prefixes of GitHub, GitLab, AWS, Anthropic, OpenAI, Slack, Stripe and Google keys |
+| One-time code | 4 to 8 digits after words that announce one ("code de vérification", "verification code", "OTP"...) |
+| Password | a value after "password:" or "mot de passe :" |
+| Unknown recipient | an address the mailbox never wrote to nor heard from (in its index, Junk left out) and in none of the connector's address books; without an index or an address book, nobody is unknown |
+
+The check digits keep false positives down, as Microsoft Purview does for the
+same numbers. SIREN and SIRET numbers are not looked for: the Sirene register
+is open data. Check digits are read by python-stdnum (LGPL 2.1 or later).
+
+Each mailbox chooses, kind by kind, in its settings (*DLP*): **Off**, **Log**
+(the call's entry on the Activity page lists what was found, masked: `FR76
+•••• 0189`, never the whole value), **Warn** (the confirmation form lists it;
+where the client shows no form, the message is saved to Drafts instead of
+sent, a draft stays where it is, and an invitation is not saved) or **Block**
+(nothing goes out, `dry_run` included). The strictest action found wins. A
+new mailbox proposes *Warn* for every kind; mailboxes added before keep *Log*
+until you choose. An invitation follows the DLP of the mailbox whose
+guardrails it uses (see above), and only logs when there is none.
+
 When a mail or calendar server refuses a password and the client
 shows links, the call returns a link to the mailbox's or calendar's page in
 the gateway, where the user types the password again; the password never goes

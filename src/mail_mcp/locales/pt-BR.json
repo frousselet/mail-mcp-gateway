@@ -1444,5 +1444,16 @@
  "{count} moved to Junk": {
   "one": "{count} movida para Spam",
   "other": "{count} movidas para Spam"
- }
+ },
+ "IBAN": "IBAN",
+ "Card number": "Número do cartão",
+ "NIR": "NIR",
+ "Private key": "Chave privada",
+ "API token": "Token de API",
+ "One-time code": "Código de uso único",
+ "Unknown recipient": "Destinatário desconhecido",
+ "Log": "Registrar",
+ "Warn": "Avisar",
+ "Block": "Bloquear",
+ "DLP": "DLP"
 }

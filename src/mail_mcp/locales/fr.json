@@ -1444,5 +1444,16 @@
  "{count} moved to Junk": {
   "one": "{count} déplacé dans Indésirables",
   "other": "{count} déplacés dans Indésirables"
- }
+ },
+ "IBAN": "IBAN",
+ "Card number": "Carte bancaire",
+ "NIR": "NIR",
+ "Private key": "Clé privée",
+ "API token": "Jeton d'API",
+ "One-time code": "Code à usage unique",
+ "Unknown recipient": "Destinataire inconnu",
+ "Log": "Journal",
+ "Warn": "Avertir",
+ "Block": "Bloquer",
+ "DLP": "DLP"
 }
