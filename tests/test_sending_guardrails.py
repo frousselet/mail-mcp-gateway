@@ -187,7 +187,7 @@ def test_the_connector_card_says_whether_it_sends():
     # One click on the connector itself, not in the menu, beside what it holds.
     assert html.count("Allow sending") == 1
     side = html.split('class="ws-side"', 1)[1]
-    assert "Sending is off for this connector." in side and "Allow sending" in side
+    assert "Sending off" in side and "Allow sending" in side
     html = ui._connector_pane({**view, "can_send": True})
     assert "Stop sending" in html  # in the menu: nothing said for the normal state
     assert "Allow sending" not in html and "Sending is off" not in html
@@ -198,7 +198,7 @@ def test_the_mailbox_form_says_when_the_connector_does_not_send():
             "can_send": False}
     html = ui.mailbox_form_page(view)
     assert 'id="connector_sending" class="connector-gate">' in html
-    assert "Sending is off for this connector." in html
+    assert "Sending off" in html
     assert 'name="allow_sending" value="1">' in html
     drafts = ui.mailbox_form_page(view, values={"access": "drafts"})
     assert 'id="connector_sending" class="connector-gate" hidden>' in drafts

@@ -179,11 +179,11 @@ def _html(blocks) -> str:
 def test_the_mail_view_shows_the_whole_duration():
     page = _html(ui.mail_blocks(None, junk=4, junk_unseen=1, people=True, zone="CET", curve="",
                                 totals=_totals()))
-    assert "Top recipients" in page and "bob@example.test" in page
-    assert "Top recipient domains" in page
+    assert ">Recipients<" in page and "bob@example.test" in page
+    assert ">Recipient domains<" in page
     assert '<h2 id="people">' in page and 'name="recipients-by"' in page
-    assert "Top spam senders" in page and "win@spam.test" in page
-    assert "Everything in Junk" in page and "Files received" in page and "Files sent" in page
+    assert 'name="spam-people-by"' in page and "win@spam.test" in page
+    assert "Files received" in page and "Files sent" in page
     assert "All indexed mail" in page
     assert "30 days" not in page and "Last 30 days" not in page
     assert "Files counted in" not in page  # every message is counted
@@ -224,8 +224,8 @@ def test_senders_and_recipients_have_a_panel_each_with_buttons():
     assert 'name="recipients-p" value="30" checked' in recipients
     assert 'name="recipients-p" value="all"' in recipients
     assert recipients.index("dan@recent.test") < recipients.index("bob@example.test")
-    assert recipients.count(">Top recipients<") == 2
-    assert recipients.count(">Top recipient domains<") == 2
+    assert recipients.count(">Recipients<") == 2
+    assert recipients.count(">Recipient domains<") == 2
     assert "recent.test" in recipients and "All indexed mail" in recipients
     assert 'class="sw-view v-by-domain v-p-all"' in recipients
 
@@ -236,4 +236,4 @@ def test_without_sent_mail_there_is_no_recipient_section():
     page = _html(ui.mail_blocks(recent, junk=None, junk_unseen=None, people=True, zone="CET",
                                 curve=""))
     assert 'name="senders-by"' in page and 'name="recipients-by"' not in page
-    assert "Top recipients" not in page
+    assert ">Recipients<" not in page

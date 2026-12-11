@@ -115,7 +115,7 @@ async def test_lists_are_saved_with_their_action_and_exemptions(client, imap_ser
     assert 'name="list" value="openphish">' in page.text
     assert 'name="action" value="rules" checked>' in page.text
     # The rules are off: the page says how to let them see the list.
-    assert "Turn on <strong>Apply rules in the gateway</strong>" in page.text
+    assert "Turn on <strong>Gateway rules</strong>" in page.text
     # No download in the tests: the failure shows, and the page still works.
     assert "Download failed: no downloads in the tests." in page.text
 
@@ -208,7 +208,7 @@ async def test_the_inbox_is_scanned_then_the_ticked_mail_moved(client, imap_serv
     query = f"connection_id={ids['connection_id']}&account_id={ids['account_id']}"
 
     page = await client.get(f"/mailboxes/filters?{query}")
-    assert "Mail already in the inbox" in page.text and "Scan the inbox</button>" in page.text
+    assert ">Scan<" in page.text and "Scan the inbox</button>" in page.text
     started = await client.post("/mailboxes/blocklists/scan", data={**ids, "do": "scan"})
     assert started.status_code == 303 and started.headers["location"].endswith("#scan")
     await server.WATCHER._scan_tasks[ids["account_id"]]

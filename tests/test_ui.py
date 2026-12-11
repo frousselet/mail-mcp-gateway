@@ -278,11 +278,11 @@ def test_the_home_page_is_a_dashboard():
     html = _home([_connection()])
     title = html.split("<h1>", 1)[1].split("</h1>", 1)[0]
     assert title == "Dashboard"
-    # What the agents changed, in words; the rest as one count.
+    # The changes, in words; the rest as one count.
     changes = html.split('id="changes"', 1)[1].split("</section>", 1)[0]
     assert "Sent a message" in changes and "search_messages" not in changes
     assert "Reads and searches this week: 16. They changed nothing." in changes
-    assert "Agent actions" in html and "in 7 days: sent messages 14" in html
+    assert ">Actions<" in html and "in 7 days: sent messages 14" in html
     # Nothing about the machinery: no call counts, no response time.
     for gone in ("Calls, 24 hours", "Response time", "Calls per day", "Latest calls",
                  "Everything is working."):
@@ -368,7 +368,7 @@ def test_the_dashboard_shows_the_next_events_and_what_is_late():
     assert 'data-ts-part="relday"' in agenda and 'data-ts-part="time"' in agenda
     assert agenda.count("Overdue, due") == 2 and "No due date" in agenda
     kpis = html.split('class="bento home-kpis"', 1)[1].split('<section', 1)[0]
-    assert "Invitations to answer" in kpis and "Board" in kpis
+    assert "Invitations" in kpis and "Board" in kpis
     assert "Overdue tasks" in kpis and "Pay the bill, Call back" in kpis
     assert "Unread" not in kpis  # no mailbox
 
@@ -522,7 +522,7 @@ def test_confirm_page_carries_the_fields_and_says_what_happens():
     assert 'name="connection_id" value="con_1"' in html
     assert 'action="/connections/delete"' in html
     assert "loses access immediately" in html
-    assert "Cancel, keep it" in html
+    assert ">Cancel</a>" in html
 
 
 def test_account_page_warns_while_there_is_only_one_passkey():

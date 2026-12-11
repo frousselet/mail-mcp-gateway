@@ -261,11 +261,11 @@ async def test_a_scan_and_the_watch_of_an_inbox_show_as_tasks(client, gateway, a
                         lambda account_id: trial if account_id == box else None)
     gateway.signed_in["uid"] = gateway.bob
     page = await client.get("/jobs")
-    assert "Inbox scan with the lists" in page.text and "150 of 400" in page.text
+    assert "Inbox scan" in page.text and "150 of 400" in page.text
     assert 'aria-valuenow="150"' in page.text
     filters = f"/mailboxes/filters?connection_id={connection_id}&amp;account_id={box}"
     assert f'href="{filters}#scan"' in page.text  # where its result is
-    assert "Rules tried on the inbox" in page.text and "40 messages read" in page.text
+    assert "Rules trial" in page.text and "40 messages read" in page.text
     assert f'href="{filters}#preview"' in page.text
     assert "Inbox watch" in page.text and "Listening for new mail" in page.text
     assert "7 messages sorted since the gateway started" in page.text
@@ -276,7 +276,7 @@ async def test_a_scan_and_the_watch_of_an_inbox_show_as_tasks(client, gateway, a
 
     gateway.signed_in["uid"] = gateway.owner  # an administrator: no link to Bob's page
     page = await client.get("/jobs")
-    assert "Inbox scan with the lists" in page.text and f'href="{filters}#scan"' not in page.text
+    assert "Inbox scan" in page.text and f'href="{filters}#scan"' not in page.text
 
 
 def test_the_tasks_read_in_the_language_of_the_page():

@@ -191,7 +191,7 @@ async def test_rotating_the_secret_is_confirmed_then_shown(client):
     confirmation = await client.get(
         "/connections/rotate", params={"connection_id": connection_id}
     )
-    assert "Issue a new secret" in confirmation.text
+    assert "New secret" in confirmation.text
     assert server.STORE.get_connection(connection_id).client_secret == before
 
     response = await client.post(
@@ -485,7 +485,7 @@ async def test_home_is_the_dashboard_and_connectors_have_their_own_page(
 
     await _new_connector(client, label="Dashboard test")
     home = await client.get("/")
-    assert "Agent actions" in home.text
+    assert ">Actions<" in home.text
     assert "Dashboard test" in home.text and "Attach a mailbox, a calendar or an address book" in home.text
 
     page = await client.get("/connectors")

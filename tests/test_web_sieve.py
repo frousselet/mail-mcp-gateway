@@ -120,7 +120,7 @@ async def test_the_filters_page_shows_every_script(client, imap_server):
     assert f"{sieve_server.host}:{sieve_server.port}" in html and "Fake Pigeonhole" in html
     # The active script first, each with its state, the text escaped.
     assert html.index(">main</h3>") < html.index(">old</h3>")
-    assert "Active: it runs" in html and "Not active" in html
+    assert ">Active<" in html and "Not active" in html
     assert "&lt;b&gt;sale&lt;/b&gt;" in html and "<b>sale</b>" not in html
     assert "fileinto imap4flags vacation" in html
     assert not any(c.startswith(("PUTSCRIPT", "SETACTIVE", "DELETESCRIPT")) for c in state.commands)
@@ -141,7 +141,7 @@ async def test_the_filters_page_when_off_or_unreachable(client, imap_server):
     query = f"connection_id={connection_id}&account_id={box.account_id}"
     page = await client.get(f"/mailboxes/filters?{query}")
     server_part = page.text.split('id="server"')[1]
-    assert "Off. Turn on <strong>Let the agent read and change the filters" in server_part
+    assert "Off. Turn on <strong>Sieve filters</strong>" in server_part
     assert 'title="Filters: ' not in (await client.get(f"/connectors/{connection_id}")).text
 
     # Filters turned on, then the server went away.
@@ -175,7 +175,7 @@ def test_the_form_offers_gateway_rules_off_by_default():
     view = {"connection_id": "con_1", "label": "Work", "accounts": [], "calendars": []}
     html = ui.mailbox_form_page(view)
     assert 'id="rules_on" name="rules_on" value="1">' in html
-    assert "<span>Apply rules in the gateway</span>" in html
+    assert "<span>Gateway rules</span>" in html
 
 
 async def _with_rules(client, imap_server) -> tuple[str, str]:
@@ -200,7 +200,7 @@ async def test_rules_are_written_on_the_filters_page(client, imap_server):
     ids = {"connection_id": connection_id, "account_id": account_id}
     tried = await client.post("/mailboxes/rules", data={**ids, "rules": RULES, "do": "preview"})
     assert tried.status_code == 200
-    assert "Result of the try" in tried.text  # it runs in the background, on the whole inbox
+    assert ">Result<" in tried.text  # it runs in the background, on the whole inbox
     assert "Try on the whole inbox</button>" in tried.text
     await server.WATCHER._trial_tasks[account_id]
     part = await client.get(f"/mailboxes/rules/trial?{query}")
@@ -249,7 +249,7 @@ async def test_rules_need_the_setting_on(client, imap_server):
     page = await client.get(
         f"/mailboxes/filters?connection_id={connection_id}&account_id={box.account_id}"
     )
-    assert "Off. Turn on <strong>Apply rules in the gateway</strong>" in page.text
+    assert "Off. Turn on <strong>Gateway rules</strong>" in page.text
     response = await client.post("/mailboxes/rules", data={**ids, "rules": RULES})
     assert response.status_code == 400
     assert server.STORE.get_connection(connection_id).accounts[0].rules == ""

@@ -1469,7 +1469,7 @@ async def connection_rotate_confirm(request: Request) -> Response:
         return await _dashboard(request, error=tr("That connector no longer exists."))
     return HTMLResponse(
         ui.confirm_page(
-            title=tr("Issue a new secret"),
+            title=tr("New secret"),
             question=tr("Issue a new client secret for {name}?", name=repr(connection.label)),
             detail=(
                 tr("The current secret stops working at once, and the agent will "
@@ -1477,7 +1477,7 @@ async def connection_rotate_confirm(request: Request) -> Response:
             ),
             action="/connections/rotate",
             fields={"connection_id": connection_id},
-            confirm_label=tr("Issue a new secret"),
+            confirm_label=tr("New secret"),
             email=request.session.get("email", ""),
         )
     )

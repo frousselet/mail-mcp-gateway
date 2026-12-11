@@ -1,6 +1,6 @@
 """Watching each inbox for new mail: the gateway's own rules, and the index.
 
-For each mailbox whose owner turned on "Apply rules in the gateway" or the
+For each mailbox whose owner turned on "Gateway rules" or the
 full-text index, a task watches the inbox: with IMAP IDLE when the server
 offers it (the server says the moment mail arrives). For the rules, each new
 message is read (its header only, without marking it read), the mailbox's
