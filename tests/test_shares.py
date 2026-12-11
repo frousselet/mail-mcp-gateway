@@ -502,6 +502,162 @@ async def test_a_file_too_large_for_the_mail_server_is_not_read(shares, sent, mo
     assert sent == []
 
 
+# --- writing ------------------------------------------------------------------------------
+
+
+async def test_a_file_is_replaced_in_one_step(tree):
+    client = _client(tree, read_only=False)
+    saved = await client.write_over("hello.txt", b"Salut")
+    assert saved.size == 5
+    assert (tree / "hello.txt").read_bytes() == b"Salut"
+    assert not [p for p in tree.iterdir() if p.name.startswith(".~mmg-")]
+    with pytest.raises(SmbError, match="is a folder"):
+        await client.write_over("Factures", b"x")
+    with pytest.raises(SmbError, match="does not follow links"):
+        await client.write_over("lien.txt", b"x")
+    assert (tree.parent / "outside" / "secret.txt").read_text() == "not for the agent"
+
+
+async def test_a_failed_replace_leaves_the_file_and_no_spare(tree):
+    class Refusing(LocalBackend):
+        def replace(self, source, target):
+            raise SmbError("Another program holds that file open.")
+
+    account = _share(read_only=False)
+    client = SmbClient(account, backend=Refusing(tree, account))
+    with pytest.raises(SmbError, match="holds that file open"):
+        await client.write_over("hello.txt", b"Salut")
+    assert (tree / "hello.txt").read_text() == "Bonjour !"
+    assert not [p for p in tree.iterdir() if p.name.startswith(".~mmg-")]
+
+
+async def test_a_read_only_share_changes_nothing(tree):
+    client = _client(tree)
+    for call in (
+        client.write_over("hello.txt", b"x"), client.make_dir("Neuf"),
+        client.move("hello.txt", "Factures"), client.remove("hello.txt"),
+    ):
+        with pytest.raises(SmbError, match="read-only"):
+            await call
+    assert (tree / "hello.txt").exists() and not (tree / "Neuf").exists()
+
+
+async def test_a_move_never_lands_on_anything(tree):
+    client = _client(tree, read_only=False)
+    item, place = await client.move_target("hello.txt", "Factures")
+    assert (item.path, place) == ("hello.txt", ["Factures", "hello.txt"])
+    _item, place = await client.move_target("Factures/notes.txt", "")
+    assert place == ["notes.txt"]
+    with pytest.raises(SmbError, match="never replaces anything"):
+        await client.move_target("photo.png", "hello.txt")
+    with pytest.raises(SmbError, match="inside itself"):
+        await client.move_target("Factures", "Factures/2026")
+    with pytest.raises(SmbError, match="already there"):
+        await client.move_target("Factures/notes.txt", "Factures")
+    with pytest.raises(SmbError, match="no such file"):
+        await client.move_target("hello.txt", "Nulle part/hello.txt")
+    _item, moved = await client.move("hello.txt", "Factures/bonjour.txt")
+    assert moved.path == "Factures/bonjour.txt"
+    assert (tree / "Factures" / "bonjour.txt").read_text() == "Bonjour !"
+
+
+async def test_a_link_is_deleted_not_what_it_points_to(tree):
+    client = _client(tree, read_only=False)
+    gone = await client.remove("raccourci")
+    assert gone.link
+    assert not (tree / "raccourci").is_symlink()
+    assert (tree.parent / "outside" / "secret.txt").exists()
+    with pytest.raises(SmbError, match="not empty"):
+        await client.remove("Factures")
+    with pytest.raises(SmbError, match="Name the file or folder to delete"):
+        await client.remove("")
+
+
+async def test_put_file_saves_text_and_bytes(shares, tree):
+    out = await shares.put_file(path="Factures/note.md", content="# Avril", share="Depot")
+    assert out == "Saved smb://nas.test/depot/Factures/note.md (7 bytes)."
+    assert (tree / "Factures" / "note.md").read_text() == "# Avril"
+    data = png(4, 4)
+    out = await shares.put_file(
+        path="mini.png", content_base64=base64.b64encode(data).decode(), share="Depot"
+    )
+    assert (tree / "mini.png").read_bytes() == data
+
+
+async def test_put_file_replaces_only_when_asked(shares, tree):
+    kept = await shares.put_file(path="hello.txt", content="Salut", share="Depot")
+    assert "already there (9 bytes)" in kept and "replace=true" in kept
+    dry = await shares.put_file(path="hello.txt", content="Salut", share="Depot",
+                                replace=True, dry_run=True)
+    assert dry == ("Would save 5 bytes to smb://nas.test/depot/hello.txt, in place of the "
+                   "file there (9 bytes). Nothing saved.")
+    assert (tree / "hello.txt").read_text() == "Bonjour !"
+    done = await shares.put_file(path="hello.txt", content="Salut", share="Depot", replace=True)
+    assert done == "Replaced smb://nas.test/depot/hello.txt: 5 bytes, 9 before."
+    folder = await shares.put_file(path="Factures", content="x", share="Depot", replace=True)
+    assert "is a folder, and put_file only replaces files" in folder
+
+
+async def test_put_file_refuses_what_it_cannot_do(shares, tree):
+    assert "read-only" in await shares.put_file(path="a.txt", content="x")
+    both = await shares.put_file(path="a.txt", content="x", content_base64="eA==", share="Depot")
+    assert both.startswith("Error: pass the file as content")
+    bad = await shares.put_file(path="a.txt", content_base64="not base64!", share="Depot")
+    assert bad == "Error: content_base64 is not valid base64."
+    nowhere = await shares.put_file(path="Neuf/a.txt", content="x", share="Depot")
+    assert "there is no folder Neuf in the share (make_folder creates it)" in nowhere
+    up = await shares.put_file(path="../a.txt", content="x", share="Depot")
+    assert "goes up" in up
+    assert not (tree / "a.txt").exists() and not (tree.parent / "a.txt").exists()
+
+
+async def test_make_folder_creates_the_missing_levels(shares, tree):
+    dry = await shares.make_folder(path="Factures/2027/Avril", share="Depot", dry_run=True)
+    assert dry == ("Would create 2 folder(s): Factures/2027, Factures/2027/Avril. "
+                   "Nothing created.")
+    assert not (tree / "Factures" / "2027").exists()
+    done = await shares.make_folder(path="Factures/2027/Avril", share="Depot")
+    assert done == "Created 2 folder(s): Factures/2027, Factures/2027/Avril."
+    assert (tree / "Factures" / "2027" / "Avril").is_dir()
+    again = await shares.make_folder(path="Factures/2027", share="Depot")
+    assert again.endswith("is already there. Nothing created.")
+    in_file = await shares.make_folder(path="hello.txt/x", share="Depot")
+    assert in_file == "Error: smb://nas.test/depot/hello.txt is not a folder."
+
+
+async def test_move_file_renames_and_moves(shares, tree):
+    dry = await shares.move_file(path="hello.txt", to="Factures", share="Depot", dry_run=True)
+    assert dry == ("Would move the file hello.txt to smb://nas.test/depot/Factures/hello.txt. "
+                   "Nothing moved.")
+    assert (tree / "hello.txt").exists()
+    done = await shares.move_file(path="Factures/2026", to="Archives 2026", share="Depot")
+    assert done == "Moved the folder Factures/2026 to smb://nas.test/depot/Archives 2026."
+    assert (tree / "Archives 2026" / "Facture-EDF-mars.pdf").exists()
+    taken = await shares.move_file(path="photo.png", to="hello.txt", share="Depot")
+    assert "never replaces anything" in taken
+    assert "read-only" in await shares.move_file(path="hello.txt", to="x.txt")
+
+
+async def test_delete_file_deletes_one_thing_at_a_time(shares, tree):
+    dry = await shares.delete_file(path="hello.txt", share="Depot", dry_run=True)
+    assert dry == ("Would delete the file (9 bytes) smb://nas.test/depot/hello.txt, for good. "
+                   "Nothing deleted.")
+    assert (tree / "hello.txt").exists()
+    done = await shares.delete_file(path="hello.txt", share="Depot")
+    assert done == "Deleted the file (9 bytes) smb://nas.test/depot/hello.txt."
+    assert not (tree / "hello.txt").exists()
+    full = await shares.delete_file(path="Factures", share="Depot")
+    assert full == ("Error: smb://nas.test/depot/Factures holds 1 folder(s) and 1 file(s). "
+                    "Nothing was deleted: move or delete them first.")
+    empty = await shares.delete_file(path=".cache", share="Depot")
+    assert empty == "Deleted the empty folder smb://nas.test/depot/.cache."
+    link = await shares.delete_file(path="lien.txt", share="Depot")
+    assert link == "Deleted the link smb://nas.test/depot/lien.txt."
+    assert (tree.parent / "outside" / "secret.txt").exists()
+    assert "read-only" in await shares.delete_file(path="photo.png")
+    assert "name the file or folder" in await shares.delete_file(path="/", share="Depot")
+
+
 # --- a real SMB server, when one is named ------------------------------------------------
 
 REAL = os.environ.get("MAIL_TEST_SMB", "")
@@ -528,6 +684,18 @@ async def test_a_real_share(monkeypatch):
             await client.write_new(name, b"again")
         with pytest.raises(SmbError, match="no such file"):
             await client.stat("not-there.txt")
+        replaced = await client.write_over(name, b"replaced")
+        assert replaced.size == 8
+        folder = f"mmg-test-{os.getpid()}"
+        await client.make_dir(folder)
+        _item, moved = await client.move(name, folder)
+        assert moved.path == f"{folder}/{name}"
+        with pytest.raises(SmbError, match="not empty"):
+            await client.remove(folder)
+        await client.remove(moved.path)
+        await client.remove(folder)
+        with pytest.raises(SmbError, match="no such file"):
+            await client.stat(folder)
         wrong = SmbClient(ShareAccount(
             host=url.hostname, share=account.share, username=account.username,
             secret="wrong password", timeout=10,

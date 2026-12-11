@@ -693,7 +693,7 @@
  "Add a share": "Ajouter un partage",
  "Add share": "Ajouter le partage",
  "The agent finds and reads files, and never saves one.": "L'agent trouve et lit les fichiers, et n'en enregistre jamais.",
- "Can save files": "Peut enregistrer des fichiers",
+ "Can change files": "Peut modifier les fichiers",
  "Share added. The agent can use it right away.": "Partage ajouté. L'agent peut s'en servir tout de suite.",
  "Share settings saved.": "Réglages du partage enregistrés.",
  "Share removed from that connector.": "Partage retiré de ce connecteur.",
