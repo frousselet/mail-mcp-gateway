@@ -103,6 +103,19 @@ asks again. `send_message`, `reply_message`, `forward_message`, `send_draft`
 and `unsubscribe` (by mail) ask; clients without forms (older protocol,
 scheduled runs) get the checks above alone.
 
+**Invitations are messages too.** Saving an event that names attendees makes
+the calendar server write to them itself, title and notes included
+("implicit scheduling", RFC 6638), so an agent misled by mail it read could
+otherwise copy private data into an invitation. `create_event` with
+attendees, and `update_event` on an event the account organizes that has
+attendees, go through the checks above: the connector may send, and the
+mailbox with the calendar's address (the one whose password it shares, else
+the one that sends as that address) is not drafts only, allows every
+attendee and is under its limits; an invitation counts as one message. Then
+the form, with the attendees, the title, the time, the place and the notes.
+A refusal saves nothing. An event without attendees, or a change to an
+event someone else organizes, writes to nobody and is not checked.
+
 When a mail or calendar server refuses a password and the client
 shows links, the call returns a link to the mailbox's or calendar's page in
 the gateway, where the user types the password again; the password never goes
