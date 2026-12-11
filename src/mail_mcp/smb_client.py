@@ -511,6 +511,94 @@ class SmbBackend(Backend):
         return (total, min(total, int(volume.caller_available_size))) if total > 0 else None
 
 
+# What the server says happened to a path, as the change notifications name it
+# ([MS-FSCC] 2.7.1). ADDED: a file or folder appeared (created, moved or
+# renamed there); REMOVED: it went (deleted, moved or renamed away); MODIFIED:
+# its content or size changed.
+ADDED = "added"
+REMOVED = "removed"
+MODIFIED = "modified"
+_ACTIONS = {
+    0x1: ADDED, 0x2: REMOVED, 0x3: MODIFIED, 0x4: REMOVED, 0x5: ADDED, 0x9: REMOVED,
+}
+
+
+class SmbWatch:
+    """The changes of a share as its server tells them (SMB2 CHANGE_NOTIFY on
+    the share's folder and every folder under it), on a connection of its
+    own: the requests of the agent never wait behind it.
+
+    Blocking calls, for a worker thread. :meth:`wait` gives ``[(action,
+    path)]``, or ``None`` when the server lost count (too many changes at
+    once): then the share must be listed again.
+    """
+
+    # Names, sizes and dates: what the index keeps of a file.
+    FILTER = 0x1 | 0x2 | 0x8 | 0x10  # FILE_NAME, DIR_NAME, SIZE, LAST_WRITE
+
+    def __init__(self, account: ShareAccount):
+        self.account = account
+        self._backend = SmbBackend(account)
+        self._dir: Any = None
+        self._watcher: Any = None
+
+    def open(self) -> None:
+        from smbclient._io import SMBDirectoryIO
+        from smbprotocol.open import DirectoryAccessMask
+
+        backend = self._backend
+
+        def opened() -> Any:
+            folder = SMBDirectoryIO(
+                backend._unc([]), mode="r", share_access="rwd",
+                desired_access=(
+                    DirectoryAccessMask.FILE_LIST_DIRECTORY | DirectoryAccessMask.SYNCHRONIZE
+                ),
+                **backend._kwargs(),
+            )
+            folder.open()
+            return folder
+
+        self._dir = backend._call("watching the share", opened)
+
+    def wait(self, timeout: float) -> list[tuple[str, str]] | bool | None:
+        """The next changes; False when there were none for ``timeout`` seconds."""
+        from smbprotocol.change_notify import ChangeNotifyFlags, FileSystemWatcher
+
+        if self._dir is None:
+            raise SmbError("The share is not watched.")
+        if self._watcher is None:
+            self._watcher = FileSystemWatcher(self._dir.fd)
+            self._watcher.start(self.FILTER, flags=ChangeNotifyFlags.SMB2_WATCH_TREE)
+        if not self._watcher.response_event.wait(timeout):
+            return False
+        watcher, self._watcher = self._watcher, None
+        try:
+            result = watcher.result
+        except Exception as e:
+            raise self._backend._error(e, during="watching the share") from e
+        if not result:  # the server lost count, or the request was cancelled
+            return None
+        changes = []
+        for entry in result:
+            action = _ACTIONS.get(entry["action"].get_value())
+            name = entry["file_name"].get_value()
+            if action and name:
+                changes.append((action, name.replace("\\", "/").strip("/")))
+        return changes
+
+    def close(self) -> None:
+        watcher, self._watcher = self._watcher, None
+        if watcher is not None:
+            with contextlib.suppress(Exception):
+                watcher.cancel()
+        folder, self._dir = self._dir, None
+        if folder is not None:
+            with contextlib.suppress(Exception):
+                folder.close()
+        self._backend.close()
+
+
 class LocalBackend(Backend):
     """A folder of the disk standing for a share: for the tests only."""
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import email
 import os
 import threading
@@ -706,3 +707,35 @@ async def test_a_real_share(monkeypatch):
     finally:
         await client.close()
     await asyncio.sleep(0)
+
+
+@pytest.mark.skipif(not REAL, reason="MAIL_TEST_SMB names no SMB server")
+async def test_a_real_share_tells_its_changes(monkeypatch):
+    url = urlsplit(REAL)
+    monkeypatch.setenv("MAIL_SMB_HOSTS", url.hostname)
+    account = ShareAccount(
+        host=url.hostname, share=url.path.strip("/"), username=unquote(url.username or ""),
+        secret=unquote(url.password or ""), read_only=False, timeout=10,
+    )
+    client = SmbClient(account)
+    watch = smb_client.SmbWatch(account)
+    folder = f"mmg-watch-{os.getpid()}"
+    try:
+        await asyncio.to_thread(watch.open)
+        assert await asyncio.to_thread(watch.wait, 0.2) is False
+        await client.make_dir(folder)
+        await client.write_new(f"{folder}/a.txt", b"watched")
+        heard: list = []
+        for _ in range(20):
+            changes = await asyncio.to_thread(watch.wait, 0.5)
+            if changes:
+                heard += changes
+            if (smb_client.ADDED, f"{folder}/a.txt") in heard:
+                break
+        assert (smb_client.ADDED, f"{folder}/a.txt") in heard
+    finally:
+        await asyncio.to_thread(watch.close)
+        for path in (f"{folder}/a.txt", folder):
+            with contextlib.suppress(SmbError):
+                await client.remove(path)
+        await client.close()

@@ -27,7 +27,9 @@ How it stays current: every :data:`DEFAULT_INTERVAL` seconds (an hour), right
 after the agent writes a file through the gateway, and right after a share
 is added, changed or removed. A file the agent moves or deletes through the
 gateway is followed in the index at once, without a round; a file
-``search_files`` finds gone from the share leaves the index too. Each round
+``search_files`` finds gone from the share leaves the index too. An SMB
+share is also watched (:class:`mail_mcp.smb_client.SmbWatch`): the changes its
+server tells are applied a few seconds later, without a round. Each round
 lists every folder of the share (links are never entered, hidden and system
 folders are left out) and compares each file's size and date with the index:
 a new file with the name, size and date of exactly one file already read
@@ -55,8 +57,8 @@ from typing import Any
 
 from mail_mcp import cipherdb, extract, jobs
 from mail_mcp.fulltext import QueryError, fts_query
-from mail_mcp.shares import ShareAccount, clean_path, join
-from mail_mcp.smb_client import FileInfo, SmbClient, SmbError
+from mail_mcp.shares import WEBDAV, ShareAccount, clean_path, join
+from mail_mcp.smb_client import ADDED, FileInfo, SmbClient, SmbError, SmbWatch, missing
 
 logger = logging.getLogger("mail-mcp.file-index")
 
@@ -74,6 +76,13 @@ DEFAULT_MAX_BYTES = 10_000_000  # largest file read for its text
 WEIGHTS = (6.0, 2.0, 1.0)
 RRF_K = 60  # reciprocal rank fusion of the meaning and the words
 FUSED = 100  # candidates taken from each ranking, at least
+
+# Watching an SMB share (its server's change notifications).
+SETTLE = 2.0  # seconds without a change before the changes are applied
+WATCH_REFRESH = 600.0  # seconds without a change before the watch is opened again
+WATCH_STEP = 5.0  # seconds a worker thread waits at a time (a stop never waits longer)
+WATCH_RETRY = (5.0, 600.0)  # first and longest wait before a lost watch is opened again
+MAX_CHANGES = 2000  # more at once: the share is listed again instead
 
 # Where a file stands.
 PENDING = "pending"  # new or changed: to be read
@@ -154,6 +163,15 @@ def _skipped(entry: FileInfo) -> bool:
     if not name or name.startswith(".") or entry.hidden or entry.link:
         return True
     return entry.is_dir and name.casefold() in SKIPPED_FOLDERS
+
+
+def _skipped_path(path: str) -> bool:
+    """A path under a hidden or system folder, or a hidden name."""
+    names = path.split("/")
+    return any(
+        not name or name.startswith(".") or name.casefold() in SKIPPED_FOLDERS
+        for name in names
+    )
 
 
 def _kind(name: str, *, ocr: bool) -> str | None:
@@ -256,6 +274,17 @@ class FileIndex:
             db.execute("UPDATE shares SET round = ? WHERE account_id = ?", (number, account_id))
             db.commit()
             return number
+
+    def current_round(self, account_id: str) -> int | None:
+        """The number of the share's last round; None before its first."""
+        with self._lock:
+            if not self.exists:
+                return None
+            db = self._open()
+            row = db.execute(
+                "SELECT round FROM shares WHERE account_id = ?", (account_id,)
+            ).fetchone()
+            return int(row[0]) if row is not None else None
 
     def drop(self, account_id: str) -> int:
         with self._lock:
@@ -768,6 +797,7 @@ class FileIndexer:
         max_bytes: int | Callable[[], int] = DEFAULT_MAX_BYTES,
         embedder: Any = None,
         client_factory: Callable[[ShareAccount], SmbClient] | None = None,
+        watch_factory: Callable[[ShareAccount], Any] | None = SmbWatch,
     ):
         self.index = index
         self._shares = shares
@@ -780,6 +810,12 @@ class FileIndexer:
         self._turn = 0
         self._kept: set[str] | None = None
         self._read: dict[str, int] = {}  # files read in the round under way
+        # Watching the SMB shares: a task per share, the changes it heard and
+        # when they are applied.
+        self._watch_factory = watch_factory
+        self._watches: dict[str, tuple[str, asyncio.Task]] = {}
+        self._changes: dict[str, dict[str, str] | None] = {}
+        self._settle: dict[str, float] = {}
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
 
@@ -818,6 +854,7 @@ class FileIndexer:
         if task is not None:
             task.cancel()
             await asyncio.wait([task], timeout=STOP_WAIT)
+        await self._unwatch(set(self._watches))
         await asyncio.to_thread(self.index.close)
         clients = [client for _, client in self._clients.values()]
         self._clients.clear()
@@ -844,7 +881,11 @@ class FileIndexer:
     def _until_next(self) -> float:
         now = time.time()
         dues = [self._due.get(account_id, 0.0) for account_id in self.wanted()]
-        return max(1.0, min(dues, default=now + self.interval) - now)
+        dues += [
+            self._settle[account_id] for account_id in self._changes
+            if account_id in self._settle
+        ]
+        return max(0.2, min(dues, default=now + self.interval) - now)
 
     async def step(self) -> bool:
         """A share's walk when one is due, else a few files read, else a batch
@@ -856,7 +897,18 @@ class FileIndexer:
             _, client = self._clients.pop(account_id)
             with contextlib.suppress(Exception):
                 await client.close()
+        await self._watch_shares(wanted)
         now = time.time()
+        settled = [
+            account_id for account_id in list(self._changes)
+            if account_id in wanted and self._settle.get(account_id, 0.0) <= now
+        ]
+        if settled:
+            account_id = settled[0]
+            changes = self._changes.pop(account_id)
+            self._settle.pop(account_id, None)
+            await self.apply_changes(wanted[account_id], changes)
+            return True
         due = [
             share for account_id, share in wanted.items()
             if self._due.get(account_id, 0.0) <= now
@@ -951,6 +1003,152 @@ class FileIndexer:
             job.advance(0, total=waiting, step="", phase="read")
         else:
             await self._finished(share, job)
+
+    # --- the changes an SMB server tells -------------------------------------------
+
+    def _watch_key(self, share: ShareAccount) -> str:
+        return hashlib.sha256(
+            "|".join(
+                [share.address, share.username, share.secret, str(share.port),
+                 str(share.timeout)]
+            ).encode()
+        ).hexdigest()
+
+    async def _watch_shares(self, wanted: dict[str, ShareAccount]) -> None:
+        """A watch for every indexed SMB share, none for the others (WebDAV
+        has no change notifications: its shares wait for their round)."""
+        if self._watch_factory is None:
+            return
+        watched = {
+            account_id: share for account_id, share in wanted.items()
+            if share.protocol != WEBDAV
+        }
+        stale = {
+            account_id for account_id, (key, task) in self._watches.items()
+            if account_id not in watched or key != self._watch_key(watched[account_id])
+            or task.done()
+        }
+        await self._unwatch(stale)
+        for account_id, share in watched.items():
+            if account_id not in self._watches:
+                task = asyncio.create_task(self._watch(share))
+                self._watches[account_id] = (self._watch_key(share), task)
+
+    async def _unwatch(self, account_ids: set[str]) -> None:
+        tasks = []
+        for account_id in account_ids:
+            _, task = self._watches.pop(account_id, ("", None))
+            self._changes.pop(account_id, None)
+            self._settle.pop(account_id, None)
+            if task is not None:
+                task.cancel()
+                tasks.append(task)
+        if tasks:
+            await asyncio.wait(tasks, timeout=STOP_WAIT)
+
+    async def _watch(self, share: ShareAccount) -> None:
+        """Listen to the server of one share, as long as it is indexed. A
+        watch lost and opened again lists the share again: changes may have
+        been missed meanwhile."""
+        retry = WATCH_RETRY[0]
+        lost = False
+        while True:
+            watch = self._watch_factory(share)
+            try:
+                await asyncio.to_thread(watch.open)
+                if lost:
+                    self.poke(share.account_id)
+                retry, lost = WATCH_RETRY[0], False
+                quiet = 0.0
+                while quiet < WATCH_REFRESH:
+                    changes = await asyncio.to_thread(watch.wait, WATCH_STEP)
+                    if changes is False:
+                        quiet += WATCH_STEP
+                        continue
+                    quiet = 0.0
+                    self._heard(share.account_id, changes)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.info("File index of %s: watch lost (%s)", share.address, e)
+                lost = True
+            finally:
+                await asyncio.shield(asyncio.to_thread(watch.close))
+            if lost:
+                await asyncio.sleep(retry)
+                retry = min(WATCH_RETRY[1], retry * 2)
+
+    def _heard(self, account_id: str, changes: list[tuple[str, str]] | None) -> None:
+        """Changes told by the server, kept until it has been quiet for
+        :data:`SETTLE` seconds; ``None``: too many, the share is listed again."""
+        known = self._changes.get(account_id, {})
+        if changes is None or known is None or len(known) + len(changes) > MAX_CHANGES:
+            self._changes[account_id] = None
+        else:
+            for action, path in changes:
+                # A path added keeps its "added": its folder may need listing.
+                if known.get(path) != ADDED:
+                    known[path] = action
+            self._changes[account_id] = known
+        self._settle[account_id] = time.time() + SETTLE
+        self._wake.set()
+
+    async def apply_changes(
+        self, share: ShareAccount, changes: dict[str, str] | None
+    ) -> None:
+        """Bring the index up to date with the paths the server named: each
+        is looked up; a file there is seen (read if new or changed, or taken
+        from its twin), a folder added is listed, a path not there any more
+        leaves the index. The files go before the deletions, so that a file
+        moved finds its twin."""
+        account_id = share.account_id
+        number = await asyncio.to_thread(self.index.current_round, account_id)
+        if changes is None or number is None:
+            self.poke(account_id)
+            return
+        try:
+            client = await self._client(share)
+            files: list[FileInfo] = []
+            gone: list[str] = []
+            for path, action in sorted(changes.items()):
+                if _skipped_path(path):
+                    continue
+                try:
+                    info = await client.stat(path)
+                except SmbError as e:
+                    if not missing(e):
+                        raise
+                    gone.append(path)
+                    continue
+                if _skipped(info):
+                    continue
+                if not info.is_dir:
+                    files.append(info)
+                elif action == ADDED:
+                    files += await self._files_under(client, info.path)
+            await asyncio.to_thread(self.index.seen, account_id, number, files)
+            for path in gone:
+                await asyncio.to_thread(self.index.removed, account_id, path)
+        except SmbError as e:
+            logger.info("File index of %s: changes not applied (%s)", share.address, e)
+            self.poke(account_id)
+            return
+        self._wake.set()
+
+    @staticmethod
+    async def _files_under(client: SmbClient, folder: str) -> list[FileInfo]:
+        """Every file under a folder, as a round would list them."""
+        files: list[FileInfo] = []
+        queue = [folder]
+        while queue:
+            for entry in await client.list_dir(queue.pop(0)):
+                if _skipped(entry):
+                    continue
+                if entry.is_dir:
+                    queue.append(entry.path)
+                else:
+                    files.append(entry)
+        return files
 
     async def _finished(self, share: ShareAccount, job: jobs.Job) -> None:
         await asyncio.to_thread(self.index.finish, share.account_id)
