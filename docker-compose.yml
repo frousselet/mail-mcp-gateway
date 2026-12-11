@@ -43,6 +43,9 @@ services:
       MAIL_ACTIVITY_LOG: /data/mail_activity.jsonl
       # Largest binary attachment get_attachment returns, in bytes.
       MAIL_ATTACHMENT_MAX_BYTES: ${MAIL_ATTACHMENT_MAX_BYTES:-10000000}
+      # File servers whose shares users may attach (names or addresses,
+      # commas between them); empty: no share.
+      MAIL_SMB_HOSTS: ${MAIL_SMB_HOSTS:-}
       # Full-text index: in memory, sealed snapshot here (see the README).
       MAIL_INDEX_PATH: /data/mail_index.enc
       MAIL_INDEX_INTERVAL: ${MAIL_INDEX_INTERVAL:-900}

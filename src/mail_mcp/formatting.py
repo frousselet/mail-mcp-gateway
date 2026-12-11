@@ -640,6 +640,80 @@ def format_contacts_accounts(accounts: list[Any]) -> str:
     return "\n".join(lines)
 
 
+def format_share_accounts(accounts: list[Any]) -> str:
+    """The file shares of a connection; nothing when it has none."""
+    if not accounts:
+        return ""
+    lines = [f"{len(accounts)} file share(s) on this connection:\n"]
+    for index, account in enumerate(accounts):
+        mark = " (default)" if index == 0 and len(accounts) > 1 else ""
+        lines.append(f"- **{account.label}**{mark}")
+        lines.append(f"  Address: {account.address}")
+        lines.append(
+            "  Access: read-only" if account.read_only
+            else "  Access: read, and save new files"
+        )
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _file_line(entry: Any) -> str:
+    when = _when(entry.modified)
+    flags = "".join(
+        f" [{flag}]" for flag, on in (("link", entry.link), ("hidden", entry.hidden)) if on
+    )
+    if entry.is_dir:
+        return f"- {one_line(entry.path)}/  ({when}){flags}"
+    return f"- {one_line(entry.path)}  {_size(entry.size) or '0 B'}, {when}{flags}"
+
+
+def format_file_list(
+    share: Any, path: str, entries: list[Any], *, offset: int = 0, limit: int = 0,
+    pattern: str = "*",
+) -> str:
+    """A folder of a share (``list_files``): folders first, then files."""
+    where = share.address + (f"/{path}" if path else "")
+    folders = [e for e in entries if e.is_dir]
+    files = [e for e in entries if not e.is_dir]
+    which = f" matching {one_line(pattern)}" if pattern not in ("", "*") else ""
+    head = f"{where}: {len(folders)} folder(s) and {len(files)} file(s){which}."
+    if not entries:
+        return head
+    ordered = sorted(folders, key=lambda e: e.name.lower()) + sorted(
+        files, key=lambda e: e.name.lower()
+    )
+    shown = ordered[offset: offset + limit] if limit else ordered[offset:]
+    lines = [head, ""]
+    lines += [_file_line(entry) for entry in shown]
+    left = len(ordered) - offset - len(shown)
+    if left > 0:
+        lines.append(f"\n{left} more: call again with offset={offset + len(shown)}.")
+    lines.append("\nPaths are inside the share: pass them as they are to get_file.")
+    return "\n".join(lines)
+
+
+def format_file_hits(
+    share: Any, query: str, path: str, hits: list[Any], report: dict[str, Any]
+) -> str:
+    """Results of ``find_files``."""
+    where = share.address + (f"/{path}" if path else "")
+    read = report.get("folders_read", 0)
+    if report.get("stopped") == "time":
+        tail = (
+            f"\n\nStopped after {read} folder(s), {report.get('left', 0)} left unread: "
+            "pass a narrower path to search the rest."
+        )
+    elif report.get("stopped") == "limit":
+        tail = f"\n\nStopped at {len(hits)} result(s): raise limit or narrow the name for more."
+    else:
+        tail = f"\n\nEvery folder read ({read})."
+    if not hits:
+        return f"Nothing named like `{one_line(query)}` under {where}.{tail}"
+    lines = [f"{len(hits)} match(es) for `{one_line(query)}` under {where}:", ""]
+    lines += [_file_line(entry) for entry in hits]
+    return "\n".join(lines) + tail
+
+
 def _entries(entries: list[Any]) -> str:
     return ", ".join(
         f"{one_line(entry.value)} ({one_line(entry.kind)})" if entry.kind

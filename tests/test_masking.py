@@ -228,3 +228,25 @@ async def test_the_owner_turns_masking_off_and_on(web_client, monkeypatch):
     await web_client.post(path, data={"on": "0"})
     assert store.get_connection(connection.connection_id).masking is True
     await store.delete_connection(connection.connection_id)
+
+
+async def test_a_file_of_a_share_is_held_back_the_same_way(monkeypatch, tmp_path, account):
+    from test_shares import _share
+
+    from mail_mcp.shares import ShareSet
+    from mail_mcp.smb_client import LocalBackend, SmbClient
+
+    root = tmp_path / "share"
+    root.mkdir()
+    (root / "iban.txt").write_text("IBAN : FR76 3000 6000 0112 3456 7890 189", encoding="utf-8")
+    monkeypatch.setattr(server, "_MULTITENANT", False)
+    monkeypatch.setattr(server, "_ENV_ACCOUNTS", AccountSet([account], account.account_id))
+    monkeypatch.setattr(server, "_current_share_set", lambda: ShareSet([_share(label="Docs")]))
+    monkeypatch.setattr(
+        server, "SmbClient", lambda share: SmbClient(share, backend=LocalBackend(root, share))
+    )
+    monkeypatch.setenv("MAIL_MASKING", "1")
+    out = await server.get_file(path="iban.txt", raw=True)
+    assert out.startswith("Error: iban.txt") and "holds data this connector masks" in out
+    monkeypatch.delenv("MAIL_MASKING")
+    assert (await server.get_file(path="iban.txt", raw=True)).startswith("iban.txt")
