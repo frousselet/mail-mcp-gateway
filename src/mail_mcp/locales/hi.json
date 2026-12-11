@@ -1482,6 +1482,8 @@
  "Block": "ब्लॉक",
  "DLP": "DLP",
  "Ignore": "अनदेखा करें",
+ "Protected folders": "सुरक्षित फ़ोल्डर",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "हर पंक्ति में एक। फ़ोल्डर में उसके सब-फ़ोल्डर भी शामिल हैं। एजेंट इन्हें कभी नहीं पढ़ता।",
  "Sign-in link": "साइन-इन लिंक",
  "Masking": "मास्किंग",
  "One-time codes, sign-in links, card numbers, IBAN": "वन-टाइम कोड, साइन-इन लिंक, कार्ड नंबर, IBAN",

@@ -63,6 +63,7 @@ from mail_mcp import (
     mailstats,
     mutf7,
     pictures,
+    protected,
     responses,
     smtp_client,
     toolsets,
@@ -376,6 +377,7 @@ def _account_from_env() -> MailAccount | None:
         oauth_tenant=os.environ.get("MAIL_OAUTH_TENANT", "common").strip(),
         verify_ssl=_bool_env("MAIL_VERIFY_SSL", True),
         read_only=_bool_env("MAIL_READ_ONLY", False),
+        protected_folders=os.environ.get("MAIL_PROTECTED_FOLDERS", "").replace(",", "\n"),
         timeout=float(os.environ.get("MAIL_TIMEOUT", "30")),
     )
     return account
@@ -1007,15 +1009,36 @@ def _resolve(selector: str | None) -> tuple[MailAccount, ImapClient]:
 
 
 def _imap_of(account: MailAccount) -> ImapClient:
-    """The live IMAP client of one of the caller's mailboxes."""
+    """The live IMAP client of one of the caller's mailboxes, its protected
+    folders out of reach (mail_mcp.protected)."""
     if _MULTITENANT and REGISTRY is not None:
         token = get_access_token()
-        return REGISTRY.imap_for(token.client_id if token else "", account)
-    client = _ENV_CLIENTS.get(account.account_id)
-    if client is None:
-        client = ImapClient(account)
-        _ENV_CLIENTS[account.account_id] = client
-    return client
+        client = REGISTRY.imap_for(token.client_id if token else "", account)
+    else:
+        client = _ENV_CLIENTS.get(account.account_id)
+        if client is None:
+            client = ImapClient(account)
+            _ENV_CLIENTS[account.account_id] = client
+    return protected.guard(client, account.protected_folders)
+
+
+async def _hidden(client: Any, folder: str | None) -> bool:
+    """Whether a mailbox protects ``folder`` from the agent."""
+    return isinstance(client, protected.GuardedImap) and await client.hides(folder)
+
+
+def _hidden_folders(boxes: list[MailAccount], folder: str | None) -> dict[str, list[str]]:
+    """The protected folders of these mailboxes, for a search of the index;
+    a refusal when the search names a folder that only protected ones match."""
+    hidden = {box.account_id: box.protected_folders for box in boxes if box.protected_folders}
+    if folder and hidden and INDEX is not None:
+        pairs = INDEX.matching_folders([box.account_id for box in boxes], folder)
+        if pairs and all(
+            raw in INDEX.hidden_raws(account_id, hidden.get(account_id, []))
+            for account_id, raw in pairs
+        ):
+            raise protected.ProtectedFolder(folder)
+    return hidden
 
 
 def _current_calendar_set() -> CalendarSet:
@@ -2115,10 +2138,12 @@ def _search_index(
             f"{names}: no full-text index. Its owner can turn it on in the web "
             f"UI (Edit mailbox, Mail indexing). Use {fallback} meanwhile."
         )
+    hidden = _hidden_folders(indexed, folder)
     hits, total = INDEX.search(
         query,
         [box.account_id for box in indexed],
         folder=folder,
+        hidden=hidden,
         scope=scope,
         since=_day_start(since),
         before=_day_start(before),
@@ -2252,6 +2277,7 @@ async def _search_meaning(
             "(Edit mailbox, Mail indexing, Natural-language search). Use "
             "search_fulltext meanwhile."
         )
+    hidden = _hidden_folders(covered, folder)
     embedder = SEMANTIC.embedder
     if not embedder.available:
         raise ToolError(
@@ -2267,6 +2293,7 @@ async def _search_meaning(
         vector,
         [box.account_id for box in covered],
         folder=folder,
+        hidden=hidden,
         since=_day_start(since),
         before=_day_start(before),
         limit=max(1, int(limit or 10)),
@@ -2439,7 +2466,7 @@ async def get_thread(
 
         folders = [folder]
         sent = await client.folder_for_role("sent")
-        if sent and sent != folder:
+        if sent and sent != folder and not await _hidden(client, sent):
             folders.append(sent)
 
         sections: list[str] = []
@@ -2806,8 +2833,10 @@ async def _save_copy(
 
     Returns ``(folder, problem)``: the folder it went to, or why it did not.
     Never raises, because by the time this runs the message has been sent and
-    that must not be reported as a failure.
+    that must not be reported as a failure. The gateway keeps its copy even in
+    a protected folder: the agent does not read it there.
     """
+    client = protected.unguarded(client)
     try:
         target = await client.folder_for_role(role)
         if not target:

@@ -171,6 +171,19 @@ before keep reading everything until you turn it on. The Activity page counts
 what each call masked. In single-mailbox mode, `MAIL_MASKING=true` does the
 same.
 
+#### Protected folders
+
+A mailbox can keep folders from the agent altogether (*Protected folders* in
+its *DLP* settings, one a line, as the mail client shows them, or a role such
+as `sent`). A folder covers its subfolders. The agent does not see them in
+`list_folders` nor in the resources, and a tool that names one (to list, read,
+search, mark, move into or out of, delete, create below) is refused, saying
+the folder is protected. Searches of the index leave their messages out, and
+`get_thread` leaves a protected Sent out. The gateway itself still reads
+them: its rules, the index, the statistics, and the copy of a sent message,
+which it keeps in Sent even when Sent is protected. In single-mailbox mode,
+`MAIL_PROTECTED_FOLDERS` takes them separated by commas.
+
 ### Sending as another address
 
 The address you sign in with is not always the address you write from. An

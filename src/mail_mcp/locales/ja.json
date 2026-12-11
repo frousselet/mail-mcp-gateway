@@ -1407,6 +1407,8 @@
  "Block": "ブロック",
  "DLP": "DLP",
  "Ignore": "無視",
+ "Protected folders": "保護フォルダ",
+ "One a line. A folder covers its subfolders. The agent never reads them.": "1行に1つ。サブフォルダも含みます。エージェントは読みません。",
  "Sign-in link": "サインインリンク",
  "Masking": "マスキング",
  "One-time codes, sign-in links, card numbers, IBAN": "ワンタイムコード、サインインリンク、カード番号、IBAN",

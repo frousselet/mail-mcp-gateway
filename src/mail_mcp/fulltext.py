@@ -1613,6 +1613,7 @@ class MailIndex:
         account_ids: list[str],
         *,
         folder: str | None = None,
+        hidden: dict[str, list[str]] | None = None,
         scope: str = "mail",
         since: float | None = None,
         before: float | None = None,
@@ -1624,6 +1625,7 @@ class MailIndex:
         ``scope`` "mail" searches every folder but Trash and Junk, unless
         ``folder`` names one; "trash" and "junk" search only those. In Trash
         and Junk the query may be left empty: the newest messages come back.
+        ``hidden``: per mailbox, the protected folders left out (mail_mcp.protected).
         """
         if scope not in SCOPES:
             raise ValueError(f"unknown scope {scope!r}")
@@ -1631,7 +1633,7 @@ class MailIndex:
             return [], 0
         listing = scope != "mail" and not (query or "").strip()
         expression = "" if listing else fts_query(query or "")
-        filters = self._filters(account_ids, folder, scope, since, before)
+        filters = self._filters(account_ids, folder, scope, since, before, hidden)
         if filters is None:
             return [], 0
         clause, params = filters
@@ -1691,6 +1693,7 @@ class MailIndex:
         scope: str,
         since: float | None,
         before: float | None,
+        hidden: dict[str, list[str]] | None = None,
     ) -> tuple[str, list[Any]] | None:
         """The WHERE clause over ``docs d`` of a search, or None when ``folder``
         names no indexed folder."""
@@ -1710,6 +1713,13 @@ class MailIndex:
             )
             for pair in pairs:
                 params.extend(pair)
+        for account_id, names in (hidden or {}).items():
+            raws = self.hidden_raws(account_id, names)
+            if raws:
+                where.append(
+                    f"NOT (d.account_id = ? AND d.folder IN ({','.join('?' * len(raws))}))"
+                )
+                params.extend([account_id, *raws])
         if since is not None:
             where.append("d.date >= ?")
             params.append(since)
@@ -1718,6 +1728,21 @@ class MailIndex:
             params.append(before)
         return " AND ".join(where), params
 
+    def hidden_raws(self, account_id: str, names: list[str]) -> list[str]:
+        """The raw names of the indexed folders of a mailbox that ``names``
+        protect, subfolders included (mail_mcp.protected)."""
+        if not names:
+            return []
+        from mail_mcp.protected import covers
+
+        return [
+            raw
+            for raw, name, role in self.db.execute(
+                "SELECT raw, name, role FROM folders WHERE account_id = ?", (account_id,)
+            )
+            if covers(names, name=name, raw=raw, role=role)
+        ]
+
     def search_meaning(
         self,
         query: str,
@@ -1725,6 +1750,7 @@ class MailIndex:
         account_ids: list[str],
         *,
         folder: str | None = None,
+        hidden: dict[str, list[str]] | None = None,
         since: float | None = None,
         before: float | None = None,
         limit: int = 20,
@@ -1739,7 +1765,7 @@ class MailIndex:
         """
         if not account_ids or limit <= 0:
             return []
-        filters = self._filters(account_ids, folder, "mail", since, before)
+        filters = self._filters(account_ids, folder, "mail", since, before, hidden)
         if filters is None:
             return []
         clause, params = filters
