@@ -322,7 +322,10 @@ def _instructions(held: frozenset[str] | None = None) -> str:
         careful += (
             " Each mailbox's DLP reads what goes out (IBAN, card numbers, passwords, "
             "one-time codes...) and may block it, ask the user, or keep it as a draft: "
-            "say so to the user rather than working around it."
+            "say so to the user rather than working around it. A connector may also "
+            "mask what you read: one-time codes, sign-in links, card numbers and IBAN "
+            "show as ••••. Tell the user to read those in their mail client; never "
+            "ask them to paste one into the conversation."
         )
         parts.append(careful)
 
@@ -501,6 +504,104 @@ async def _activity_middleware(ctx, call_next):
         entry.duration_ms = int((time.perf_counter() - started) * 1000)
         # File writes, sometimes a trim of the whole file: not on the loop.
         await asyncio.to_thread(_record, entry, result)
+
+
+# ---------------------------------------------------------------------------
+# DLP: what the agent reads, masked where its connector says so
+# ---------------------------------------------------------------------------
+
+# One-time codes, sign-in and reset links, card numbers and IBAN never reach
+# the agent through a masking connector: mail that talks it into sending
+# them cannot, since it never read them (the "lethal trifecta": private data,
+# untrusted content and a way out, in one agent).
+_MASKED_METHODS = frozenset({"tools/call", "resources/read"})
+
+
+def _masks() -> bool:
+    """Whether the connector behind this request masks what the agent reads."""
+    if not _MULTITENANT:
+        return _bool_env("MAIL_MASKING", False)
+    if STORE is None:
+        return False
+    token = get_access_token()
+    connection = STORE.get_connection_by_client_id(token.client_id) if token else None
+    return bool(connection is not None and connection.masking)
+
+
+def _masked_value(value: Any) -> tuple[Any, int]:
+    """A JSON-like value with every string in it masked, and the count."""
+    if isinstance(value, str):
+        return dlp.mask(value)
+    if isinstance(value, list):
+        total, out = 0, []
+        for item in value:
+            masked, count = _masked_value(item)
+            out.append(masked)
+            total += count
+        return out, total
+    if isinstance(value, dict):
+        total, result = 0, {}
+        for key, item in value.items():
+            masked, count = _masked_value(item)
+            result[key] = masked
+            total += count
+        return result, total
+    return value, 0
+
+
+def _mask_result(result: Any) -> int:
+    """Mask, in place, the text of a tool's answer or of a resource read."""
+    total = 0
+
+    def text_of(item: Any, name: str) -> None:
+        nonlocal total
+        current = item.get(name) if isinstance(item, dict) else getattr(item, name, None)
+        if not isinstance(current, str):
+            return
+        masked, count = dlp.mask(current)
+        if count:
+            total += count
+            if isinstance(item, dict):
+                item[name] = masked
+            else:
+                setattr(item, name, masked)
+
+    def field(name: str, alias: str = "") -> Any:
+        if isinstance(result, dict):
+            return result.get(name, result.get(alias) if alias else None)
+        return getattr(result, name, None)
+
+    for item in field("content") or []:
+        text_of(item, "text")
+    for item in field("contents") or []:
+        text_of(item, "text")
+    structured = field("structured_content", "structuredContent")
+    if structured is not None:
+        masked, count = _masked_value(structured)
+        if count:
+            total += count
+            if isinstance(result, dict):
+                result["structuredContent" if "structuredContent" in result
+                       else "structured_content"] = masked
+            else:
+                result.structured_content = masked
+    return total
+
+
+async def _masking_middleware(ctx, call_next):
+    """Mask the codes, links, cards and IBAN of what the agent reads."""
+    result = await call_next(ctx)
+    if ctx.method not in _MASKED_METHODS or result is None:
+        return result
+    try:
+        if _masks():
+            count = _mask_result(result)
+            if count:
+                activity.note_masked(count)
+    except Exception:  # never hand out an answer half masked
+        logger.exception("Could not mask an answer")
+        raise
+    return result
 
 
 def _record(entry: ActivityEntry, result) -> None:
@@ -783,7 +884,7 @@ def _build_mcp() -> MCPServer:
     """Construct the MCP server, turning on OAuth in multi-user mode."""
     kwargs: dict[str, Any] = {
         "instructions": INSTRUCTIONS,
-        "middleware": [_activity_middleware],
+        "middleware": [_activity_middleware, _masking_middleware],
         "subscriptions": SUBSCRIPTIONS,
     }
     if _MULTITENANT:
@@ -2481,9 +2582,12 @@ async def _file_answer(
             f"{ceiling} byte limit. The gateway does not return files "
             f"larger than {MAX_ATTACHMENT_BYTES} bytes; {whole_note}."
         )
+    masks = _masks()
     if not raw:
         picture = pictures.sniff(payload)
-        if pictures.showable(picture, len(payload)):
+        if pictures.showable(picture, len(payload)) and not (
+            masks and await _file_masked("image", payload, charset, content_type, filename)
+        ):
             return [
                 TextContent(
                     type="text",
@@ -2496,12 +2600,11 @@ async def _file_answer(
                     mime_type=picture.mime_type,
                 ),
             ]
-        kind = extract.kind_of(content_type, filename, "attachment", ocr=True)
-        if kind is None and payload.startswith(extract.IMAGE_MAGIC):
-            kind = "image"  # a picture under another name: OCR still reads it
+        kind = _attachment_kind(content_type, filename, payload)
         if kind is not None:
             return await _attachment_reading(
-                label, kind, payload, charset, content_type, filename, ceiling, picture
+                label, kind, payload, charset, content_type, filename, ceiling, picture,
+                masked=masks,
             )
         if picture is not None:
             return (
@@ -2510,8 +2613,53 @@ async def _file_answer(
                 f"{pictures.MAX_BASE64} characters of base64), and OCR does not "
                 "read this format. raw=true returns its bytes in base64."
             )
+    if masks:
+        kind = _attachment_kind(content_type, filename, payload)
+        readable = content_type.startswith("text/") or kind is not None
+        if readable and await _file_masked(
+            kind or "text", payload, charset, content_type, filename
+        ):
+            return (
+                f"Error: {label} {MASKED_DATA}, so its bytes are not returned. "
+                "Without raw, it is read masked."
+            )
     encoded = base64.b64encode(payload).decode()
     return f"{label}, base64:\n\n{encoded}"
+
+
+# Through a masking connector, a file or message holding what it masks never
+# goes out whole: its bytes would carry, unmasked, what its text hides.
+MASKED_DATA = (
+    "holds data this connector masks (one-time codes, sign-in links, card "
+    "numbers, IBAN)"
+)
+
+
+def _attachment_kind(content_type: str, filename: str, payload: bytes) -> str | None:
+    """What the index's reader reads a file as, OCR included, or None."""
+    kind = extract.kind_of(content_type, filename, "attachment", ocr=True)
+    if kind is None and payload.startswith(extract.IMAGE_MAGIC):
+        kind = "image"  # a picture under another name: OCR still reads it
+    return kind
+
+
+async def _file_masked(
+    kind: str, payload: bytes, charset: str, content_type: str, filename: str
+) -> bool:
+    """Whether the text of a file (OCR included) holds what a connector masks."""
+    if kind == "text":
+        return bool(dlp.mask(_decode(payload, charset))[1])
+    reading = await asyncio.to_thread(
+        extract.read_file,
+        kind,
+        payload,
+        charset=charset,
+        content_type=content_type,
+        filename=filename,
+        max_chars=dlp.FILE_CHARS,
+        ocr=True,
+    )
+    return bool(dlp.mask(reading.text)[1])
 
 
 PICTURE_NOTE = (
@@ -2548,6 +2696,8 @@ async def _attachment_reading(
     filename: str,
     ceiling: int,
     picture: pictures.Picture | None,
+    *,
+    masked: bool = False,
 ) -> str:
     """The text the index's reader finds in a file (sandboxed, OCR included)."""
     reading = await asyncio.to_thread(
@@ -2562,7 +2712,12 @@ async def _attachment_reading(
         ocr=True,
     )
     why = ""
-    if picture is not None:
+    if picture is not None and masked and pictures.showable(picture, len(payload)):
+        why = (
+            f" The picture ({picture.width}x{picture.height}) {MASKED_DATA}, so it "
+            "was read by OCR and its text masked."
+        )
+    elif picture is not None:
         why = (
             f" The picture ({picture.width}x{picture.height}) is over what Claude can "
             f"look at ({pictures.MAX_SIDE} pixels a side, "
@@ -2620,6 +2775,11 @@ async def get_raw_message(
                 "byte limit. The gateway does not return messages larger than "
                 f"{MAX_ATTACHMENT_BYTES} bytes; ask the user to save it from "
                 "their mail client."
+            )
+        if _masks() and await dlp.masked_in_message(raw):
+            return (
+                f"Error: message {uid} {MASKED_DATA}, so its raw source is not "
+                "returned. get_message reads it, masked."
             )
         label = f"message-{uid}.eml (message/rfc822, {len(raw)} bytes)"
         try:

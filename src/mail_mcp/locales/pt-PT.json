@@ -1047,6 +1047,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "Calendário atualizado. O agente usa as novas definições a partir da próxima chamada.",
  "Passkey removed.": "Chave de acesso removida.",
  "Language saved.": "Idioma guardado.",
+ "Name saved.": "Nome guardado.",
  "IMAP OK ({count} folder).": {
   "one": "IMAP OK ({count} pasta).",
   "other": "IMAP OK ({count} pastas)."
@@ -1482,5 +1483,10 @@
  "Block": "Bloquear",
  "DLP": "DLP",
  "Ignore": "Ignorar",
- "Name saved.": "Nome guardado."
+ "Sign-in link": "Ligação de acesso",
+ "Masking": "Ocultação",
+ "One-time codes, sign-in links, card numbers, IBAN": "Códigos de utilização única, ligações de acesso, cartões, IBAN",
+ "Deactivate": "Desativar",
+ "Masking on.": "Ocultação ativada.",
+ "Masking off.": "Ocultação desativada."
 }

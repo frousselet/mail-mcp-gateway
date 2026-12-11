@@ -998,6 +998,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "캘린더가 업데이트되었습니다. 에이전트는 다음 호출부터 새 설정을 사용합니다.",
  "Passkey removed.": "패스키가 제거되었습니다.",
  "Language saved.": "언어가 저장되었습니다.",
+ "Name saved.": "이름이 저장되었습니다.",
  "IMAP OK ({count} folder).": {
   "other": "IMAP 정상(폴더 {count}개)."
  },
@@ -1407,5 +1408,10 @@
  "Block": "차단",
  "DLP": "DLP",
  "Ignore": "무시",
- "Name saved.": "이름이 저장되었습니다."
+ "Sign-in link": "로그인 링크",
+ "Masking": "마스킹",
+ "One-time codes, sign-in links, card numbers, IBAN": "일회용 코드, 로그인 링크, 카드 번호, IBAN",
+ "Deactivate": "비활성화",
+ "Masking on.": "마스킹을 켰습니다.",
+ "Masking off.": "마스킹을 껐습니다."
 }

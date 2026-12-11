@@ -1047,6 +1047,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "कैलेंडर अपडेट हुआ। एजेंट अगली कॉल से नई सेटिंग इस्तेमाल करता है।",
  "Passkey removed.": "पासकी हटाई गई।",
  "Language saved.": "भाषा सहेजी गई।",
+ "Name saved.": "नाम सहेजा गया।",
  "IMAP OK ({count} folder).": {
   "one": "IMAP ठीक ({count} फ़ोल्डर)।",
   "other": "IMAP ठीक ({count} फ़ोल्डर)।"
@@ -1482,5 +1483,10 @@
  "Block": "ब्लॉक",
  "DLP": "DLP",
  "Ignore": "अनदेखा करें",
- "Name saved.": "नाम सहेजा गया।"
+ "Sign-in link": "साइन-इन लिंक",
+ "Masking": "मास्किंग",
+ "One-time codes, sign-in links, card numbers, IBAN": "वन-टाइम कोड, साइन-इन लिंक, कार्ड नंबर, IBAN",
+ "Deactivate": "निष्क्रिय करें",
+ "Masking on.": "मास्किंग चालू।",
+ "Masking off.": "मास्किंग बंद।"
 }

@@ -967,6 +967,19 @@ def _connector_pane(connection: dict[str, Any]) -> str:
         f'<button class="small secondary" data-busy="{tr("Saving")}">{icon("send")}'
         f'{tr("Allow sending")}</button></form></section>'
     )
+    masking = connection.get("masking", False)
+    masked = (
+        f'<section class="tile" aria-labelledby="mask-{connection_id}">'
+        f'<div class="tile-head">{_ico("eye-off" if masking else "eye", "" if masking else "warn", "sm")}'
+        f'<h2 id="mask-{connection_id}">{tr("Masking")}</h2>'
+        f'{_badge(tr("Active"), "good") if masking else _badge(tr("Not active"), "idle")}</div>'
+        f'<p class="tile-note">{tr("One-time codes, sign-in links, card numbers, IBAN")}</p>'
+        f'<form method="post" action="/connections/{connection_id}/masking">'
+        f'{_hidden({"on": "0" if masking else "1"})}'
+        f'<button class="small secondary" data-busy="{tr("Saving")}">'
+        f'{icon("eye" if masking else "eye-off")}{tr("Deactivate") if masking else tr("Activate")}'
+        f"</button></form></section>"
+    )
     return f"""
 <a class="ws-up ws-up-list" href="/connectors">{icon("chevron-left")}<span>{tr("Connectors")}</span></a>
 <div class="page-head"><h1>{_avatar(name, "lg")}{esc(name)}</h1>
@@ -976,7 +989,7 @@ def _connector_pane(connection: dict[str, Any]) -> str:
     <div class="tile-head"><h2 id="held-{connection_id}">{tr("Contents")}</h2><div class="tile-actions">{add_menu}</div></div>
     {held}
   </section>
-  <div class="ws-side">{sending}{calls}</div>
+  <div class="ws-side">{sending}{masked}{calls}</div>
 </div>"""
 
 
@@ -2807,6 +2820,7 @@ def _call_row(entry: dict[str, Any]) -> str:
     {f'<dl class="args">{listed}</dl>' if listed else f'<p class="muted">{tr("None.")}</p>'}
     {f'<h3>{tr("Error") if tone == "bad" else tr("Refused") if tone == "warn" else tr("Detail")}</h3><pre class="call-text">{esc(entry["detail"])}</pre>' if entry["detail"] else ""}
     {_findings_list(entry.get("findings") or [])}
+    {f'<h3>{tr("Masking")}</h3><p>{num(entry["masked"])}</p>' if entry.get("masked") else ""}
     {_response_slot(entry.get("id", ""))}
   </div>"""
     return f"""<li><details class="call"><summary>{_ico(_tool_icon(entry["tool"]), "", "sm")}

@@ -998,6 +998,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "行事曆已更新。代理從下一次呼叫開始使用新設定。",
  "Passkey removed.": "密碼金鑰已移除。",
  "Language saved.": "語言已儲存。",
+ "Name saved.": "名稱已儲存。",
  "IMAP OK ({count} folder).": {
   "other": "IMAP 正常（{count} 個資料夾）。"
  },
@@ -1407,5 +1408,10 @@
  "Block": "封鎖",
  "DLP": "DLP",
  "Ignore": "忽略",
- "Name saved.": "名稱已儲存。"
+ "Sign-in link": "登入連結",
+ "Masking": "遮蔽",
+ "One-time codes, sign-in links, card numbers, IBAN": "一次性驗證碼、登入連結、卡號、IBAN",
+ "Deactivate": "停用",
+ "Masking on.": "已啟用遮蔽。",
+ "Masking off.": "已停用遮蔽。"
 }

@@ -998,6 +998,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "Đã cập nhật lịch. Tác nhân dùng cài đặt mới từ lệnh gọi tiếp theo.",
  "Passkey removed.": "Đã gỡ khóa truy cập.",
  "Language saved.": "Đã lưu ngôn ngữ.",
+ "Name saved.": "Đã lưu tên.",
  "IMAP OK ({count} folder).": {
   "other": "IMAP OK ({count} thư mục)."
  },
@@ -1407,5 +1408,10 @@
  "Block": "Chặn",
  "DLP": "DLP",
  "Ignore": "Bỏ qua",
- "Name saved.": "Đã lưu tên."
+ "Sign-in link": "Liên kết đăng nhập",
+ "Masking": "Che dữ liệu",
+ "One-time codes, sign-in links, card numbers, IBAN": "Mã dùng một lần, liên kết đăng nhập, số thẻ, IBAN",
+ "Deactivate": "Tắt",
+ "Masking on.": "Đã bật che dữ liệu.",
+ "Masking off.": "Đã tắt che dữ liệu."
 }

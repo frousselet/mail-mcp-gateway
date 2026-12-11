@@ -998,6 +998,7 @@
  "Calendar updated. The agent uses the new settings from its next call.": "カレンダーを更新しました。エージェントは次の呼び出しから新しい設定を使います。",
  "Passkey removed.": "パスキーを削除しました。",
  "Language saved.": "言語を保存しました。",
+ "Name saved.": "名前を保存しました。",
  "IMAP OK ({count} folder).": {
   "other": "IMAP OK（{count} 個のフォルダ）。"
  },
@@ -1407,5 +1408,10 @@
  "Block": "ブロック",
  "DLP": "DLP",
  "Ignore": "無視",
- "Name saved.": "名前を保存しました。"
+ "Sign-in link": "サインインリンク",
+ "Masking": "マスキング",
+ "One-time codes, sign-in links, card numbers, IBAN": "ワンタイムコード、サインインリンク、カード番号、IBAN",
+ "Deactivate": "無効にする",
+ "Masking on.": "マスキングを有効にしました。",
+ "Masking off.": "マスキングを無効にしました。"
 }
