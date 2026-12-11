@@ -2630,7 +2630,7 @@ def _call_row(entry: dict[str, Any]) -> str:
   <div class="row-main"><span class="row-title"><code>{esc(entry["tool"])}</code></span>{sub}</div>
   <div class="row-end call-end"><span class="mini call-account" title="{tr('Account')}">{icon("at-sign")}{esc(entry["account"] or "-")}</span>
   <span class="mini call-connector" title="{tr('Connector')}">{icon("plug")}{who}</span>
-  <span class="mini" title="{tr('Took')}">{icon("timer")}{num(entry["duration_ms"])} ms</span>
+  <span class="mini call-took" title="{tr('Took')}">{icon("timer")}{num(entry["duration_ms"])} ms</span>
   <span class="call-when" data-ts="{esc(entry["ts"])}">{esc(entry["when"])}</span>{_outcome_dot(status)}</div>
   </summary>{detail}</details></li>"""
 
@@ -2687,7 +2687,6 @@ def response_page(email: str, response: Any) -> str:
 
 
 LIVE_OUTCOMES = [
-    ("", N_("Any outcome")),
     ("ok", N_("Succeeded")),
     ("error", N_("Failed")),
     ("denied", N_("Refused")),
@@ -2716,10 +2715,12 @@ def call_rows(entries: list[dict[str, Any]]) -> str:
     return "".join(_call_row(entry) for entry in entries)
 
 
-def _call_drawer() -> str:
-    """The side panel a call opens in (the script fills it)."""
+def _call_drawer(*, docked: bool = False) -> str:
+    """The side panel a call opens in (the script fills it). ``docked``: a
+    column of the page on a wide screen, beside the list."""
     return (
-        '<dialog id="call-panel" class="drawer" aria-labelledby="call-panel-title">'
+        f'<dialog id="call-panel" class="drawer{" docked" if docked else ""}" '
+        'aria-labelledby="call-panel-title">'
         f'<div class="drawer-head"><h2 id="call-panel-title">{tr("Call")}</h2>'
         f'<button type="button" class="icon-btn" data-close title="{tr("Close")}">{icon("x")}'
         f'<span class="sr-only">{tr("Close")}</span></button></div>'
@@ -2755,6 +2756,43 @@ def object_calls_page(
                 current="connectors")
 
 
+FACET_KEYS = ("connection_id", "account", "tool", "status")
+FACET_SHOWN = 8  # values of a filter shown before "Show all"
+
+
+def _facet(
+    name: str, legend: str, choices: list[tuple[str, str]], filters: dict[str, Any],
+    counts: dict[str, dict[str, int]] | None, *, ranked: bool = True,
+) -> str:
+    """One filter of the activity page: a box per value, with the number of
+    calls it would show (the other filters applied), the biggest first."""
+    picked = set(filters.get(name) or [])
+    counted = (counts or {}).get(name, {})
+    if ranked:
+        choices = sorted(choices, key=lambda pair: (-counted.get(pair[0], 0), pair[1].casefold()))
+    if not choices:
+        return ""
+
+    def item(value: str, label: str) -> str:
+        count = counted.get(value, 0)
+        return (
+            f'<label class="facet-item{"" if count or value in picked else " is-zero"}">'
+            f'<input type="checkbox" name="{name}" value="{esc(value)}"'
+            f'{" checked" if value in picked else ""}>'
+            f'<span class="facet-name" title="{esc(label)}">{esc(label)}</span>'
+            f'<span class="facet-count">{num(count)}</span></label>'
+        )
+
+    shown, rest = choices[:FACET_SHOWN], choices[FACET_SHOWN:]
+    more = ""
+    if rest:
+        opened = " open" if picked & {value for value, _ in rest} else ""
+        more = (f'<details class="facet-more"{opened}><summary>{tr("Show all")}</summary>'
+                + "".join(item(value, label) for value, label in rest) + "</details>")
+    return (f'<fieldset class="facet"><legend>{esc(legend)}</legend>'
+            + "".join(item(value, label) for value, label in shown) + more + "</fieldset>")
+
+
 def live_log_page(
     email: str,
     entries: list[dict[str, Any]],
@@ -2762,7 +2800,8 @@ def live_log_page(
     connections: list[tuple[str, str]],
     tools: list[str],
     accounts: list[str],
-    filters: dict[str, str],
+    counts: dict[str, dict[str, int]] | None = None,
+    filters: dict[str, Any],
     limit: int,
     cursor: str,
     more: bool,
@@ -2772,27 +2811,25 @@ def live_log_page(
     """Every call as it happens, newest first. The page asks the gateway for
     the new ones by itself (:func:`web.logs_feed`); the filters apply at once.
     Without scripting it is a list with a form."""
-    def options(pairs: list[tuple[str, str]], key: str) -> str:
-        return _option_list(pairs, filters.get(key, ""))
-
     outcomes = [(value, tr(label)) for value, label in LIVE_OUTCOMES]
-
-    filtered = any(filters.values())
-    form = f"""<form method="get" action="/logs" class="filter-bar live-filters" id="live-filters"
+    filtered = bool(filters.get("q")) or any(filters.get(key) for key in FACET_KEYS)
+    picked = sum(len(filters.get(key) or []) for key in FACET_KEYS)
+    facets = "".join([
+        _facet("connection_id", tr("Connector"), connections, filters, counts),
+        _facet("tool", tr("Tool"), [(t, t) for t in tools], filters, counts),
+        _facet("account", tr("Account"), [(a, a) for a in accounts], filters, counts),
+        _facet("status", tr("Outcome"), outcomes, filters, counts, ranked=False),
+    ])
+    form = f"""<form method="get" action="/logs" class="tile act-filters live-filters" id="live-filters"
   aria-label="{tr('Filter the calls')}">
   <label class="search" for="f_q">{icon("search")}<span class="sr-only">{tr('Search')}</span><input
     id="f_q" type="search" name="q" value="{esc(filters.get("q", ""))}" placeholder="{tr('Search')}"
     autocomplete="off"></label>
-  <label class="sr-only" for="f_connection">{tr('Connector')}</label><select id="f_connection" name="connection_id">
-    {options([("", tr("All connectors")), *connections], "connection_id")}</select>
-  <label class="sr-only" for="f_account">{tr('Account')}</label><select id="f_account" name="account">
-    {options([("", tr("All accounts"))] + [(a, a) for a in accounts], "account")}</select>
-  <label class="sr-only" for="f_tool">{tr('Tool')}</label><select id="f_tool" name="tool">
-    {options([("", tr("All tools"))] + [(t, t) for t in tools], "tool")}</select>
-  <label class="sr-only" for="f_status">{tr('Outcome')}</label><select id="f_status" name="status">
-    {options(outcomes, "status")}</select>
-  <button type="submit" class="small apply">{icon("filter")}{tr("Apply")}</button>
-  <a class="btn small secondary quiet{"" if filtered else " is-hidden"}" href="/logs" id="live-reset">{icon("x")}{tr("Reset")}</a>
+  <details class="act-facets" open><summary>{icon("filter")}{tr("Filters")}<span class="facet-picked"{"" if picked else " hidden"}>{picked}</span></summary>
+  {facets}
+  </details>
+  <div class="act-foot"><button type="submit" class="small apply">{icon("filter")}{tr("Apply")}</button>
+  <a class="btn small secondary quiet{"" if filtered else " is-hidden"}" href="/logs" id="live-reset">{icon("x")}{tr("Reset")}</a></div>
 </form>"""
     if recorded:
         empty_text = tr("No call matches these filters.") if filtered else tr("No call yet.")
@@ -2802,12 +2839,13 @@ def live_log_page(
         f'<div class="empty" id="live-empty"{" hidden" if entries else ""}>'
         f'{_ico("filter" if filtered else "radio")}<span>{esc(empty_text)}</span></div>'
     )
-    query = "&amp;".join(
-        f"{key}={esc(value)}" for key, value in filters.items() if value
-    )
+    query = esc(urlencode([("limit", limit + 100), *(
+        (key, value) for key, values in filters.items() if values
+        for value in ([values] if isinstance(values, str) else values)
+    )]))
     older = (
-        f'<a class="btn secondary small" id="live-more" href="/logs?limit={limit + 100}'
-        f'{"&amp;" + query if query else ""}"{"" if more else " hidden"}>'
+        f'<a class="btn secondary small" id="live-more" href="/logs?{query}"'
+        f'{"" if more else " hidden"}>'
         f'{icon("chevrons-down")}{tr("Older calls")}</a>'
     )
     toggle = (
@@ -2818,19 +2856,20 @@ def live_log_page(
     privacy = _tip(tr("The log keeps each call and the first {count} characters of its "
                       "response, encrypted. It never keeps attachments or passwords.",
                       count=num(RESPONSE_CHARS)))
-    drawer = _call_drawer()
     body = f"""
 {_activity_head("live", trn("{count} call in 24 hours", "{count} calls in 24 hours", last_24h))}
-<section class="tile live-tile" aria-labelledby="live-title">
-  <div class="tile-head">{_ico("list", "", "sm")}<h2 id="live-title">{tr('Calls')}</h2>
+<div class="act">
+{form}
+<section class="tile live-tile act-list" aria-labelledby="live-title">
+  <div class="tile-head"><h2 id="live-title">{tr('Calls')}</h2>
     <div class="tile-actions">{toggle}{privacy}</div></div>
-  {form}
   <ul class="rows calls" id="live-list" data-cursor="{esc(cursor)}" data-limit="{limit}"
     aria-live="polite" aria-relevant="additions">{call_rows(entries)}</ul>
   {empty}
   <div class="live-foot">{older}</div>
 </section>
-{drawer}
+{_call_drawer(docked=True)}
+</div>
 """
     return page(body, title=tr("Activity"), wide=True, email=email, current="logs")
 

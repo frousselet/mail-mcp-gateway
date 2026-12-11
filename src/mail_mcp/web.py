@@ -3199,7 +3199,6 @@ def _entry_view(entry) -> dict[str, Any]:
     }
 
 
-_FILTERS = ("q", "connection_id", "account", "tool", "status")
 LIVE_WAIT = 25.0  # seconds a request for new calls waits before answering "none"
 LIVE_STEP = 0.5
 # Set when the gateway is asked to stop: long requests answer at once, so the
@@ -3208,8 +3207,17 @@ LIVE_STEP = 0.5
 STOPPING = threading.Event()
 
 
-def _log_filters(params) -> dict[str, str]:
-    return {key: params.get(key, "").strip()[:200] for key in _FILTERS}
+FILTER_VALUES = 200  # values of one filter read from an address, at most
+
+
+def _log_filters(params) -> dict[str, Any]:
+    """The words searched (``q``), and the values picked for each filter
+    (a list each: a call matching any of them is shown)."""
+    filters: dict[str, Any] = {"q": params.get("q", "").strip()[:200]}
+    for key in activity.FACETS:
+        picked = [value.strip()[:200] for value in params.getlist(key)[:FILTER_VALUES]]
+        filters[key] = list(dict.fromkeys(value for value in picked if value))
+    return filters
 
 
 def _log_limit(params, default: int = 100) -> int:
@@ -3219,16 +3227,16 @@ def _log_limit(params, default: int = 100) -> int:
         return default
 
 
-def _filtered(entries, filters: dict[str, str], *, limit: int | None, before=None):
+def _filtered(entries, filters: dict[str, Any], *, limit: int | None, before=None):
     return activity.select(
-        entries,
-        connection_id=filters["connection_id"] or None,
-        account=filters["account"] or None,
-        tool=filters["tool"] or None,
-        status=filters["status"] or None,
-        words=filters["q"] or None,
-        before=before,
-        limit=limit,
+        entries, **{key: filters[key] for key in activity.FACETS},
+        words=filters["q"] or None, before=before, limit=limit,
+    )
+
+
+def _facets(entries, filters: dict[str, Any]) -> dict[str, dict[str, int]]:
+    return activity.facets(
+        entries, **{key: filters[key] for key in activity.FACETS}, words=filters["q"] or None
     )
 
 
@@ -3263,6 +3271,7 @@ async def logs(request: Request) -> Response:
             connections=_connection_choices(uid),
             tools=stats["tools"],
             accounts=stats["accounts"],
+            counts=_facets(everything, filters),
             filters=filters,
             limit=limit,
             cursor=cursor,
@@ -3326,6 +3335,7 @@ async def logs_feed(request: Request) -> Response:
             "cursor": now_cursor,
             "more": len(shown) > limit,
             "count": min(len(shown), limit),
+            "counts": _facets(everything, filters),
         },
         headers=headers,
     )

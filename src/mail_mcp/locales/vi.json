@@ -233,7 +233,6 @@
  "The account the calendars belong to.": "Tài khoản sở hữu các lịch.",
  "The account the address books belong to.": "Tài khoản sở hữu các sổ địa chỉ.",
  "The dates below": "Các ngày bên dưới",
- "Any outcome": "Mọi kết quả",
  "Failed": "Lỗi",
  "Refused": "Bị từ chối",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "Chưa ghi nhận gì. Mọi lệnh gọi của tác nhân đều hiện ở đây, theo thời gian thực.",
@@ -398,6 +397,7 @@
  "Call": "Lệnh gọi",
  "Close": "Đóng",
  "Calls": "Lệnh gọi",
+ "Show all": "Hiện tất cả",
  "Sections": "Mục",
  "Contents": "Nội dung",
  "None of its mailboxes sends, whatever its own setting.": "Không hộp thư nào của nó gửi thư, bất kể cài đặt riêng của từng hộp.",
@@ -867,7 +867,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "Bộ lọc lưu trên máy chủ thư. Tác nhân có thể sắp xếp, chuyển thư mục và gắn cờ thư đến; không thể viết quy tắc chuyển tiếp, trả lời, trả lại hay xóa thư. Với Chỉ đọc, tác nhân chỉ đọc chúng. iCloud và Gmail không hỗ trợ.",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "Tác nhân tìm người và đọc danh thiếp của họ bằng search_contacts và get_contact. Không thể thêm, thay đổi hay xóa liên hệ.",
  "None.": "Không có.",
- "All connectors": "Tất cả trình kết nối",
  "Calls per hour": "Lệnh gọi mỗi giờ",
  "Calls per week": "Lệnh gọi mỗi tuần",
  "in {done} of {count} mailbox": {
@@ -920,8 +919,6 @@
  "No theme stands out in the subjects of your mail.": "Không có chủ đề nào nổi bật trong tiêu đề thư của bạn.",
  "Home": "Trang chủ",
  "Error": "Lỗi",
- "All accounts": "Tất cả tài khoản",
- "All tools": "Tất cả công cụ",
  "{count} tool": {
   "other": "{count} công cụ"
  },

@@ -233,7 +233,6 @@
  "The account the calendars belong to.": "行事曆所屬的帳號。",
  "The account the address books belong to.": "通訊錄所屬的帳號。",
  "The dates below": "下面的日期",
- "Any outcome": "任何結果",
  "Failed": "失敗",
  "Refused": "被拒絕",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "尚無記錄。代理的每次呼叫都會實時顯示在這裡。",
@@ -398,6 +397,7 @@
  "Call": "呼叫",
  "Close": "關閉",
  "Calls": "呼叫",
+ "Show all": "顯示全部",
  "Sections": "區段",
  "Contents": "內容",
  "None of its mailboxes sends, whatever its own setting.": "無論各信箱本身如何設定，它的信箱都不會寄出郵件。",
@@ -867,7 +867,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "儲存在郵件伺服器上的過濾器。代理可以分揀、歸類和標記到達的郵件；但不能編寫轉發、回覆、退回或刪除郵件的規則。「唯讀」時，代理只能讀取它們。iCloud 和 Gmail 不提供此功能。",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "代理透過 search_contacts 和 get_contact 查詢聯絡人並讀取名片。它不能新增、更改或刪除聯絡人。",
  "None.": "無。",
- "All connectors": "所有連接器",
  "Calls per hour": "每小時呼叫",
  "Calls per week": "每週呼叫",
  "in {done} of {count} mailbox": {
@@ -920,8 +919,6 @@
  "No theme stands out in the subjects of your mail.": "你的郵件主題中沒有突出的話題。",
  "Home": "首頁",
  "Error": "錯誤",
- "All accounts": "所有帳號",
- "All tools": "所有工具",
  "{count} tool": {
   "other": "{count} 個工具"
  },

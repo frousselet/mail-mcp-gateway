@@ -601,39 +601,92 @@ def _folded(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
+Wanted = str | Iterable[str] | None
+"""One value, or any of several (an empty set of them: no filter)."""
+
+FACETS = ("connection_id", "account", "tool", "status")
+"""What the calls can be filtered and counted by, besides words."""
+
+
+def _wanted(value: Wanted) -> frozenset[str]:
+    if value is None:
+        return frozenset()
+    if isinstance(value, str):
+        return frozenset({value}) if value else frozenset()
+    return frozenset(item for item in value if item)
+
+
+def _facet_values(entry: ActivityEntry) -> dict[str, str]:
+    status = entry.status if entry.status in ("ok", "error", "denied") else "error"
+    return {"connection_id": entry.connection_id, "account": entry.account,
+            "tool": entry.tool, "status": status}
+
+
 def select(
     entries: list[ActivityEntry],
     *,
-    connection_id: str | None = None,
-    account: str | None = None,
-    tool: str | None = None,
-    status: str | None = None,
+    connection_id: Wanted = None,
+    account: Wanted = None,
+    tool: Wanted = None,
+    status: Wanted = None,
     words: str | None = None,
     before: float | None = None,
     limit: int | None = 200,
 ) -> list[ActivityEntry]:
     """Filter entries already read (most recent first), like ``read`` does.
 
-    ``words``: see :func:`mentions`; ``before``: only calls made earlier.
+    Each of ``connection_id``, ``account``, ``tool`` and ``status`` takes one
+    value or several (a call matching any of them); ``words``: see
+    :func:`mentions`; ``before``: only calls made earlier.
     """
+    wanted = {"connection_id": _wanted(connection_id), "account": _wanted(account),
+              "tool": _wanted(tool), "status": _wanted(status)}
+    wanted = {key: values for key, values in wanted.items() if values}
     out: list[ActivityEntry] = []
     for entry in entries:
-        if connection_id and entry.connection_id != connection_id:
-            continue
-        if account and entry.account != account:
-            continue
-        if tool and entry.tool != tool:
-            continue
-        if status and entry.status != status:
-            continue
         if before is not None and entry.ts >= before:
             continue
+        if wanted:
+            values = _facet_values(entry)
+            if any(values[key] not in keep for key, keep in wanted.items()):
+                continue
         if words and not mentions(entry, words):
             continue
         out.append(entry)
         if limit is not None and len(out) >= max(1, limit):
             break
     return out
+
+
+def facets(
+    entries: list[ActivityEntry],
+    *,
+    connection_id: Wanted = None,
+    account: Wanted = None,
+    tool: Wanted = None,
+    status: Wanted = None,
+    words: str | None = None,
+) -> dict[str, dict[str, int]]:
+    """How many calls each value of each filter would show, the other
+    filters applied: ``{"tool": {"get_message": 12, ...}, ...}``.
+
+    A filter does not narrow its own counts, so its other values stay
+    countable while one is picked.
+    """
+    wanted = {"connection_id": _wanted(connection_id), "account": _wanted(account),
+              "tool": _wanted(tool), "status": _wanted(status)}
+    counts: dict[str, dict[str, int]] = {key: {} for key in FACETS}
+    for entry in entries:
+        values = _facet_values(entry)
+        missed = [key for key, keep in wanted.items() if keep and values[key] not in keep]
+        if len(missed) > 1:
+            continue
+        if words and not mentions(entry, words):
+            continue
+        for key in FACETS:
+            if not missed or missed == [key]:
+                counts[key][values[key]] = counts[key].get(values[key], 0) + 1
+    return counts
 
 
 def _default_path() -> str:

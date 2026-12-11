@@ -233,7 +233,6 @@
  "The account the calendars belong to.": "カレンダーが属するアカウント。",
  "The account the address books belong to.": "アドレス帳が属するアカウント。",
  "The dates below": "以下の日付",
- "Any outcome": "すべての結果",
  "Failed": "失敗",
  "Refused": "拒否",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "まだ記録はありません。エージェントの呼び出しはすべてここにリアルタイムで表示されます。",
@@ -398,6 +397,7 @@
  "Call": "呼び出し",
  "Close": "閉じる",
  "Calls": "呼び出し",
+ "Show all": "すべて表示",
  "Sections": "セクション",
  "Contents": "内容",
  "None of its mailboxes sends, whatever its own setting.": "各メールボックスの設定にかかわらず、どのメールボックスからも送信しません。",
@@ -867,7 +867,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "メールサーバーに保存されるフィルタ。エージェントは届いたメールの振り分け、整理、フラグ付けができますが、転送、返信、差し戻し、削除を行うルールは書けません。読み取り専用では読むだけです。iCloud と Gmail は対応していません。",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "エージェントは search_contacts と get_contact で人を探し、連絡先カードを読みます。連絡先の追加、変更、削除はできません。",
  "None.": "なし。",
- "All connectors": "すべてのコネクタ",
  "Calls per hour": "1 時間ごとの呼び出し",
  "Calls per week": "週ごとの呼び出し",
  "in {done} of {count} mailbox": {
@@ -920,8 +919,6 @@
  "No theme stands out in the subjects of your mail.": "メールの件名に目立つテーマはありません。",
  "Home": "ホーム",
  "Error": "エラー",
- "All accounts": "すべてのアカウント",
- "All tools": "すべてのツール",
  "{count} tool": {
   "other": "{count} 個のツール"
  },

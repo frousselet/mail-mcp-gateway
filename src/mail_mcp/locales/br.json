@@ -275,7 +275,6 @@
  "The account the calendars belong to.": "Ar gont ma'z eus an deiziadurioù dezhi.",
  "The account the address books belong to.": "Ar gont ma'z eus ar c'harnedoù chomlec'hioù dezhi.",
  "The dates below": "An deiziadoù dindan",
- "Any outcome": "Disoc'h ebet ispisial",
  "Failed": "C'hwitet",
  "Refused": "Nac'het",
  "Nothing recorded yet. Every call an agent makes shows up here, live.": "Netra enrollet c'hoazh. Pep galv graet gant un ajant a zeu war wel amañ, war-eeun.",
@@ -452,6 +451,7 @@
  "Call": "Galv",
  "Close": "Serriñ",
  "Calls": "Galvoù",
+ "Show all": "Diskouez pep tra",
  "Sections": "Rannoù",
  "Contents": "Danvez",
  "None of its mailboxes sends, whatever its own setting.": "Boestl ebet anezhañ ne gas, petra bennak e arventenn.",
@@ -991,7 +991,6 @@
  "Filters kept on the mail server. The agent can sort, file and flag arriving mail; it cannot write rules that forward, answer, bounce or delete mail. With Read only, it only reads them. iCloud and Gmail do not offer this.": "Siloù miret war ar servijer postel. An ajant a c'hall renkañ, rummañ ha merkañ ar postel a zegouezh; ne c'hall ket skrivañ reolennoù a dreuzkasfe, a respontfe, a zistrofe pe a zilamfe postel. Gant Lenn hepken, ne ra nemet o lenn. iCloud ha Gmail ne ginnigont ket an dra-se.",
  "The agent finds people and reads their cards with search_contacts and get_contact. It cannot add, change or delete a contact.": "An ajant a gav tud hag a lenn o c'hartennoù gant search_contacts ha get_contact. Ne c'hall ket ouzhpennañ, kemmañ pe dilemel un darempred.",
  "None.": "Hini ebet.",
- "All connectors": "An holl gevreerioù",
  "Calls per hour": "Galvoù dre eurvezh",
  "Calls per week": "Galvoù dre sizhun",
  "in {done} of {count} mailbox": {
@@ -1053,8 +1052,6 @@
  "No theme stands out in the subjects of your mail.": "Danvez ebet ne sav a-us e sujedoù ho postel.",
  "Home": "Degemer",
  "Error": "Fazi",
- "All accounts": "An holl gontoù",
- "All tools": "An holl ostilhoù",
  "{count} tool": {
   "one": "{count} ostilh",
   "two": "{count} ostilh",

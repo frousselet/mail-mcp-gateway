@@ -1599,13 +1599,13 @@ dialog.drawer::backdrop { background: rgb(15 17 19 / .4); }
 /* List and detail on a wide screen: the panel stands beside the list, which
    makes room for it, and the call shown is marked in the list. */
 @media (min-width: 100rem) {
-  dialog.drawer:not(:modal) {
+  dialog.drawer:not(.docked):not(:modal) {
     z-index: 30; inset-block: var(--s6); height: auto; inset-inline-end: var(--s7);
     width: 32rem; border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow);
     display: flex; flex-direction: column;
   }
-  dialog.drawer:not(:modal) .drawer-body { flex: 1; }
-  .inside:has(dialog.drawer[open]:not(:modal)) .live-tile { margin-inline-end: calc(32rem + var(--s5)); }
+  dialog.drawer:not(.docked):not(:modal) .drawer-body { flex: 1; }
+  .inside:has(dialog.drawer:not(.docked)[open]:not(:modal)) .live-tile { margin-inline-end: calc(32rem + var(--s5)); }
   .calls > li.is-current { background: var(--accent-soft); border-radius: var(--r-ctl); box-shadow: 0 0 0 var(--s2) var(--accent-soft); }
 }
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
@@ -1769,6 +1769,82 @@ button.big { min-height: 3rem; padding: .6rem 1.4rem; font-size: var(--t-md); }
 #live-list[aria-busy="true"] { opacity: .5; transition: opacity .2s; }
 @media (prefers-reduced-motion: reduce) {
   .live-dot, .calls > li.fresh { animation: none; }
+}
+
+/* ------------------------------------------------------- activity: filters, list, call
+   Three panes on a wide screen: the filters, the calls, the call open. */
+.act { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.act > .tile { margin: 0; }
+.act-filters { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4); }
+.act-filters .search { display: flex; flex: none; width: 100%; }
+.act-facets, .facet-more, .facet {
+  margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+}
+.act-facets[open], .facet-more[open] { padding: 0; }
+.act-facets > summary::before, .facet-more > summary::before { display: none; }
+.act-facets > summary {
+  display: flex; align-items: center; gap: var(--s2); padding: var(--s1) 0; list-style: none; cursor: pointer;
+  font-size: var(--t-sm); font-weight: 700; color: var(--ink-2);
+}
+.act-facets > summary::-webkit-details-marker { display: none; }
+.act-facets > summary::after {
+  content: ""; margin-inline-start: auto; width: .5rem; height: .5rem; border-right: 2px solid var(--ink-3);
+  border-bottom: 2px solid var(--ink-3); transform: rotate(45deg); transition: transform .15s;
+}
+.act-facets[open] > summary::after { transform: rotate(-135deg); }
+.act-facets > summary .i { width: 1rem; height: 1rem; }
+.facet-picked {
+  min-width: 1.35rem; padding: 0 .4rem; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
+  font-size: var(--t-xs); line-height: 1.35rem; text-align: center;
+}
+.act-facets > .facet { min-width: 0; margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.act-facets > summary + .facet { margin-top: var(--s2); padding-top: 0; border-top: 0; }
+.facet legend { margin: 0 0 var(--s1); font-size: var(--t-sm); font-weight: 700; color: var(--ink-2); }
+.facet > :nth-child(2) { margin-top: 0; }
+.facet-item {
+  display: flex; align-items: center; gap: var(--s2); min-height: 2.25rem; margin: 0 calc(-1 * var(--s2));
+  padding: 0 var(--s2); border-radius: var(--r-ctl); cursor: pointer; font-size: var(--t-sm); font-weight: 500;
+}
+.facet-item:hover { background: var(--surface-2); }
+.facet-item input { flex: none; width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
+.facet-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facet-count { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.facet-item.is-zero { color: var(--ink-3); }
+.facet-more > summary {
+  display: inline-flex; min-height: 2.25rem; padding: 0; align-items: center; list-style: none; cursor: pointer;
+  color: var(--accent); font-size: var(--t-sm); font-weight: 650;
+}
+.facet-more > summary::-webkit-details-marker { display: none; }
+.facet-more[open] > summary { display: none; }
+.act-foot { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.live-filters.auto .act-foot:not(:has(> a:not(.is-hidden))) { display: none; }
+.act-list .tile-head { margin-bottom: var(--s2); }
+.act-list .call-connector, .act-list .call-took { display: none !important; }
+@media (min-width: 64.01rem) {
+  .act-list .call-end { grid-template-columns: minmax(0, 10rem) 3.5rem .55rem; gap: var(--s2); }
+}
+@media (min-width: 100rem) {
+  .act-list .call-end { grid-template-columns: minmax(0, 13rem) 4.5rem .55rem; gap: var(--s3); }
+}
+@media (min-width: 64rem) {
+  .act { grid-template-columns: 14rem minmax(0, 1fr); gap: var(--s5); }
+  .act-filters { position: sticky; top: var(--s6); max-height: calc(100vh - 2 * var(--s6)); overflow-y: auto; }
+  .act-facets > summary { display: none; }
+}
+/* The call open stands in the third column, beside the list, which stays in use. */
+@media (min-width: 75rem) {
+  .act:has(> dialog.docked[open]:not(:modal)) { grid-template-columns: 14rem minmax(0, 1fr) 22rem; }
+  .act > dialog.docked:not(:modal) {
+    position: sticky; top: var(--s6); inset: auto; z-index: auto; grid-column: 3; grid-row: 1;
+    display: flex; flex-direction: column; width: auto; height: auto; max-height: calc(100vh - 2 * var(--s6));
+    margin: 0; border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow); animation: none;
+  }
+  .act > dialog.docked:not(:modal) .drawer-body { flex: 1; }
+  .act .calls > li.is-current { background: var(--accent-soft); border-radius: var(--r-ctl); box-shadow: 0 0 0 var(--s2) var(--accent-soft); }
+}
+@media (min-width: 100rem) {
+  .act:has(> dialog.docked[open]:not(:modal)) { grid-template-columns: 17rem minmax(0, 1fr) 32rem; }
+  .act { grid-template-columns: 17rem minmax(0, 1fr); }
 }
 
 /* ------------------------------------------------------- servers that do not answer */
@@ -2506,6 +2582,26 @@ function liveLog() {
   let controller = null;
   form.classList.add('auto');
   toggle.hidden = false;
+  const facets = form.querySelector('.act-facets');
+  const picked = form.querySelector('.facet-picked');
+  // On a small screen the filters fold under one line, above the calls.
+  if (facets && !window.matchMedia('(min-width: 64rem)').matches) facets.open = false;
+  function counted(counts) {
+    if (counts) {
+      for (const box of form.querySelectorAll('input[type="checkbox"]')) {
+        const count = (counts[box.name] || {})[box.value] || 0;
+        const label = box.closest('.facet-item');
+        const cell = label && label.querySelector('.facet-count');
+        if (cell) cell.textContent = count.toLocaleString(PAGE_LANG);
+        if (label) label.classList.toggle('is-zero', !count && !box.checked);
+      }
+    }
+    if (picked) {
+      const total = form.querySelectorAll('input[type="checkbox"]:checked').length;
+      picked.textContent = String(total);
+      picked.hidden = !total;
+    }
+  }
 
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   function query(extra) {
@@ -2602,6 +2698,8 @@ function liveLog() {
       localiseTimestamps(list);
       regroup(list);
       showEmpty();
+      counted(data.counts);
+      document.dispatchEvent(new CustomEvent('calls:replaced'));
     } catch (error) {
       state('offline');
     } finally {
@@ -2621,8 +2719,10 @@ function liveLog() {
   form.addEventListener('submit', function (event) { event.preventDefault(); reload(); });
   reset.addEventListener('click', function (event) {
     event.preventDefault();
-    form.reset();
-    for (const field of form.elements) if (field.name) field.value = '';
+    for (const field of form.elements) {
+      if (field.type === 'checkbox') field.checked = false;
+      else if (field.name) field.value = '';
+    }
     reload();
   });
   toggle.addEventListener('click', function () {
@@ -2819,12 +2919,10 @@ function callPanel() {
   const panel = $('call-panel');
   if (!panel || typeof panel.showModal !== 'function') return;
   const body = panel.querySelector('.drawer-body');
-  const wide = window.matchMedia('(min-width: 100rem)');
+  const docked = panel.classList.contains('docked');
+  const wide = window.matchMedia(docked ? '(min-width: 75rem)' : '(min-width: 100rem)');
   let current = null;
-  document.addEventListener('click', function (event) {
-    const summary = event.target.closest('details.call > summary');
-    if (!summary) return;
-    event.preventDefault();
+  function open(summary, chosen) {
     const detail = summary.parentElement.querySelector('.call-detail');
     if (!detail) return;
     body.replaceChildren(detail.cloneNode(true));
@@ -2833,9 +2931,33 @@ function callPanel() {
     if (current) current.classList.add('is-current');
     if (!panel.open) {
       if (wide.matches) panel.show(); else panel.showModal();
+      // Opened by the page, not by a click: the focus stays where it was.
+      if (!chosen && panel.contains(document.activeElement)) document.activeElement.blur();
     }
     const slot = body.querySelector('[data-response]');
     if (slot) showResponse(slot);
+  }
+  // Beside the list, a call is always open: the newest, until another is picked.
+  function openFirst() {
+    if (!docked || !wide.matches) return;
+    const first = document.querySelector('#live-list details.call > summary');
+    if (first) open(first, false);
+    else if (panel.open) panel.close();
+  }
+  document.addEventListener('click', function (event) {
+    const summary = event.target.closest('details.call > summary');
+    if (!summary) return;
+    event.preventDefault();
+    open(summary, true);
+  });
+  document.addEventListener('calls:replaced', function () {
+    if (current && document.contains(current)) return;
+    if (panel.open && !panel.matches(':modal')) panel.close();
+    openFirst();
+  });
+  wide.addEventListener('change', function () {
+    if (panel.open) panel.close();
+    openFirst();
   });
   // The answer of a call, fetched once when the call opens.
   const answers = new Map();
@@ -2871,6 +2993,7 @@ function callPanel() {
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape' && panel.open && !panel.matches(':modal')) panel.close();
   });
+  openFirst();
 }
 
 // --- wiring ----------------------------------------------------------------
