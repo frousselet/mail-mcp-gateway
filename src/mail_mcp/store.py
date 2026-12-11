@@ -28,6 +28,7 @@ import logging
 import os
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,7 @@ from mail_mcp.accounts import AUTH_PASSWORD, AccountSet, MailAccount
 from mail_mcp.calendars import CalendarAccount, CalendarSet
 from mail_mcp.contacts import ContactsAccount, ContactsSet
 from mail_mcp.shares import ShareAccount, ShareSet
+from mail_mcp.toolsets import record_kinds
 
 logger = logging.getLogger("mail-mcp.store")
 
@@ -204,6 +206,8 @@ class ConnectionStore:
         )
         self._lock = asyncio.Lock()
         self._data: dict[str, Any] = {}
+        # Called after each write, the lock still held: it must not write.
+        self.on_saved: Callable[[], None] | None = None
         self._load()
         for key in (
             "connections", "users", "credentials", "codes", "tokens", "refresh",
@@ -266,6 +270,11 @@ class ConnectionStore:
         """
         payload = json.dumps(self._data, indent=2)
         await asyncio.to_thread(self._write, payload)
+        if self.on_saved is not None:
+            try:
+                self.on_saved()
+            except Exception:  # the write is done: a listener must not undo it
+                logger.warning("A listener of the store failed", exc_info=True)
 
     def _migrate(self) -> None:
         """Bring an older store file up to date, once, at start-up."""
@@ -587,6 +596,17 @@ class ConnectionStore:
             if record["client_id"] == client_id:
                 return self._to_connection(record)
         return None
+
+    def connection_kinds(self) -> dict[str, frozenset[str]]:
+        """What each connector holds (mailboxes, filters, calendars, address books).
+
+        Read from the records, without decrypting anything: cheap enough for
+        every write of the store.
+        """
+        return {
+            connection_id: record_kinds(record)
+            for connection_id, record in self._data["connections"].items()
+        }
 
     def list_connections(self, owner_id: str | None = None) -> list[Connection]:
         out = [
@@ -1677,6 +1697,16 @@ class MailboxRegistry:
         )
         self._entries[client_id] = entry
         return entry
+
+    def sets_for_client_id(
+        self, client_id: str
+    ) -> tuple[AccountSet, CalendarSet, ContactsSet, ShareSet] | None:
+        """A connection's mailboxes, calendar accounts, address books and file
+        shares, at once."""
+        entry = self._entry(client_id)
+        if entry is None:
+            return None
+        return entry.accounts, entry.calendars, entry.contacts, entry.shares
 
     def account_set_for_client_id(self, client_id: str) -> AccountSet | None:
         entry = self._entry(client_id)
