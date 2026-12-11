@@ -63,7 +63,7 @@ async def test_an_indexed_mailbox_is_read_in_the_background_and_shown(client, im
 
     await _indexed(box.account_id, 3)
     page = await client.get(f"/connectors/{connection_id}")
-    assert "Full-text index: 3 messages" in page.text
+    assert "Mail indexing: 3 messages" in page.text
     hits, _ = server.INDEX.search("jeudi", [box.account_id])
     assert [hit.uid for hit in hits] == [2]
 
@@ -121,7 +121,7 @@ async def test_unticking_the_box_deletes_the_index(client, imap_server):
         await asyncio.sleep(0.05)
     assert server.INDEX.status(box.account_id) is None
     page = await client.get(f"/connectors/{connection_id}")
-    assert "Full-text index" not in page.text
+    assert "Mail indexing" not in page.text
     await server.STORE.delete_connection(connection_id)
 
 
@@ -146,7 +146,7 @@ async def test_search_by_meaning_is_ticked_computed_and_shown(monkeypatch, clien
         await asyncio.sleep(0.05)
     assert server.INDEX.vector_status(box.account_id) == (3, 3)
     page = await client.get(f"/connectors/{connection_id}")
-    assert "Search by meaning: all 3 messages." in page.text
+    assert "Natural-language search: all 3 messages." in page.text
 
     # The Overview groups the mail by theme in the background, then says why
     # there is none: three messages are not enough.

@@ -181,20 +181,20 @@ def _index_view(account: MailAccount) -> str:
     if not account.index or server.INDEX is None:
         return ""
     if not server.INDEX.available:
-        return tr("Full-text index unavailable: {problem}.", problem=server.INDEX.problem)
+        return tr("Mail indexing unavailable: {problem}.", problem=server.INDEX.problem)
     status = server.INDEX.status(account.account_id)
     if status is None:
-        return tr("Full-text index: waiting for its first round.")
+        return tr("Mail indexing: waiting for its first round.")
     if not account.index_attachments:
-        text = trn("Full-text index: {count} message", "Full-text index: {count} messages",
+        text = trn("Mail indexing: {count} message", "Mail indexing: {count} messages",
                    status["messages"])
     elif account.index_ocr:
-        text = trn("Full-text index with attachments and OCR: {count} message",
-                   "Full-text index with attachments and OCR: {count} messages",
+        text = trn("Mail indexing with attachments and OCR: {count} message",
+                   "Mail indexing with attachments and OCR: {count} messages",
                    status["messages"])
     else:
-        text = trn("Full-text index with attachments: {count} message",
-                   "Full-text index with attachments: {count} messages", status["messages"])
+        text = trn("Mail indexing with attachments: {count} message",
+                   "Mail indexing with attachments: {count} messages", status["messages"])
     if status["backlog"]:
         text += ", " + tr("{count} still to read", count=num(status["backlog"]))
     if status["synced_at"]:
@@ -231,16 +231,16 @@ def _meaning_view(account: MailAccount) -> str:
         return ""
     embedder = server.SEMANTIC.embedder
     if not embedder.available:
-        return " " + tr("Search by meaning stopped: {problem}.",
+        return " " + tr("Natural-language search stopped: {problem}.",
                         problem=embedder.problem or tr("no model"))
     done, total = server.INDEX.vector_status(account.account_id)
     if not total:
         return ""
     if done >= total:
-        return " " + trn("Search by meaning: all {count} message.",
-                         "Search by meaning: all {count} messages.", total)
-    return " " + trn("Search by meaning: {done} of {count} message, newest first.",
-                     "Search by meaning: {done} of {count} messages, newest first.", total,
+        return " " + trn("Natural-language search: all {count} message.",
+                         "Natural-language search: all {count} messages.", total)
+    return " " + trn("Natural-language search: {done} of {count} message, newest first.",
+                     "Natural-language search: {done} of {count} messages, newest first.", total,
                      done=num(done))
 
 
@@ -272,12 +272,12 @@ def _calendar_index_view(calendar: CalendarAccount) -> str:
         embedder = server.SEMANTIC.embedder
         done, total = index.vector_status(calendar.account_id)
         if not embedder.available:
-            text += " " + tr("Search by meaning stopped: {problem}.",
+            text += " " + tr("Natural-language search stopped: {problem}.",
                              problem=embedder.problem or tr("no model"))
         elif total and done >= total:
-            text += " " + tr("Search by meaning: all {count}.", count=num(total))
+            text += " " + tr("Natural-language search: all {count}.", count=num(total))
         elif total:
-            text += " " + tr("Search by meaning: {done} of {count}.", done=num(done),
+            text += " " + tr("Natural-language search: {done} of {count}.", done=num(done),
                              count=num(total))
     return text
 

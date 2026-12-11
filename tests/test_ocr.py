@@ -345,3 +345,41 @@ async def test_an_index_written_before_the_counts_loads_and_counts(tmp_path):
     again = MailIndex(path, [key])
     assert await again.load() == "loaded"
     assert again.file_figures("box")["counted"] == 0
+
+
+async def test_files_read_before_the_counts_are_read_again_and_counted(
+    index, box, imap_server
+):
+    """A message indexed before the index counted its files is read again:
+    its files are counted, and their text indexed by the readers of now."""
+    plain = replace(box, index_ocr=False)
+    uid = imap_server.state.folders["INBOX"].add(
+        _mail([(b"Contrat de Versailles", "text", "plain", "notes.txt")]), set()
+    )
+    await Indexer(index, lambda: [plain]).run_once()
+    before = index.file_figures(plain.account_id)
+    assert before["counted"] == before["readable"] and before["files"] >= 1
+    # As an index of an earlier release: no counts, the file's text missing.
+    index.db.execute("DELETE FROM file_counts")
+    index.db.execute("UPDATE fts SET files = ''")
+    index.db.commit()
+    assert uid in index.uncounted(plain.account_id, "INBOX")
+    assert index.file_figures(plain.account_id)["counted"] == 0
+    assert _found(index, plain, "versailles") == []
+
+    await Indexer(index, lambda: [plain]).run_once()  # the gateway started again
+    assert index.file_figures(plain.account_id) == before
+    assert _found(index, plain, "versailles") == [uid]
+    assert index.uncounted(plain.account_id, "INBOX") == []
+
+
+def test_a_message_gone_from_the_server_is_counted_with_no_file(index):
+    index.begin_account("box", "print")
+    index.set_folder("box", fulltext.FolderInfo("INBOX", "INBOX"), 1)
+    index.add("box", "INBOX", [fulltext.Document(
+        uid=7, date=1.0, subject="s", sender="", recipients="", body="", attachments="",
+        message_id="", size=1)])
+    assert index.uncounted("box", "INBOX") == [7]
+    assert index.set_files("box", "INBOX", [], [7]) == 1  # asked, not sent back
+    assert index.uncounted("box", "INBOX") == []
+    assert index.file_figures("box")["files"] == 0

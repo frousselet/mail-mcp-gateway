@@ -243,8 +243,8 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
             break
         await asyncio.sleep(0.05)
     page = await client.get("/admin", params={"section": "index"})
-    assert "Full-text index" in page.text
-    assert '<strong>3</strong><span>Text</span>' in page.text
+    assert "Mail indexing" in page.text
+    assert '<strong>3 / 3</strong><span>Text</span>' in page.text
     table = page.text.split('class="index-table')[1].split("</table>")[0]
     assert "badge" not in table  # up to date: the normal state needs no badge
     assert account.address in page.text
@@ -257,7 +257,7 @@ async def test_the_index_section_shows_each_indexed_mailbox(client, gateway, acc
     part = await client.get("/admin/indexes")
     assert part.status_code == 200
     assert part.text.startswith('<div id="indexes" class="bento">')
-    assert '<strong>3</strong><span>Text</span>' in part.text
+    assert '<strong>3 / 3</strong><span>Text</span>' in part.text
     assert re.search(r'action="/admin/index/round"><input type="hidden" name="csrf"', part.text)
 
     response = await client.post("/admin/index/round", data={})
@@ -319,16 +319,21 @@ def test_the_index_section_shows_how_far_each_step_has_read():
     assert admin.index_busy(view)
     html = ui.index_sections(view, time.time(), busy=True)
     # How far each mailbox has read, and the one not started yet.
-    assert '<strong>1,700</strong><span>Text</span>' in html
+    # Read out of the whole, beside the share.
+    assert '<strong>1,700 / ' in html and '</strong><span>Text</span>' in html
     assert "Waiting for its first round." in html
     assert ui._badge("Reading", "attn") in html
     # Each mailbox, each step: the text, then the meaning.
     assert 'title="Text: 1,200 of 4,000, 30%"' in html and 'aria-label="Text: 30%"' in html
-    assert 'title="Meaning: 900 of 3,000, 30%"' in html
+    assert 'title="Natural language: 900 of 3,000, 30%"' in html
     assert 'title="Text: all 500"' in html
     assert "Attachments and OCR, 7 folders" in html
+    # The dates of the oldest and newest messages, whole, not their years.
+    dated = _view([_box(detail={"folders": 7, "messages": 1200, "bytes": 0,
+                                "oldest": 1583020800.0, "newest": 1765411200.0})])
+    assert "1 Mar 2020 to 11 Dec 2025" in ui.index_sections(dated, time.time(), busy=False)
     assert "Attachments, 7 folders" in html
-    assert 'aria-label="Meaning: Off"' in html
+    assert 'aria-label="Natural language: Off"' in html
     assert "Waiting for its first round." in html
     # While reading, the sections come again every 10 seconds.
     assert '<div id="indexes" class="bento" data-refresh="/admin/indexes">' in html
@@ -338,15 +343,15 @@ def test_the_index_section_shows_how_far_each_step_has_read():
                        status={"messages": 4000, "backlog": 0, "synced_at": 0, "error": ""})])
     assert not admin.index_busy(done)
     html = ui.index_sections(done, time.time(), busy=False)
-    assert '<strong>4,000</strong><span>Text</span>' in html
+    assert '<strong>4,000 / 4,000</strong><span>Text</span>' in html
     assert ui._badge("Up to date", "good") in html
-    assert "Text: all 4,000" in html and "Meaning: all 3,000" in html
+    assert "Text: all 4,000" in html and "Natural language: all 3,000" in html
     assert "data-refresh" not in html and "Updates by itself" not in html
 
     stopped = _view([_box()], meaning={"enabled": True, "available": False, "problem": "x"})
     html = ui.index_sections(stopped, time.time(), busy=True)
     assert '<div class="fact" title="x">' in html  # why, on hover
-    assert "<strong>Stopped</strong><span>Meaning</span>" in html
+    assert "<strong>Stopped</strong><span>Natural language</span>" in html
     # Never 100% before the end.
     assert "Text: 9,999 of 10,000, 99%" in ui._reading_gauge("Text", (9999, 10000))
 
@@ -366,7 +371,7 @@ def test_the_calendar_index_has_its_own_section():
     view = _view([], calendars=calendars)
     assert admin.index_busy(view)  # a calendar still reading
     html = ui.index_sections(view, time.time(), busy=True)
-    assert '<h2 id="calendar-index">Calendar index</h2>' in html
+    assert '<h2 id="calendar-index">Calendar indexing</h2>' in html
     assert "12 events" in html and "3 tasks" in html and "66%" in html
     assert "work@caldav.test" in html and "Waiting for its first round." in html
     assert ui.index_sections(_view([]), time.time(), busy=False).count("<section") == 1
@@ -433,8 +438,10 @@ def test_the_index_view_reads_each_step_and_each_calendar():
     page = ui._index_section(view, time.time())
     assert "files read, 1 failed" in page and "scans with text" in page
     # The details are in the tooltip of the mailbox's files.
-    assert ("12 read, 1 failed. OCR: 7 with text, 2 without, 1 failed, 5 messages left. "
-            "Counted on 9 of 10 messages: the others were read before the counts began.") in page
+    assert "12 read, 1 failed. OCR: 7 with text, 2 without, 1 failed, 5 messages left." in page
+    # The files of 9 messages of 10 are read: the gauge says how far, the
+    # number of files is beside the mailbox.
+    assert 'aria-label="Files: 90%"' in page and "9 / 10" in page and "12 files</span>" in page
 
     plain = SimpleNamespace(**{**vars(account), "index_attachments": False, "index_ocr": False})
     view = admin.index_view(Index(), None, [(plain, "o@x.test")], semantic)

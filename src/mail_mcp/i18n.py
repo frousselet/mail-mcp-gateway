@@ -329,6 +329,20 @@ def weekdays() -> tuple[str, ...]:
     return _WEEKDAYS[_language()]
 
 
+def day_month_year(day: int, month: int, year: int) -> str:
+    """"3 Mar 2026", in the language of the request."""
+    language = _language()
+    if language in _HAN:
+        return f"{year}年{month}月{day}日"
+    if language == "ko":
+        return f"{year}년 {month}월 {day}일"
+    if language == "vi":
+        return f"{day}/{month}/{year}"
+    if language in ("pt-BR", "pt-PT"):
+        return f"{day_month(day, month)} de {year}"
+    return f"{day_month(day, month)} {year}"
+
+
 def full_date(day: int, month: int, year: int, weekday: int) -> str:
     """"Tue 3 Mar 2026", in the language of the request (``weekday``: 0 is Monday)."""
     language = _language()

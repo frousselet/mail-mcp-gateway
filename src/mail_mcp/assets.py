@@ -1657,10 +1657,12 @@ table.index-table td { vertical-align: middle; }
 .index-what { min-width: 14rem; }
 .index-what .row-title { display: block; font-weight: 700; }
 .index-what .row-sub, .index-what .row-note { display: block; white-space: normal; }
-.index-gauge { width: 6.5rem; }
+.index-gauge { width: 9rem; }
 .index-gauge .gauge { align-items: flex-start; }
 .index-gauge .gauge > span { display: none; }
 .index-gauge .level.sm { width: 4.5rem; }
+/* What was done out of the whole, under its bar. */
+.gauge-count { font-size: var(--t-xs); font-weight: 500; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .index-state { width: 9rem; text-align: end; white-space: nowrap; color: var(--ink-3); font-size: var(--t-sm); }
 .index-state .badge + .row-age { display: block; margin-top: 2px; }
 @media (max-width: 37.49rem) {

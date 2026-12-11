@@ -966,10 +966,13 @@ class MailIndex:
             (doc_id, "\n".join(found.senders), "\n".join(found.links)),
         )
 
-    def waiting(self, account_id: str, raw: str, role: str) -> bool:
+    def waiting(self, account_id: str, raw: str, role: str, files: bool = False) -> bool:
         """Whether messages of a folder already indexed still wait for
-        something a later release keeps (their files, the inbox's domains):
-        such a folder is read again even when its STATUS did not change."""
+        something a later release keeps (their files, their file counts with
+        ``files``, the inbox's domains): such a folder is read again even when
+        its STATUS did not change."""
+        if files and role not in NO_FILES_ROLES and self.uncounted(account_id, raw, limit=1):
+            return True
         if role not in UNCOUNTED_ROLES and self.db.execute(
             "SELECT 1 FROM docs d WHERE d.account_id = ? AND d.folder = ? "
             "AND NOT EXISTS (SELECT 1 FROM attached a WHERE a.doc_id = d.id) LIMIT 1",
@@ -984,6 +987,52 @@ class MailIndex:
                 (account_id, raw),
             ).fetchone()
         )
+
+    def uncounted(self, account_id: str, raw: str, limit: int = -1) -> list[int]:
+        """The UIDs of a folder whose files were read before the index counted
+        them (or never read), newest first."""
+        return [
+            int(uid)
+            for (uid,) in self.db.execute(
+                "SELECT d.uid FROM docs d WHERE d.account_id = ? AND d.folder = ? "
+                "AND NOT EXISTS (SELECT 1 FROM file_counts f WHERE f.doc_id = d.id) "
+                "ORDER BY d.uid DESC LIMIT ?",
+                (account_id, raw, limit),
+            )
+        ]
+
+    def set_files(
+        self, account_id: str, raw: str, documents: list[Document], asked: list[int]
+    ) -> int:
+        """Keep the text and the counts of the files of messages already
+        indexed, read again. A message of ``asked`` the server no longer sent
+        has no file to count: it is kept with none, rather than asked for at
+        every round."""
+        done = 0
+        read = {document.uid: document for document in documents}
+        for uid in asked:
+            row = self.db.execute(
+                "SELECT id FROM docs WHERE account_id = ? AND folder = ? AND uid = ?",
+                (account_id, raw, uid),
+            ).fetchone()
+            if row is None:
+                continue
+            document = read.get(uid)
+            if document is not None:
+                self.db.execute("UPDATE fts SET files = ? WHERE rowid = ?",
+                                (document.files, row[0]))
+            counts = (document.counts if document is not None and document.counts is not None
+                      else extract.FileCounts())
+            self.db.execute(
+                "INSERT OR REPLACE INTO file_counts (doc_id, files, failed, ocr, "
+                "ocr_blank, ocr_failed) VALUES (?, ?, ?, ?, ?, ?)",
+                (row[0], *counts.values()),
+            )
+            done += 1
+        self.db.commit()
+        if done:
+            self.dirty = True
+        return done
 
     def unhosted(self, account_id: str, raw: str) -> list[int]:
         """The UIDs of a folder whose domains are not kept yet, newest first."""
@@ -2030,7 +2079,8 @@ class Indexer:
                     and index.folder_uidvalidity(account.account_id, folder.raw_name) == state[0]
                     and (
                         key in self._checked
-                        or not index.waiting(account.account_id, folder.raw_name, folder.role)
+                        or not index.waiting(account.account_id, folder.raw_name, folder.role,
+                                             files=account.index_attachments)
                     )
                 ):
                     self._checked.add(key)
@@ -2050,7 +2100,13 @@ class Indexer:
                 )
                 budget -= hosted
                 unread += unhosted
-                if not left and not waiting and not unhosted and state is not None:
+                counted, uncounted = (0, 0) if left else await self._count_folder(
+                    client, account, folder, budget
+                )
+                budget -= counted
+                unread += uncounted
+                if (not left and not waiting and not unhosted and not uncounted
+                        and state is not None):
                     index.unchanged[key] = state
                     self._checked.add(key)
         except (ImapError, OSError) as e:
@@ -2158,6 +2214,30 @@ class Indexer:
             for uid in batch:
                 found.setdefault(uid, listbook.Digest())
             self.index.set_hosts(account_id, raw, found)
+        return len(todo), len(waiting) - len(todo)
+
+    async def _count_folder(
+        self, client: ImapClient, account: MailAccount, folder: FolderInfo, budget: int
+    ) -> tuple[int, int]:
+        """Read again the files of the messages indexed before the index
+        counted them: ``(read, still waiting)``. Their text is read again
+        too, by the readers of now, so every file is indexed and counted."""
+        if not account.index_attachments or folder.role in NO_FILES_ROLES:
+            return 0, 0
+        account_id, raw = account.account_id, folder.raw_name
+        waiting = self.index.uncounted(account_id, raw)
+        todo = waiting[: max(0, budget)]
+        ocr = account.index_ocr
+        job = jobs.BOARD.job(jobs.INDEX, account_id)
+        if todo:
+            job.advance(0, total=len(todo), step=folder.name)
+        for start in range(0, len(todo), BATCH):
+            batch = todo[start : start + BATCH]
+            items = await client.fetch_for_index(raw, batch, FETCH_BYTES)
+            await self._fetch_files(client, raw, items, ocr)
+            documents = await asyncio.to_thread(_documents, items, True, self.workers, ocr)
+            self.index.set_files(account_id, raw, documents, batch)
+            job.advance(start + len(batch))
         return len(todo), len(waiting) - len(todo)
 
     async def _fetch_files(

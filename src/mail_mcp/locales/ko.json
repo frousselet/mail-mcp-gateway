@@ -202,7 +202,7 @@
  "Outgoing mail": "보내는 메일",
  "Calendar": "캘린더",
  "Contacts": "연락처",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "메일함 설정에서 “의미 검색”을 켜면 해당 메일의 주제를 볼 수 있습니다.",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "메일함 설정에서 “자연어 검색”을 켜면 해당 메일의 주제를 볼 수 있습니다.",
  "{count} calendar account": {
   "other": "캘린더 계정 {count}개"
  },
@@ -384,6 +384,8 @@
  "Call": "호출",
  "Close": "닫기",
  "Calls": "호출",
+ "Mail indexing": "메일 색인",
+ "Calendar indexing": "캘린더 색인",
  "Received mail": "받은 메일",
  "Custom": "사용자 지정",
  "Duration": "기간",
@@ -542,7 +544,6 @@
  "Stop": "중지",
  "Wait": "대기",
  "{name}: {done} of {total}, {share}": "{name}: {total} 중 {done}, {share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "메시지 {total}개 중 {done}개로 집계했습니다. 나머지는 집계를 시작하기 전에 읽었습니다.",
  "Last round failed: {error}": "마지막 회차 실패: {error}",
  "Up to date": "최신 상태",
  "Unavailable": "사용할 수 없음",
@@ -552,13 +553,11 @@
  "Waiting for its first round.": "첫 회차를 기다리는 중입니다.",
  "Attachments and OCR": "첨부 파일 및 OCR",
  "Text": "텍스트",
- "Meaning": "의미",
+ "Natural language": "자연어",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "색인된 메일함이 없습니다. 메일함 설정에서 켜세요.",
  "The index cannot run: {problem}.": "색인을 실행할 수 없습니다: {problem}.",
- "Full-text index": "전문 색인",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "색인된 캘린더 계정이 없습니다. 캘린더 계정 설정에서 켜세요.",
  "The calendar index cannot run: {problem}.": "캘린더 색인을 실행할 수 없습니다: {problem}.",
- "Calendar index": "캘린더 색인",
  "{used} of {limit}": "{limit} 중 {used}",
  "No mailbox.": "메일함이 없습니다.",
  "Edit": "편집",
@@ -706,7 +705,7 @@
  "scans with text": "개 스캔에서 텍스트 발견",
  "No file": "파일 없음",
  "Not written yet": "아직 쓰지 않음",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "텍스트: 각 메일함 설정에 따라 첨부 파일과 함께 읽은 메시지. 의미: 최신 메시지부터. 파일: 텍스트를 얻은 첨부 파일. 암호화된 파일은 최대 한 시간에 한 번, 그리고 게이트웨이가 멈출 때 저장됩니다.",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "텍스트: 각 메일함 설정에 따라 첨부 파일과 함께 읽은 메시지. 자연어: 최신 메시지부터. 파일: 첨부 파일을 읽은 메시지. 암호화된 파일은 최대 한 시간에 한 번, 그리고 게이트웨이가 멈출 때 저장됩니다.",
  "Messages only": "메시지만",
  "Files": "파일",
  "Update now": "지금 업데이트",
@@ -790,7 +789,7 @@
  "{count} sent": {
   "other": "{count}개 보냄"
  },
- "The search by meaning is still reading your mail.": "의미 검색이 아직 메일을 읽는 중입니다.",
+ "The natural-language search is still reading your mail.": "자연어 검색이 아직 메일을 읽는 중입니다.",
  "{count} mailbox not read yet.": {
   "other": "아직 읽지 않은 메일함 {count}개."
  },
@@ -985,14 +984,14 @@
  "New link created; the previous one no longer works. It is shown only now.": "새 링크가 만들어졌습니다. 이전 링크는 더 이상 작동하지 않습니다. 지금만 표시됩니다.",
  "User updated.": "사용자가 업데이트되었습니다.",
  "Activity log retention saved.": "활동 로그 보관 기간이 저장되었습니다.",
- "Full-text index unavailable: {problem}.": "전문 색인을 사용할 수 없음: {problem}.",
- "Full-text index: waiting for its first round.": "전문 색인: 첫 회차를 기다리는 중.",
- "Full-text index: {count} message": {
-  "other": "전문 색인: 메시지 {count}개"
+ "Mail indexing unavailable: {problem}.": "메일 색인을 사용할 수 없음: {problem}.",
+ "Mail indexing: waiting for its first round.": "메일 색인: 첫 회차를 기다리는 중.",
+ "Mail indexing: {count} message": {
+  "other": "메일 색인: 메시지 {count}개"
  },
  "Attached files: {read} read, {failed} failed": "첨부 파일: {read}개 읽음, {failed}개 실패",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "other": "의미 검색: 메시지 {count}개 중 {done}개, 최신순."
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "other": "자연어 검색: 메시지 {count}개 중 {done}개, 최신순."
  },
  "Index unavailable: {problem}.": "색인을 사용할 수 없음: {problem}.",
  "Index: waiting for its first round.": "색인: 첫 회차를 기다리는 중.",
@@ -1006,19 +1005,19 @@
  "SMTP OK.": "SMTP 정상.",
  "The owner of the gateway is always an administrator.": "게이트웨이 소유자는 항상 관리자입니다.",
  "You cannot remove your own administrator rights.": "자신의 관리자 권한은 제거할 수 없습니다.",
- "Full-text index with attachments and OCR: {count} message": {
-  "other": "첨부 파일과 OCR을 포함한 전문 색인: 메시지 {count}개"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "other": "첨부 파일과 OCR을 포함한 메일 색인: 메시지 {count}개"
  },
- "Full-text index with attachments: {count} message": {
-  "other": "첨부 파일을 포함한 전문 색인: 메시지 {count}개"
+ "Mail indexing with attachments: {count} message": {
+  "other": "첨부 파일을 포함한 메일 색인: 메시지 {count}개"
  },
  "{count} still to read": "{count}개 아직 읽어야 함",
  "updated {age}": "{age} 업데이트됨",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR: 텍스트가 있는 사진과 스캔 {text}개, 없음 {blank}개, 실패 {failed}개",
  "(counted on {done} of {total} messages)": "(메시지 {total}개 중 {done}개로 집계)",
- "Search by meaning stopped: {problem}.": "의미 검색이 중지됨: {problem}.",
- "Search by meaning: all {count} message.": {
-  "other": "의미 검색: 메시지 {count}개 전체."
+ "Natural-language search stopped: {problem}.": "자연어 검색이 중지됨: {problem}.",
+ "Natural-language search: all {count} message.": {
+  "other": "자연어 검색: 메시지 {count}개 전체."
  },
  "read {age}": "{age} 읽음",
  "inbox at once, other folders every {minutes} min": "받은편지함은 즉시, 다른 폴더는 {minutes}분마다",
@@ -1073,7 +1072,7 @@
  "Delete {email} and everything they set up here?": "{email}과(와) 그 사용자가 여기서 설정한 모든 것을 삭제할까요?",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "패스키, {mailboxes}와 {calendars}가 있는 {connectors}, 활동 로그가 삭제됩니다. 그 커넥터를 사용하는 에이전트는 즉시 접근 권한을 잃습니다. 메일과 캘린더 서버에서는 아무것도 건드리지 않습니다. 되돌릴 수 없습니다.",
  "Delete user": "사용자 삭제",
- "Search by meaning: all {count}.": "의미 검색: {count}개 전체.",
+ "Natural-language search: all {count}.": "자연어 검색: {count}개 전체.",
  "verification failed": "확인 실패",
  "Themes saved. The cloud follows in a minute or two.": "주제가 저장되었습니다. 1~2분 안에 워드 클라우드에 반영됩니다.",
  "Give the connector a name.": "커넥터 이름을 입력하세요.",
@@ -1092,7 +1091,7 @@
  "That address book is no longer there.": "그 주소록은 더 이상 없습니다.",
  "That address book is already gone.": "그 주소록은 이미 제거되었습니다.",
  "Connectors are not touched: agents keep their access.": "커넥터는 그대로입니다. 에이전트는 접근 권한을 유지합니다.",
- "Search by meaning: {done} of {count}.": "의미 검색: {count}개 중 {done}개.",
+ "Natural-language search: {done} of {count}.": "자연어 검색: {count}개 중 {done}개.",
  "The mailbox was not saved.": "메일함이 저장되지 않았습니다.",
  "Not saved. {error}": "저장되지 않음. {error}",
  "The calendar was not saved.": "캘린더가 저장되지 않았습니다.",
@@ -1310,8 +1309,7 @@
  "Rule {number}: this Sieve test cannot be read.": "규칙 {number}: 이 Sieve 테스트를 읽을 수 없습니다.",
  "Rule {number}: give one size.": "규칙 {number}: 크기는 하나만 입력하세요.",
  "Background tasks": "백그라운드 작업",
- "Mail index": "메일 색인",
- "Search by meaning": "의미 검색",
+ "Natural-language search": "자연어 검색",
  "Inbox watch": "받은편지함 감시",
  "Mail count": "메일 집계",
  "Calendar count": "캘린더 집계",

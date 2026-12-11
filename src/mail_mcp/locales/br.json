@@ -241,7 +241,7 @@
  "Outgoing mail": "Postel o vont",
  "Calendar": "Deiziadur",
  "Contacts": "Darempredoù",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "Gweredekait “Klask hervez ster” e arventennoù ur voest-lizheroù evit gwelout danvezioù he fostel.",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "Gweredekait “Klask e yezh naturel” e arventennoù ur voest-lizheroù evit gwelout danvezioù he fostel.",
  "{count} calendar account": {
   "one": "{count} c'hont deiziadur",
   "two": "{count} gont deiziadur",
@@ -438,6 +438,8 @@
  "Call": "Galv",
  "Close": "Serriñ",
  "Calls": "Galvoù",
+ "Mail indexing": "Ibiliañ ar posteloù",
+ "Calendar indexing": "Ibiliañ an deiziadurioù",
  "Received mail": "Postel resevet",
  "Custom": "Personelaet",
  "Duration": "Padelezh",
@@ -615,7 +617,6 @@
  "Stop": "Paouez",
  "Wait": "Gortoz",
  "{name}: {done} of {total}, {share}": "{name}: {done} war {total}, {share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "Niveret war {done} kemennadenn diwar {total}: lennet e oa bet ar re all a-raok ma kroge an niveradurioù.",
  "Last round failed: {error}": "C'hwitet eo an tro diwezhañ: {error}",
  "Up to date": "Hizivaet",
  "Unavailable": "Dihegerz",
@@ -625,13 +626,11 @@
  "Waiting for its first round.": "O c'hortoz e dro kentañ.",
  "Attachments and OCR": "Restroù stag hag OCR",
  "Text": "Testenn",
- "Meaning": "Ster",
+ "Natural language": "Yezh naturel",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "Boest-lizheroù ibiliet ebet. Gweredekait an dra-se en arventennoù ur voest-lizheroù.",
  "The index cannot run: {problem}.": "N'hall ket an ibil mont en-dro: {problem}.",
- "Full-text index": "Ibil an destenn a-bezh",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "Kont deiziadur ibiliet ebet. Gweredekait an dra-se en arventennoù ur gont deiziadur.",
  "The calendar index cannot run: {problem}.": "N'hall ket ibil an deiziadurioù mont en-dro: {problem}.",
- "Calendar index": "Ibil an deiziadurioù",
  "{used} of {limit}": "{used} war {limit}",
  "No mailbox.": "Boest-lizheroù ebet.",
  "Edit": "Kemmañ",
@@ -791,7 +790,7 @@
  "scans with text": "skanadur gant testenn",
  "No file": "Restr ebet",
  "Not written yet": "Ket skrivet c'hoazh",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "Testenn: kemennadennoù lennet, gant o restroù stag evel ma c'houlenn pep boest-lizheroù. Hervez ster: ar re nevesañ da gentañ. Restroù: restroù stag o deus roet testenn. Enrollet e vez ar restr enrineget ur wech dre eurvezh d'ar muiañ, ha pa baouez ar gateway.",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "Testenn: kemennadennoù lennet, gant o restroù stag evel ma c'houlenn pep boest-lizheroù. Yezh naturel: ar re nevesañ da gentañ. Restroù: kemennadennoù m'eo bet lennet o restroù stag. Enrollet e vez ar restr enrineget ur wech dre eurvezh d'ar muiañ, ha pa baouez ar gateway.",
  "Messages only": "Kemennadennoù hepken",
  "Files": "Restroù",
  "Update now": "Hizivaat bremañ",
@@ -899,7 +898,7 @@
   "few": "{count} kaset",
   "other": "{count} kaset"
  },
- "The search by meaning is still reading your mail.": "Ar c'hlask hervez ster a zo o lenn ho postel c'hoazh.",
+ "The natural-language search is still reading your mail.": "Ar c'hlask e yezh naturel a zo o lenn ho postel c'hoazh.",
  "{count} mailbox not read yet.": {
   "one": "{count} voest-lizheroù n'eo ket bet lennet c'hoazh.",
   "two": "{count} voest-lizheroù n'int ket bet lennet c'hoazh.",
@@ -1139,20 +1138,20 @@
  "New link created; the previous one no longer works. It is shown only now.": "Krouet eo ul liamm nevez; ne ya ket an hini kent en-dro ken. Diskouezet eo bremañ hepken.",
  "User updated.": "Hizivaet eo an implijer.",
  "Activity log retention saved.": "Enrollet eo padelezh mirout marilh an obererezh.",
- "Full-text index unavailable: {problem}.": "Ibil an destenn a-bezh dihegerz: {problem}.",
- "Full-text index: waiting for its first round.": "Ibil an destenn a-bezh: o c'hortoz e dro kentañ.",
- "Full-text index: {count} message": {
-  "one": "Ibil an destenn a-bezh: {count} gemennadenn",
-  "two": "Ibil an destenn a-bezh: {count} gemennadenn",
-  "few": "Ibil an destenn a-bezh: {count} c'hemennadenn",
-  "other": "Ibil an destenn a-bezh: {count} kemennadenn"
+ "Mail indexing unavailable: {problem}.": "Ibiliañ ar posteloù dihegerz: {problem}.",
+ "Mail indexing: waiting for its first round.": "Ibiliañ ar posteloù: o c'hortoz e dro kentañ.",
+ "Mail indexing: {count} message": {
+  "one": "Ibiliañ ar posteloù: {count} gemennadenn",
+  "two": "Ibiliañ ar posteloù: {count} gemennadenn",
+  "few": "Ibiliañ ar posteloù: {count} c'hemennadenn",
+  "other": "Ibiliañ ar posteloù: {count} kemennadenn"
  },
  "Attached files: {read} read, {failed} failed": "Restroù stag: {read} lennet, {failed} c'hwitet",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "one": "Klask hervez ster: {done} war {count} gemennadenn, ar re nevesañ da gentañ.",
-  "two": "Klask hervez ster: {done} war {count} gemennadenn, ar re nevesañ da gentañ.",
-  "few": "Klask hervez ster: {done} war {count} c'hemennadenn, ar re nevesañ da gentañ.",
-  "other": "Klask hervez ster: {done} war {count} kemennadenn, ar re nevesañ da gentañ."
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "one": "Klask e yezh naturel: {done} war {count} gemennadenn, ar re nevesañ da gentañ.",
+  "two": "Klask e yezh naturel: {done} war {count} gemennadenn, ar re nevesañ da gentañ.",
+  "few": "Klask e yezh naturel: {done} war {count} c'hemennadenn, ar re nevesañ da gentañ.",
+  "other": "Klask e yezh naturel: {done} war {count} kemennadenn, ar re nevesañ da gentañ."
  },
  "Index unavailable: {problem}.": "Ibil dihegerz: {problem}.",
  "Index: waiting for its first round.": "Ibil: o c'hortoz e dro kentañ.",
@@ -1166,28 +1165,28 @@
  "SMTP OK.": "SMTP mat.",
  "The owner of the gateway is always an administrator.": "Perc'henn ar gateway a zo merour bepred.",
  "You cannot remove your own administrator rights.": "Ne c'hallit ket lemel ho kwirioù merour deoc'h hoc'h-unan.",
- "Full-text index with attachments and OCR: {count} message": {
-  "one": "Ibil an destenn a-bezh gant ar restroù stag hag an OCR: {count} gemennadenn",
-  "two": "Ibil an destenn a-bezh gant ar restroù stag hag an OCR: {count} gemennadenn",
-  "few": "Ibil an destenn a-bezh gant ar restroù stag hag an OCR: {count} c'hemennadenn",
-  "other": "Ibil an destenn a-bezh gant ar restroù stag hag an OCR: {count} kemennadenn"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "one": "Ibiliañ ar posteloù gant ar restroù stag hag an OCR: {count} gemennadenn",
+  "two": "Ibiliañ ar posteloù gant ar restroù stag hag an OCR: {count} gemennadenn",
+  "few": "Ibiliañ ar posteloù gant ar restroù stag hag an OCR: {count} c'hemennadenn",
+  "other": "Ibiliañ ar posteloù gant ar restroù stag hag an OCR: {count} kemennadenn"
  },
- "Full-text index with attachments: {count} message": {
-  "one": "Ibil an destenn a-bezh gant ar restroù stag: {count} gemennadenn",
-  "two": "Ibil an destenn a-bezh gant ar restroù stag: {count} gemennadenn",
-  "few": "Ibil an destenn a-bezh gant ar restroù stag: {count} c'hemennadenn",
-  "other": "Ibil an destenn a-bezh gant ar restroù stag: {count} kemennadenn"
+ "Mail indexing with attachments: {count} message": {
+  "one": "Ibiliañ ar posteloù gant ar restroù stag: {count} gemennadenn",
+  "two": "Ibiliañ ar posteloù gant ar restroù stag: {count} gemennadenn",
+  "few": "Ibiliañ ar posteloù gant ar restroù stag: {count} c'hemennadenn",
+  "other": "Ibiliañ ar posteloù gant ar restroù stag: {count} kemennadenn"
  },
  "{count} still to read": "{count} da lenn c'hoazh",
  "updated {age}": "hizivaet {age}",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR: {text} skeudenn ha skanadur gant testenn, {blank} hep, {failed} c'hwitet",
  "(counted on {done} of {total} messages)": "(niveret war {done} kemennadenn diwar {total})",
- "Search by meaning stopped: {problem}.": "Paouezet eo ar c'hlask hervez ster: {problem}.",
- "Search by meaning: all {count} message.": {
-  "one": "Klask hervez ster: an holl {count} gemennadenn.",
-  "two": "Klask hervez ster: an holl {count} gemennadenn.",
-  "few": "Klask hervez ster: an holl {count} c'hemennadenn.",
-  "other": "Klask hervez ster: an holl {count} kemennadenn."
+ "Natural-language search stopped: {problem}.": "Paouezet eo ar c'hlask e yezh naturel: {problem}.",
+ "Natural-language search: all {count} message.": {
+  "one": "Klask e yezh naturel: an holl {count} gemennadenn.",
+  "two": "Klask e yezh naturel: an holl {count} gemennadenn.",
+  "few": "Klask e yezh naturel: an holl {count} c'hemennadenn.",
+  "other": "Klask e yezh naturel: an holl {count} kemennadenn."
  },
  "read {age}": "lennet {age}",
  "inbox at once, other folders every {minutes} min": "boest degemer diouzhtu, teuliadoù all bep {minutes} munut",
@@ -1245,7 +1244,7 @@
  "Delete {email} and everything they set up here?": "Dilemel {email} ha kement en deus kefluniet amañ?",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "E alc'hwezioù-tremen, e {connectors} gant {mailboxes} ha {calendars}, hag e varilh obererezh a vez dilamet. An ajanted a implij ar c'hevreerioù-se a goll o moned diouzhtu. Ne vez stoket ouzh netra war ar servijerioù postel ha deiziadur. N'haller ket nullañ an dra-se.",
  "Delete user": "Dilemel an implijer",
- "Search by meaning: all {count}.": "Klask hervez ster: an holl {count}.",
+ "Natural-language search: all {count}.": "Klask e yezh naturel: an holl {count}.",
  "verification failed": "gwiriadenn c'hwitet",
  "Themes saved. The cloud follows in a minute or two.": "Enrollet eo an danvezioù. Ar goumoulenn a heulio a-benn ur vunutenn pe ziv.",
  "Give the connector a name.": "Roit un anv d'ar c'hevreer.",
@@ -1264,7 +1263,7 @@
  "That address book is no longer there.": "N'emañ ket ar c'harned chomlec'hioù-se eno ken.",
  "That address book is already gone.": "Lamet eo bet ar c'harned chomlec'hioù-se dija.",
  "Connectors are not touched: agents keep their access.": "Ne vez ket stoket ouzh ar c'hevreerioù: an ajanted a vir o moned.",
- "Search by meaning: {done} of {count}.": "Klask hervez ster: {done} war {count}.",
+ "Natural-language search: {done} of {count}.": "Klask e yezh naturel: {done} war {count}.",
  "The mailbox was not saved.": "N'eo ket bet enrollet ar voest-lizheroù.",
  "Not saved. {error}": "Ket enrollet. {error}",
  "The calendar was not saved.": "N'eo ket bet enrollet an deiziadur.",
@@ -1509,8 +1508,7 @@
  "Rule {number}: this Sieve test cannot be read.": "Reolenn {number}: n'haller ket lenn an amprouadenn Sieve-mañ.",
  "Rule {number}: give one size.": "Reolenn {number}: roit ur ment hepken.",
  "Background tasks": "Trevelloù en drekleur",
- "Mail index": "Ibil ar posteloù",
- "Search by meaning": "Klask hervez ster",
+ "Natural-language search": "Klask e yezh naturel",
  "Inbox watch": "Evezhiañ ar voest degemer",
  "Mail count": "Niveradur ar posteloù",
  "Calendar count": "Niveradur an deiziadurioù",

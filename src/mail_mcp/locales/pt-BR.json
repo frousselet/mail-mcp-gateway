@@ -215,7 +215,7 @@
  "Outgoing mail": "E-mail enviado",
  "Calendar": "Calendário",
  "Contacts": "Contatos",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "Ative “Busca pelo sentido” nas configurações de uma caixa para ver os temas dos e-mails dela.",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "Ative “Busca em linguagem natural” nas configurações de uma caixa para ver os temas dos e-mails dela.",
  "{count} calendar account": {
   "one": "{count} conta de calendário",
   "other": "{count} contas de calendário"
@@ -402,6 +402,8 @@
  "Call": "Chamada",
  "Close": "Fechar",
  "Calls": "Chamadas",
+ "Mail indexing": "Indexação de e-mails",
+ "Calendar indexing": "Indexação de calendários",
  "Received mail": "E-mails recebidos",
  "Custom": "Personalizado",
  "Duration": "Duração",
@@ -565,7 +567,6 @@
  "Stop": "Parar",
  "Wait": "Aguardar",
  "{name}: {done} of {total}, {share}": "{name}: {done} de {total}, {share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "Contado em {done} de {total} mensagens: as outras foram lidas antes do início das contagens.",
  "Last round failed: {error}": "A última rodada falhou: {error}",
  "Up to date": "Atualizado",
  "Unavailable": "Indisponível",
@@ -575,13 +576,11 @@
  "Waiting for its first round.": "Aguardando a primeira rodada.",
  "Attachments and OCR": "Anexos e OCR",
  "Text": "Texto",
- "Meaning": "Sentido",
+ "Natural language": "Linguagem natural",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "Nenhuma caixa indexada. Ative isso nas configurações de uma caixa.",
  "The index cannot run: {problem}.": "O índice não pode ser executado: {problem}.",
- "Full-text index": "Índice de texto completo",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "Nenhuma conta de calendário indexada. Ative isso nas configurações de uma conta de calendário.",
  "The calendar index cannot run: {problem}.": "O índice de calendários não pode ser executado: {problem}.",
- "Calendar index": "Índice de calendários",
  "{used} of {limit}": "{used} de {limit}",
  "No mailbox.": "Nenhuma caixa.",
  "Edit": "Editar",
@@ -733,7 +732,7 @@
  "scans with text": "digitalizações com texto",
  "No file": "Nenhum arquivo",
  "Not written yet": "Ainda não gravado",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "Texto: mensagens lidas, com seus anexos conforme cada caixa pede. Pelo sentido: as mais recentes primeiro. Arquivos: anexos que deram texto. O arquivo criptografado é salvo no máximo uma vez por hora e quando o gateway para.",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "Texto: mensagens lidas, com seus anexos conforme cada caixa pede. Linguagem natural: as mais recentes primeiro. Arquivos: mensagens cujos anexos foram lidos. O arquivo criptografado é salvo no máximo uma vez por hora e quando o gateway para.",
  "Messages only": "Só mensagens",
  "Files": "Arquivos",
  "Update now": "Atualizar agora",
@@ -825,7 +824,7 @@
   "one": "{count} enviado",
   "other": "{count} enviados"
  },
- "The search by meaning is still reading your mail.": "A busca pelo sentido ainda está lendo seus e-mails.",
+ "The natural-language search is still reading your mail.": "A busca em linguagem natural ainda está lendo seus e-mails.",
  "{count} mailbox not read yet.": {
   "one": "{count} caixa ainda não lida.",
   "other": "{count} caixas ainda não lidas."
@@ -1035,16 +1034,16 @@
  "New link created; the previous one no longer works. It is shown only now.": "Novo link criado; o anterior não funciona mais. Ele só é mostrado agora.",
  "User updated.": "Usuário atualizado.",
  "Activity log retention saved.": "Retenção do registro de atividade salva.",
- "Full-text index unavailable: {problem}.": "Índice de texto completo indisponível: {problem}.",
- "Full-text index: waiting for its first round.": "Índice de texto completo: aguardando a primeira rodada.",
- "Full-text index: {count} message": {
-  "one": "Índice de texto completo: {count} mensagem",
-  "other": "Índice de texto completo: {count} mensagens"
+ "Mail indexing unavailable: {problem}.": "Indexação de e-mails indisponível: {problem}.",
+ "Mail indexing: waiting for its first round.": "Indexação de e-mails: aguardando a primeira rodada.",
+ "Mail indexing: {count} message": {
+  "one": "Indexação de e-mails: {count} mensagem",
+  "other": "Indexação de e-mails: {count} mensagens"
  },
  "Attached files: {read} read, {failed} failed": "Arquivos anexos: {read} lidos, {failed} com falha",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "one": "Busca pelo sentido: {done} de {count} mensagem, das mais recentes para as mais antigas.",
-  "other": "Busca pelo sentido: {done} de {count} mensagens, das mais recentes para as mais antigas."
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "one": "Busca em linguagem natural: {done} de {count} mensagem, das mais recentes para as mais antigas.",
+  "other": "Busca em linguagem natural: {done} de {count} mensagens, das mais recentes para as mais antigas."
  },
  "Index unavailable: {problem}.": "Índice indisponível: {problem}.",
  "Index: waiting for its first round.": "Índice: aguardando a primeira rodada.",
@@ -1058,22 +1057,22 @@
  "SMTP OK.": "SMTP OK.",
  "The owner of the gateway is always an administrator.": "O proprietário do gateway é sempre administrador.",
  "You cannot remove your own administrator rights.": "Você não pode remover seus próprios direitos de administrador.",
- "Full-text index with attachments and OCR: {count} message": {
-  "one": "Índice de texto completo com anexos e OCR: {count} mensagem",
-  "other": "Índice de texto completo com anexos e OCR: {count} mensagens"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "one": "Indexação de e-mails com anexos e OCR: {count} mensagem",
+  "other": "Indexação de e-mails com anexos e OCR: {count} mensagens"
  },
- "Full-text index with attachments: {count} message": {
-  "one": "Índice de texto completo com anexos: {count} mensagem",
-  "other": "Índice de texto completo com anexos: {count} mensagens"
+ "Mail indexing with attachments: {count} message": {
+  "one": "Indexação de e-mails com anexos: {count} mensagem",
+  "other": "Indexação de e-mails com anexos: {count} mensagens"
  },
  "{count} still to read": "{count} ainda por ler",
  "updated {age}": "atualizado {age}",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR: {text} imagens e digitalizações com texto, {blank} sem, {failed} com falha",
  "(counted on {done} of {total} messages)": "(contado em {done} de {total} mensagens)",
- "Search by meaning stopped: {problem}.": "Busca pelo sentido parada: {problem}.",
- "Search by meaning: all {count} message.": {
-  "one": "Busca pelo sentido: toda a {count} mensagem.",
-  "other": "Busca pelo sentido: todas as {count} mensagens."
+ "Natural-language search stopped: {problem}.": "Busca em linguagem natural parada: {problem}.",
+ "Natural-language search: all {count} message.": {
+  "one": "Busca em linguagem natural: toda a {count} mensagem.",
+  "other": "Busca em linguagem natural: todas as {count} mensagens."
  },
  "read {age}": "lido {age}",
  "inbox at once, other folders every {minutes} min": "caixa de entrada na hora, outras pastas a cada {minutes} min",
@@ -1129,7 +1128,7 @@
  "Delete {email} and everything they set up here?": "Excluir {email} e tudo o que ele configurou aqui?",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "As chaves de acesso, os {connectors} com {mailboxes} e {calendars} e o registro de atividade são excluídos. Os agentes que usam esses conectores perdem o acesso na hora. Nada é tocado nos servidores de e-mail e de calendário. Não é possível desfazer.",
  "Delete user": "Excluir usuário",
- "Search by meaning: all {count}.": "Busca pelo sentido: todas as {count}.",
+ "Natural-language search: all {count}.": "Busca em linguagem natural: todas as {count}.",
  "verification failed": "falha na verificação",
  "Themes saved. The cloud follows in a minute or two.": "Temas salvos. A nuvem acompanha em um ou dois minutos.",
  "Give the connector a name.": "Dê um nome ao conector.",
@@ -1148,7 +1147,7 @@
  "That address book is no longer there.": "Esse catálogo de endereços não está mais lá.",
  "That address book is already gone.": "Esse catálogo de endereços já foi removido.",
  "Connectors are not touched: agents keep their access.": "Os conectores não são tocados: os agentes mantêm o acesso.",
- "Search by meaning: {done} of {count}.": "Busca pelo sentido: {done} de {count}.",
+ "Natural-language search: {done} of {count}.": "Busca em linguagem natural: {done} de {count}.",
  "The mailbox was not saved.": "A caixa não foi salva.",
  "Not saved. {error}": "Não salvo. {error}",
  "The calendar was not saved.": "O calendário não foi salvo.",
@@ -1375,8 +1374,7 @@
  "Rule {number}: this Sieve test cannot be read.": "Regra {number}: não é possível ler este teste Sieve.",
  "Rule {number}: give one size.": "Regra {number}: informe um só tamanho.",
  "Background tasks": "Tarefas em segundo plano",
- "Mail index": "Índice do e-mail",
- "Search by meaning": "Busca pelo sentido",
+ "Natural-language search": "Busca em linguagem natural",
  "Inbox watch": "Monitoramento da caixa de entrada",
  "Mail count": "Contagem do e-mail",
  "Calendar count": "Contagem dos calendários",
