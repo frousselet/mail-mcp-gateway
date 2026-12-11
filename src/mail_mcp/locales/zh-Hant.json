@@ -1406,5 +1406,11 @@
  "Warn": "警告",
  "Block": "封鎖",
  "DLP": "DLP",
- "Ignore": "忽略"
+ "Ignore": "忽略",
+ "Sign-in link": "登入連結",
+ "Masking": "遮蔽",
+ "One-time codes, sign-in links, card numbers, IBAN": "一次性驗證碼、登入連結、卡號、IBAN",
+ "Deactivate": "停用",
+ "Masking on.": "已啟用遮蔽。",
+ "Masking off.": "已停用遮蔽。"
 }

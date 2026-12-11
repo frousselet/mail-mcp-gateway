@@ -155,6 +155,10 @@ class Connection:
     # Whether the agent may send mail through this connector at all. New
     # connectors start without it; those made before it existed keep sending.
     can_send: bool = True
+    # DLP: whether what the agent reads through this connector has its
+    # one-time codes, sign-in links, card numbers and IBAN masked. New
+    # connectors start with it; those made before it existed do not.
+    masking: bool = False
 
     def account_set(self) -> AccountSet:
         return AccountSet(
@@ -527,6 +531,7 @@ class ConnectionStore:
                 "created_at": int(time.time()),
                 "revision": 0,
                 "can_send": False,
+                "masking": True,
             }
             self._data["connections"][connection_id] = record
             await self._save()
@@ -585,6 +590,7 @@ class ConnectionStore:
             created_at=record.get("created_at", 0),
             revision=record.get("revision", 0),
             can_send=bool(record.get("can_send", True)),
+            masking=bool(record.get("masking", False)),
         )
 
     def get_connection(self, connection_id: str) -> Connection | None:
@@ -705,6 +711,19 @@ class ConnectionStore:
             if owner_id is not None and record.get("owner_id", "") != owner_id:
                 return False
             record["can_send"] = bool(allowed)
+            await self._save()
+            return True
+
+    async def set_masking(
+        self, connection_id: str, on: bool, owner_id: str | None = None
+    ) -> bool:
+        async with self._lock:
+            record = self._data["connections"].get(connection_id)
+            if record is None:
+                return False
+            if owner_id is not None and record.get("owner_id", "") != owner_id:
+                return False
+            record["masking"] = bool(on)
             await self._save()
             return True
 

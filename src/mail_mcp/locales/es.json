@@ -1481,5 +1481,11 @@
  "Warn": "Avisar",
  "Block": "Bloquear",
  "DLP": "DLP",
- "Ignore": "Ignorar"
+ "Ignore": "Ignorar",
+ "Sign-in link": "Enlace de acceso",
+ "Masking": "Enmascaramiento",
+ "One-time codes, sign-in links, card numbers, IBAN": "Códigos de un solo uso, enlaces de acceso, tarjetas, IBAN",
+ "Deactivate": "Desactivar",
+ "Masking on.": "Enmascaramiento activado.",
+ "Masking off.": "Enmascaramiento desactivado."
 }

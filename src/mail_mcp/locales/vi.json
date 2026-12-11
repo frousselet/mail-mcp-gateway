@@ -1406,5 +1406,11 @@
  "Warn": "Cảnh báo",
  "Block": "Chặn",
  "DLP": "DLP",
- "Ignore": "Bỏ qua"
+ "Ignore": "Bỏ qua",
+ "Sign-in link": "Liên kết đăng nhập",
+ "Masking": "Che dữ liệu",
+ "One-time codes, sign-in links, card numbers, IBAN": "Mã dùng một lần, liên kết đăng nhập, số thẻ, IBAN",
+ "Deactivate": "Tắt",
+ "Masking on.": "Đã bật che dữ liệu.",
+ "Masking off.": "Đã tắt che dữ liệu."
 }

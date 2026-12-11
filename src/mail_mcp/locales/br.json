@@ -1635,5 +1635,11 @@
  "Warn": "Kelaouiñ",
  "Block": "Stankañ",
  "DLP": "DLP",
- "Ignore": "Leuskel"
+ "Ignore": "Leuskel",
+ "Sign-in link": "Liamm kennaskañ",
+ "Masking": "Kuzhat",
+ "One-time codes, sign-in links, card numbers, IBAN": "Kodoù unpraz, liammoù kennaskañ, kartennoù, IBAN",
+ "Deactivate": "Diweredekaat",
+ "Masking on.": "Kuzhat gweredekaet.",
+ "Masking off.": "Kuzhat diweredekaet."
 }
