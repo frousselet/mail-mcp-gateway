@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from typing import ClassVar
 
 import pytest
 from test_attachments import make_pdf
@@ -68,6 +69,7 @@ def indexer(index, tree, held):
     return FileIndexer(
         index, lambda: held["shares"], max_bytes=4000,
         client_factory=lambda share: SmbClient(share, backend=LocalBackend(tree, share)),
+        watch_factory=None,
     )
 
 
@@ -428,3 +430,130 @@ async def test_search_files_keeps_its_hits_when_the_share_cannot_be_reached(
     out = await tools.search_files(query="electricite")
     assert "Factures/2026/facture-edf.txt" in out
     assert index.status("shr_1")["files"] == 5
+
+
+# --- what an SMB server tells ---------------------------------------------------------------
+
+
+class FakeWatch:
+    """Stands for SmbWatch: hands out the changes put in ``heard``."""
+
+    made: ClassVar[list[FakeWatch]] = []
+    heard: ClassVar[list] = []
+    refuse = 0  # how many opens fail
+
+    def __init__(self, share):
+        self.share = share
+        self.closed = False
+        FakeWatch.made.append(self)
+
+    def open(self):
+        if FakeWatch.refuse:
+            FakeWatch.refuse -= 1
+            from mail_mcp.smb_client import SmbError
+
+            raise SmbError("The file server nas.test cannot be reached.")
+
+    def wait(self, timeout):
+        if FakeWatch.heard:
+            return FakeWatch.heard.pop(0)
+        time.sleep(0.02)
+        return False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def watched(index, tree, held, monkeypatch):
+    from mail_mcp import file_index
+
+    jobs.reset()
+    FakeWatch.made, FakeWatch.heard, FakeWatch.refuse = [], [], 0
+    monkeypatch.setattr(file_index, "SETTLE", 0.05)
+    monkeypatch.setattr(file_index, "WATCH_RETRY", (0.05, 0.1))
+    return FileIndexer(
+        index, lambda: held["shares"], max_bytes=4000,
+        client_factory=lambda share: SmbClient(share, backend=LocalBackend(tree, share)),
+        watch_factory=FakeWatch,
+    )
+
+
+async def _until(condition, seconds: float = 5.0) -> None:
+    import asyncio
+
+    end = time.time() + seconds
+    while not condition():
+        assert time.time() < end, "timed out"
+        await asyncio.sleep(0.02)
+
+
+async def test_the_changes_told_by_the_server_are_applied_without_a_round(
+    watched, index, tree
+):
+    from mail_mcp.smb_client import ADDED, MODIFIED, REMOVED
+
+    await watched.run_once()
+    reads = _reads(watched)
+    due = watched._due["shr_1"]
+    (tree / "Notes" / "neuf.txt").write_text("Rendez-vous chez le notaire", encoding="utf-8")
+    (tree / "Factures").rename(tree / "Archives")  # a folder moved: told as added + removed
+    (tree / "Notes" / "courses.md").unlink()
+    await watched.apply_changes(_share(), {
+        "Notes/neuf.txt": ADDED, "Archives": ADDED, "Factures": REMOVED,
+        "Notes/courses.md": REMOVED, "Notes": MODIFIED, ".cache/x.txt": ADDED,
+    })
+    assert watched._due["shr_1"] == due  # no round
+    while await watched.read_some([_share()]):
+        pass
+    assert reads == ["Notes/neuf.txt"]  # the moved files took their twins' text
+    assert _paths(index.search("notaire", ["shr_1"])[0]) == ["Notes/neuf.txt"]
+    assert _paths(index.search("electricite", ["shr_1"])[0]) == [
+        "Archives/2026/facture-edf.txt"
+    ]
+    assert index.search("tomates", ["shr_1"])[0] == []
+    assert index.status("shr_1")["files"] == 5
+
+
+async def test_too_many_changes_list_the_share_again(watched, index):
+    await watched.run_once()
+    await watched.apply_changes(_share(), None)
+    assert watched._due["shr_1"] == 0.0
+
+
+async def test_an_smb_share_is_watched_and_its_changes_applied(watched, index, tree, held):
+    from mail_mcp.smb_client import ADDED
+
+    held["shares"] = [_share(), _share(account_id="shr_2", protocol="webdav",
+                                       url="https://dav.test/docs")]
+    await watched.run_once()
+    await watched.start()
+    try:
+        await _until(lambda: FakeWatch.made)
+        assert [watch.share.account_id for watch in FakeWatch.made] == ["shr_1"]  # not WebDAV
+        (tree / "Notes" / "neuf.txt").write_text("Rendez-vous chez le notaire", "utf-8")
+        FakeWatch.heard.append([(ADDED, "Notes/neuf.txt")])
+        await _until(lambda: index.search("notaire", ["shr_1"])[0])
+    finally:
+        await watched.stop()
+    assert all(watch.closed for watch in FakeWatch.made)
+
+
+async def test_a_watch_lost_lists_the_share_again(watched, index, held):
+    await watched.run_once()
+    FakeWatch.refuse = 1
+    await watched._watch_shares(watched.wanted())
+    try:
+        await _until(lambda: len(FakeWatch.made) == 2)
+        await _until(lambda: watched._due["shr_1"] == 0.0)
+    finally:
+        await watched.stop()
+
+
+async def test_a_share_no_longer_indexed_is_not_watched(watched, held):
+    await watched._watch_shares(watched.wanted())
+    await _until(lambda: FakeWatch.made)
+    held["shares"] = [_share(index=False)]
+    await watched._watch_shares(watched.wanted())
+    assert watched._watches == {}
+    assert FakeWatch.made[0].closed

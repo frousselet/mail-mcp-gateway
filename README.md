@@ -485,7 +485,20 @@ keeps what the index holds of it. A file or folder the agent moves or
 deletes with `move_file` or `delete_file` is followed in the index at once,
 without a round. `search_files` checks that each file it found is still in
 the share: one that is gone leaves the answer and the index (a share that
-cannot be reached keeps its results). The round shows on the **Tasks** page, and
+cannot be reached keeps its results).
+
+An SMB share is also watched: the gateway keeps a connection of its own to
+the server and asks it to tell every change under the share's folder (SMB2
+`CHANGE_NOTIFY`, the whole tree). A file created, changed, moved or deleted by
+another SMB client is in the index about two seconds later, without a round;
+a folder moved keeps the text of its files. Samba tells only the changes
+made through SMB, and those made on its own disk in the share's top folder:
+a file written straight to the server's disk in a subfolder (by another
+program of the server) waits for the round of the hour. A watch lost (the
+server restarted, the network) is opened again, and the share listed again.
+WebDAV has no such notifications: its shares wait for their round.
+
+The round shows on the **Tasks** page, and
 each share's figures in the administration's **File indexing** section.
 
 ### Mailing lists
