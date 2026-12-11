@@ -6,10 +6,12 @@ import httpx
 import pytest
 from asgi_lifespan import LifespanManager
 from conftest import FormClient
+from fake_webdav import FakeWebDav
 from test_web_calendar import _new_connector
 
 from mail_mcp import server, web
 from mail_mcp.smb_client import LocalBackend, SmbClient, SmbError
+from mail_mcp.webdav_client import WebDavBackend
 
 USER_ID = "usr_shares"
 PASSWORD = "S3cret-pass"
@@ -32,7 +34,11 @@ def file_server(monkeypatch, tmp_path):
                 raise SmbError(f"nas.test has no share named {self.account.share!r}.")
             return super().check()
 
+    dav = FakeWebDav(tmp_path, password=PASSWORD)
+
     def factory(account):
+        if account.protocol == "webdav":
+            return SmbClient(account, backend=WebDavBackend(account, transport=dav.transport()))
         return SmbClient(account, backend=Server(tmp_path / account.share, account))
 
     monkeypatch.setattr(web, "SmbClient", factory)
@@ -68,13 +74,47 @@ async def _attached(client, **overrides) -> tuple[str, str]:
     return connection_id, share.account_id
 
 
-async def test_no_listed_server_means_no_share(client, monkeypatch):
+async def test_no_listed_server_means_webdav_alone(client, file_server, monkeypatch):
     monkeypatch.delenv("MAIL_SMB_HOSTS", raising=False)
     connection_id = await _new_connector(client, "Fichiers")
     page = await client.get(f"/connectors/{connection_id}")
-    assert f"/connections/{connection_id}/shares" not in page.text
+    assert f'href="/connections/{connection_id}/shares"' in page.text
     form = await client.get(f"/connections/{connection_id}/shares")
-    assert "No file server is open to shares." in form.text
+    assert '<input type="hidden" name="protocol" value="webdav">' in form.text
+    assert 'name="url"' in form.text
+    assert 'name="host"' not in form.text
+    smb = await client.post(f"/connections/{connection_id}/shares", data=_form())
+    assert smb.status_code == 400
+    assert "Pick a server from the list." in smb.text
+
+
+async def test_a_webdav_share_is_attached(client, file_server):
+    connection_id = await _new_connector(client, "Cloud")
+    form = await client.get(f"/connections/{connection_id}/shares")
+    assert 'id="protocol_smb" name="protocol" value="smb" checked' in form.text
+    assert 'id="protocol_webdav" name="protocol" value="webdav"' in form.text
+    data = {"protocol": "webdav", "url": "https://cloud.test/dav/docs/", "folder": "",
+            "username": "mmg", "secret": PASSWORD}
+    wrong = await client.post(f"/connections/{connection_id}/shares",
+                              data={**data, "secret": "nope"})
+    assert wrong.status_code == 400 and "refused the username" in wrong.text
+    assert 'id="protocol_webdav" name="protocol" value="webdav" checked' in wrong.text
+    no_url = await client.post(f"/connections/{connection_id}/shares", data={**data, "url": ""})
+    assert "starting with https://" in no_url.text
+    response = await client.post(f"/connections/{connection_id}/shares", data=data)
+    assert response.status_code == 303, response.text
+    share = server.STORE.get_connection(connection_id).shares[0]
+    assert (share.protocol, share.address, share.host) == (
+        "webdav", "https://cloud.test/dav/docs", "cloud.test"
+    )
+    page = await client.get(f"/connectors/{connection_id}")
+    assert "https://cloud.test/dav/docs" in page.text
+    edit = await client.get(
+        f"/shares/edit?connection_id={connection_id}&share_id={share.account_id}"
+    )
+    assert 'value="https://cloud.test/dav/docs"' in edit.text
+    tested = (await client.post("/test-share", json={**data, "connection_id": connection_id})).json()
+    assert tested == {"ok": True, "message": "Connected. Files and folders found: 1."}
 
 
 async def test_the_form_offers_the_listed_servers(client, file_server):

@@ -533,6 +533,7 @@ def _connection_view(
                 "label": share.label,
                 "host": share.host,
                 "read_only": share.read_only,
+                "protocol": share.protocol,
             }
             for share in connection.shares
         ],
@@ -3242,6 +3243,8 @@ def _share_from_form(form: Any) -> ShareAccount:
         username=field("username"),
         secret=str(form.get("secret", "") or ""),
         read_only=bool(form.get("read_only")),
+        protocol=field("protocol") or "smb",
+        url=field("url"),
     )
 
 
@@ -3275,6 +3278,7 @@ def _share_values(share: ShareAccount) -> dict[str, Any]:
     return {
         "host": share.host, "share": share.share, "folder": share.folder,
         "username": share.username, "read_only": share.read_only, "label": share.label,
+        "protocol": share.protocol, "url": share.url,
     }
 
 
@@ -3294,7 +3298,7 @@ async def _checked_share(share: ShareAccount) -> str:
         share.validate()
     except ShareConfigError as e:
         return str(e)
-    if share.host not in netguard.smb_hosts():
+    if share.protocol == "smb" and share.host not in netguard.smb_hosts():
         return tr("Pick a server from the list.")
     probe = await _probe_share(share)
     return "" if probe["ok"] else probe["message"]
@@ -3313,8 +3317,6 @@ async def share_form(request: Request) -> Response:
     connection = store.get_connection(request.path_params["connection_id"]) if store else None
     if connection is None or connection.owner_id != uid:
         return await _dashboard(request, error=tr("That connector no longer exists."))
-    if not netguard.smb_hosts():
-        return await _dashboard(request, error=tr("No file server is open to shares."))
     return HTMLResponse(ui.share_form_page(_share_view(request, connection)))
 
 
@@ -3470,7 +3472,7 @@ async def test_share(request: Request) -> JSONResponse:
         share.validate()
     except ShareConfigError as e:
         return JSONResponse({"ok": False, "message": str(e)})
-    if share.host not in netguard.smb_hosts():
+    if share.protocol == "smb" and share.host not in netguard.smb_hosts():
         return JSONResponse({"ok": False, "message": tr("Pick a server from the list.")})
     return JSONResponse(await _probe_share(share))
 

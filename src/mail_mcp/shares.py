@@ -1,15 +1,18 @@
-"""File shares (SMB): the shares of a file server an agent may read.
+"""File shares (SMB and WebDAV): the files of a file server an agent may read.
 
-A *share account* is one sign-in on one share of an SMB server: the server,
-the share, a folder inside it the agent stays in, a username and a password.
+A *share account* is one sign-in on one share: for SMB, the server and the
+share; for WebDAV, the address of a folder (Nextcloud, ownCloud, a NAS, any
+WebDAV server). Then a folder inside it the agent stays in, a username and a
+password.
 Like mailboxes, calendars and address books, it belongs to a connection, so
 the agent of one connector reaches the files of that connector's owner.
 
 The gateway is the client here: it signs in to a share that a Samba server, a
-NAS, a Mac or a Windows machine serves, never serves files itself. It only
-connects to the servers the administrator listed (``MAIL_SMB_HOSTS``, see
+NAS, a Mac or a Windows machine serves, never serves files itself. Over SMB it
+only connects to the servers the administrator listed (``MAIL_SMB_HOSTS``, see
 :func:`mail_mcp.netguard.smb_addresses`): SMB belongs on a local network,
-never on the Internet.
+never on the Internet. WebDAV goes over HTTPS like CalDAV, under the same rule
+as the mail and calendar servers (no private address in multi-user mode).
 
 Paths: the agent names a file by its path inside the share's folder, with
 ``/`` between folders (``Invoices/2026/march.pdf``). :func:`clean_path` turns
@@ -25,10 +28,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from mail_mcp.i18n import tr
 
 DEFAULT_PORT = 445
+SMB = "smb"
+WEBDAV = "webdav"
+PROTOCOLS = (SMB, WEBDAV)
 
 # What a share name may not hold (Microsoft's rules for share names).
 _SHARE_FORBIDDEN = re.compile(r'[\\/:*?"<>|+\[\];,=\x00-\x1f]')
@@ -79,8 +86,8 @@ def join(names: list[str]) -> str:
 class ShareAccount:
     """Everything needed to open one share."""
 
-    host: str  # the file server, as the administrator listed it
-    share: str
+    host: str  # the file server: as the administrator listed it (SMB), or the URL's
+    share: str  # SMB: the share's name; WebDAV: empty
     folder: str = ""  # inside the share, "/" between names; empty: the whole share
     username: str = ""
     secret: str = ""
@@ -92,8 +99,16 @@ class ShareAccount:
     label: str = ""
     timeout: float = 30.0
     created_at: int = 0
+    protocol: str = SMB
+    url: str = ""  # WebDAV: the address of the folder the share starts at
 
     def __post_init__(self) -> None:
+        self.protocol = (self.protocol or SMB).strip().lower()
+        self.url = self.url.strip()
+        if self.protocol == WEBDAV:
+            self.url = self.url.rstrip("/")
+            self.host = (urlsplit(self.url).hostname or "").lower() if self.url else ""
+            self.share = ""
         self.host = self.host.strip().rstrip(".").lower()
         self.share = self.share.strip().strip("\\/")
         self.username = self.username.strip()
@@ -106,8 +121,11 @@ class ShareAccount:
 
     @property
     def address(self) -> str:
-        """The share as a file manager writes it: ``smb://host/share/folder``."""
+        """The share as a file manager writes it: ``smb://host/share/folder``,
+        or the WebDAV folder's URL followed by the folder."""
         tail = f"/{self.folder}" if self.folder else ""
+        if self.protocol == WEBDAV:
+            return f"{self.url}{tail}"
         return f"smb://{self.host}/{self.share}{tail}"
 
     def folder_names(self) -> list[str]:
@@ -115,11 +133,19 @@ class ShareAccount:
 
     def validate(self) -> None:
         """Raise :class:`ShareConfigError` if the account cannot be used."""
-        if not self.host:
+        if self.protocol not in PROTOCOLS:
+            raise ShareConfigError(f"Unknown protocol {self.protocol!r}.")
+        if self.protocol == WEBDAV:
+            parts = urlsplit(self.url)
+            if parts.scheme not in ("https", "http") or not parts.hostname:
+                raise ShareConfigError(tr("Enter the address of the folder, starting with https://."))
+            if parts.query or parts.fragment or parts.username or parts.password:
+                raise ShareConfigError(tr("Enter the address of the folder, starting with https://."))
+        elif not self.host:
             raise ShareConfigError(tr("A server is required."))
-        if not self.share:
+        elif not self.share:
             raise ShareConfigError(tr("A share name is required."))
-        if _SHARE_FORBIDDEN.search(self.share) or len(self.share) > 80:
+        elif _SHARE_FORBIDDEN.search(self.share) or len(self.share) > 80:
             raise ShareConfigError(
                 tr("{share} is not a share name.", share=repr(self.share))
             )

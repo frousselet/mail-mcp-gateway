@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import difflib
 import hashlib
 import json
@@ -150,7 +151,7 @@ _DOES = {
     toolsets.MAIL: "read and send email (IMAP/SMTP)",
     toolsets.CALENDARS: "read and write calendars and tasks (CalDAV, including Apple iCloud)",
     toolsets.CONTACTS: "look people up in address books (CardDAV)",
-    toolsets.SHARES: "read files of file shares (SMB)",
+    toolsets.SHARES: "read and write files of file shares (SMB, WebDAV)",
 }
 
 _MAIL_GUIDE = (
@@ -188,8 +189,10 @@ _CONTACTS_GUIDE = (
 )
 _CONTACTS_BEFORE_MAIL = " Look a person up there before searching the mail for their address."
 _SHARES_GUIDE = (
-    "File shares (SMB, the shares `list_accounts` lists): `list_files`, "
-    "`find_files`, `get_file`."
+    "File shares (SMB or WebDAV, the shares `list_accounts` lists): `list_files`, "
+    "`find_files`, `get_file`. Where a share is not read-only: `put_file`, "
+    "`make_folder`, `move_file`, `delete_file` (no trash: show the user "
+    "`dry_run=true` before replacing or deleting)."
 )
 _SHARES_WITH_MAIL = (
     " `save_attachment` saves an attachment in a share without it passing "
@@ -5743,14 +5746,10 @@ async def save_attachment(
             place = await smb.stat("/".join(names[:-1]))
             if not place.is_dir:
                 return f"Error: {place.path} is a file, not a folder."
-        try:
-            await smb.stat(target)
-        except SmbError:
-            pass
-        else:
+        if not await _absent(smb, target):
             return (
-                f"Error: {where} is already there, and the gateway never replaces a file. "
-                "Pass another filename."
+                f"Error: {where} is already there, and save_attachment never replaces a "
+                "file. Pass another filename."
             )
         if dry_run:
             return formatting.format_action(
@@ -5761,6 +5760,215 @@ async def save_attachment(
         return formatting.format_action(
             f"Saved {name} ({saved.size} bytes) to {where}.", uid=uid, folder=folder,
         )
+    except Exception as e:
+        return _handle(e)
+
+
+def _share_place(account: ShareAccount, path: str) -> str:
+    """A path of a share as a file manager writes it."""
+    return f"{account.address}/{path}" if path else account.address
+
+
+async def _absent(client: SmbClient, path: str) -> bool:
+    """Whether nothing is at ``path`` in the share (a failed lookup for any
+    other reason than absence is raised)."""
+    try:
+        await client.stat(path)
+    except SmbError as e:
+        if e.message == "There is no such file or folder in the share.":
+            return True
+        raise
+    return False
+
+
+async def _folder_there(client: SmbClient, names: list[str]) -> str:
+    """Why ``names`` cannot hold a new file or folder ("" if it can)."""
+    if not names:
+        return ""
+    if await _absent(client, "/".join(names)):
+        return f"there is no folder {'/'.join(names)} in the share (make_folder creates it)"
+    place = await client.stat("/".join(names))
+    if not place.is_dir or place.link:
+        return f"{place.path} is not a folder"
+    return ""
+
+
+@mcp.tool(annotations=REWRITE)
+async def put_file(
+    path: str,
+    content: str | None = None,
+    content_base64: str | None = None,
+    replace: bool = False,
+    share: str | None = None,
+    dry_run: bool = False,
+) -> str:
+    """Save a file in a share: text, or any file in base64.
+
+    A file already at that path is left alone unless ``replace`` is set; a
+    folder is never replaced. The share must not be read-only. To put an
+    attachment of a message in a share, save_attachment does it without the
+    file passing through you.
+
+    Args:
+        path: The file inside the share, "/" between names. Its folder must exist.
+        content: The text of the file, saved in UTF-8.
+        content_base64: The bytes of the file, in base64 (instead of content).
+        replace: Put this content in place of a file already at that path.
+        share: Which share (label, address or id); the first one by default.
+        dry_run: Say what would be saved, and where, without saving it.
+    """
+    try:
+        if (content is None) == (content_base64 is None):
+            return "Error: pass the file as content (text) or content_base64, one of them."
+        if content is not None:
+            data = content.encode("utf-8")
+        else:
+            try:
+                data = base64.b64decode(content_base64 or "", validate=True)
+            except (ValueError, binascii.Error):
+                return "Error: content_base64 is not valid base64."
+        account, client = _resolve_share(share)
+        names = clean_path(path)
+        if not names:
+            return "Error: name the file inside the share."
+        target = "/".join(names)
+        where = _share_place(account, target)
+        if account.read_only:
+            return (
+                f"Error: the share {account.label} is connected read-only, so the agent "
+                "cannot save files there. Change that in the web UI if you meant to."
+            )
+        problem = await _folder_there(client, names[:-1])
+        if problem:
+            return f"Error: {problem}."
+        current = None if await _absent(client, target) else await client.stat(target)
+        if current is not None and (current.is_dir or current.link):
+            kind = "a link" if current.link else "a folder"
+            return f"Error: {where} is {kind}, and put_file only replaces files."
+        if current is not None and not replace:
+            return (
+                f"Error: {where} is already there ({current.size} bytes). Pass "
+                "replace=true to put this content in its place, or another path."
+            )
+        if dry_run:
+            what = (f"in place of the file there ({current.size} bytes)"
+                    if current is not None else "as a new file")
+            return f"Would save {len(data)} bytes to {where}, {what}. Nothing saved."
+        if current is not None:
+            saved = await client.write_over(target, data)
+            return f"Replaced {where}: {saved.size} bytes, {current.size} before."
+        saved = await client.write_new(target, data)
+        return f"Saved {where} ({saved.size} bytes)."
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=ADD)
+async def make_folder(path: str, share: str | None = None, dry_run: bool = False) -> str:
+    """Create a folder in a share, and the folders above it that are missing.
+
+    Args:
+        path: The folder inside the share, "/" between names ("Invoices/2026").
+        share: Which share (label, address or id); the first one by default.
+        dry_run: Say which folders would be created, without creating them.
+    """
+    try:
+        account, client = _resolve_share(share)
+        names = clean_path(path)
+        if not names:
+            return "Error: name the folder inside the share."
+        if account.read_only:
+            return (
+                f"Error: the share {account.label} is connected read-only, so the agent "
+                "cannot create folders there. Change that in the web UI if you meant to."
+            )
+        missing: list[str] = []
+        for depth in range(1, len(names) + 1):
+            here = "/".join(names[:depth])
+            if await _absent(client, here):
+                missing = ["/".join(names[:d]) for d in range(depth, len(names) + 1)]
+                break
+            item = await client.stat(here)
+            if not item.is_dir or item.link:
+                return f"Error: {_share_place(account, here)} is not a folder."
+        where = _share_place(account, "/".join(names))
+        if not missing:
+            return f"{where} is already there. Nothing created."
+        if dry_run:
+            return (f"Would create {len(missing)} folder(s): "
+                    + ", ".join(missing) + ". Nothing created.")
+        for folder in missing:
+            await client.make_dir(folder)
+        return f"Created {len(missing)} folder(s): " + ", ".join(missing) + "."
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def move_file(
+    path: str, to: str, share: str | None = None, dry_run: bool = False
+) -> str:
+    """Rename or move a file or a folder inside a share.
+
+    Nothing already there is ever replaced. To move into a folder, pass the
+    folder as ``to``: the item keeps its name.
+
+    Args:
+        path: The file or folder to move, inside the share.
+        to: Its new path; or a folder that is there, to put it in; "" for the
+            top of the share.
+        share: Which share (label, address or id); the first one by default.
+        dry_run: Say what would move, and where, without moving it.
+    """
+    try:
+        account, client = _resolve_share(share)
+        item, target = await client.move_target(path, to)
+        kind = "folder" if item.is_dir else "file"
+        place = _share_place(account, "/".join(target))
+        if dry_run:
+            return f"Would move the {kind} {item.path} to {place}. Nothing moved."
+        _item, moved = await client.move(item.path, "/".join(target))
+        return f"Moved the {kind} {item.path} to {_share_place(account, moved.path)}."
+    except Exception as e:
+        return _handle(e)
+
+
+@mcp.tool(annotations=REWRITE)
+async def delete_file(path: str, share: str | None = None, dry_run: bool = False) -> str:
+    """Delete a file, or an empty folder, from a share. There is no trash: a
+    deleted file cannot be brought back from the gateway.
+
+    A folder is deleted only if it is empty: move or delete what it holds
+    first. A link is deleted itself, never what it points to.
+
+    Args:
+        path: The file or folder inside the share.
+        share: Which share (label, address or id); the first one by default.
+        dry_run: Say what would be deleted, without deleting it.
+    """
+    try:
+        account, client = _resolve_share(share)
+        if not clean_path(path):
+            return "Error: name the file or folder inside the share."
+        item = await client.stat(path)
+        where = _share_place(account, item.path)
+        if item.is_dir and not item.link:
+            inside = await client.list_dir(item.path)
+            if inside:
+                folders = sum(1 for e in inside if e.is_dir)
+                return (
+                    f"Error: {where} holds {folders} folder(s) and {len(inside) - folders} "
+                    "file(s). Nothing was deleted: move or delete them first."
+                )
+            what = "empty folder"
+        elif item.link:
+            what = "link"
+        else:
+            what = f"file ({item.size} bytes)"
+        if dry_run:
+            return f"Would delete the {what} {where}, for good. Nothing deleted."
+        await client.remove(item.path)
+        return f"Deleted the {what} {where}."
     except Exception as e:
         return _handle(e)
 
