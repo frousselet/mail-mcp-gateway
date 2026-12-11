@@ -26,7 +26,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from mail_mcp import charts, i18n, jobs, rulebuilder
+from mail_mcp import charts, dlp, i18n, jobs, rulebuilder
 from mail_mcp.assets import CSS_VERSION, FAVICON_VERSIONS, JS_VERSION
 from mail_mcp.i18n import N_, num, pct, tr, trn
 from mail_mcp.icons import ICONS
@@ -2180,6 +2180,16 @@ def mailbox_form_page(
     </div>
     </div>"""
 
+    proposed = dlp.DEFAULT_ACTION if editing else dlp.NEW_MAILBOX_ACTION
+    dlp_actions = [(action, tr(dlp.ACTION_LABELS[action])) for action in dlp.ACTIONS]
+    guard = '<div class="grid">' + "".join(
+        f'<label class="field" for="dlp_{category}">{esc(tr(dlp.LABELS[category]))}'
+        f'<select id="dlp_{category}" name="dlp_{category}">'
+        f'{_option_list(dlp_actions, str((values or {}).get(f"dlp_{category}") or proposed))}'
+        "</select></label>"
+        for category in dlp.CATEGORIES
+    ) + "</div>"
+
     index = (
         _switch("index", tr("Index this mailbox"),
                 tr("The gateway keeps an encrypted copy of the text of every message, so the "
@@ -2307,6 +2317,7 @@ def mailbox_form_page(
         + _tile(limits, title=tr("Sending limits"), name="gauge", span="span-6", ident="f-limits")
         + _tile(index, title=tr("Mail indexing"), name="database", span="span-6",
                 ident="f-index")
+        + _tile(guard, title=tr("DLP"), name="shield-alert", span="span-12", ident="f-dlp")
         + _tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12",
                 ident="f-rules")
         + fold(identity, tr("Identity"), "user", "identity", identity_set)
@@ -2315,7 +2326,8 @@ def mailbox_form_page(
     sections = [
         ("f-account", tr("Account")), ("f-servers", tr("Servers")),
         ("f-access", tr("Rights")), ("f-limits", tr("Sending limits")),
-        ("f-index", tr("Mail indexing")), ("f-rules", tr("Rules and filters")),
+        ("f-index", tr("Mail indexing")), ("f-dlp", tr("DLP")),
+        ("f-rules", tr("Rules and filters")),
         ("identity", tr("Identity")), ("advanced", tr("Advanced")),
     ]
     # Changing a mailbox: one section at a time. Adding one: the whole form,
@@ -2731,6 +2743,19 @@ def _timings_table(timings: list[dict[str, Any]]) -> str:
                  span="span-6", ident="timings")
 
 
+def _findings_list(findings: list[dict[str, str]]) -> str:
+    """The sensitive data a call sent or tried to send (DLP), masked."""
+    if not findings:
+        return ""
+    rows = "".join(
+        f"<div><dt>{esc(tr(dlp.LABELS.get(item.get('category', ''), item.get('category', ''))))}"
+        f"</dt><dd><code>{esc(item.get('sample') or '-')}</code> "
+        f"{esc(tr(dlp.ACTION_LABELS.get(item.get('action', ''), item.get('action', ''))))}</dd></div>"
+        for item in findings
+    )
+    return f'<h3>{tr("DLP")}</h3><dl class="args">{rows}</dl>'
+
+
 def _call_row(entry: dict[str, Any]) -> str:
     """One tool call: what ran, on what, how it went and how long it took.
 
@@ -2762,6 +2787,7 @@ def _call_row(entry: dict[str, Any]) -> str:
     <h3>{tr('Arguments')}</h3>
     {f'<dl class="args">{listed}</dl>' if listed else f'<p class="muted">{tr("None.")}</p>'}
     {f'<h3>{tr("Error") if tone == "bad" else tr("Refused") if tone == "warn" else tr("Detail")}</h3><pre class="call-text">{esc(entry["detail"])}</pre>' if entry["detail"] else ""}
+    {_findings_list(entry.get("findings") or [])}
     {_response_slot(entry.get("id", ""))}
   </div>"""
     return f"""<li><details class="call"><summary>{_ico(_tool_icon(entry["tool"]), "", "sm")}

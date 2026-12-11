@@ -1623,5 +1623,17 @@
   "two": "{count} dilec'hiet e Lastez",
   "few": "{count} dilec'hiet e Lastez",
   "other": "{count} dilec'hiet e Lastez"
- }
+ },
+ "IBAN": "IBAN",
+ "Card number": "Niverenn gartenn",
+ "NIR": "NIR",
+ "Private key": "Alc'hwez prevez",
+ "API token": "Tokenn API",
+ "One-time code": "Kod unpraz",
+ "Unknown recipient": "Degemerer dianav",
+ "Log": "Marilhañ",
+ "Warn": "Kelaouiñ",
+ "Block": "Stankañ",
+ "DLP": "DLP",
+ "Ignore": "Leuskel"
 }

@@ -26,6 +26,9 @@ dependencies = [
     # OCR of scanned PDF pages: PDFium draws them (Apache 2.0, BSD). Tesseract
     # itself comes from Debian in the Docker image (mail_mcp.ocr).
     "pypdfium2>=5.15.2",
+    # DLP: the check digits of IBAN, card and French social security numbers
+    # (pure Python, LGPL 2.1 or later).
+    "python-stdnum>=2.2,<3",
     # Shares on a file server (SMB 2 and 3, signed and encrypted): pure
     # Python, MIT, with pyspnego (MIT) for the NTLM sign-in.
     "smbprotocol>=1.17.0",

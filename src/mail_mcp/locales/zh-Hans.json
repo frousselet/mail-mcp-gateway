@@ -1394,5 +1394,17 @@
  },
  "{count} moved to Junk": {
   "other": "{count} 封移至垃圾邮件"
- }
+ },
+ "IBAN": "IBAN",
+ "Card number": "卡号",
+ "NIR": "NIR",
+ "Private key": "私钥",
+ "API token": "API 令牌",
+ "One-time code": "一次性验证码",
+ "Unknown recipient": "未知收件人",
+ "Log": "记录",
+ "Warn": "警告",
+ "Block": "阻止",
+ "DLP": "DLP",
+ "Ignore": "忽略"
 }
