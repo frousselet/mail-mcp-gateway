@@ -1,3 +1,12 @@
+# The layers of the image, from the one that changes least to the one that
+# changes most: the two models, Tesseract, the dependencies, then the code of
+# the gateway (a few MB). An update of the code alone then downloads only the
+# code. Each copy from another stage is a whole tree whose dates are set to
+# 1970 (touch -d @0), copied with --link: the same files make the same layer,
+# byte for byte, whatever was rebuilt around it, the weekly rebuild without
+# cache included. Without that, the dates of the files, and of the folders
+# that COPY makes, gave a new layer of 1.4 GB at each build.
+
 FROM python:3.12-slim AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
@@ -6,7 +15,13 @@ WORKDIR /app
 
 # Install exactly the versions in uv.lock, the ones the tests ran against,
 # never whatever is newest on PyPI the day the image is built.
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+
+# The .pyc files, made here since the container is read-only: checked against
+# a hash of their source, not its date, so the dates set to 1970 keep them
+# valid; made by one process, in order, so the same sources give the same
+# files (uv's workers in parallel did not, now and then).
+ENV COMPILE="/app/.venv/bin/python -B -m compileall -q --invalidation-mode checked-hash"
 
 # llama.cpp, for the names of the themes (mail_mcp.namer), is built here from
 # the source of llama-cpp-python, for processors with AVX, F16C and FMA but
@@ -17,14 +32,30 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 ENV CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=OFF -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=OFF -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF"
 
-# The dependencies first, in a layer of their own: a change of the code alone
-# does not build llama.cpp again.
-COPY pyproject.toml uv.lock README.md ./
+# The dependencies first, in a stage of their own: a change of the code, or of
+# the README, does not build llama.cpp again.
+COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --extra namer \
-      --python /usr/local/bin/python3.12
+      --python /usr/local/bin/python3.12 \
+ && $COMPILE /app/.venv/lib \
+ && mkdir -p /out/app \
+ && cp -a /app/.venv /out/app/ \
+ && find /out -exec touch -h -d @0 {} +
 
+# The gateway itself, alone in /project: the files its RECORD lists (the package,
+# its metadata, the mail-mcp and mail-mcp-web commands) and its .pyc files.
+FROM builder AS project
+
+COPY README.md ./
 COPY src/ ./src/
-RUN uv sync --frozen --no-dev --no-editable --extra namer --python /usr/local/bin/python3.12
+RUN uv sync --frozen --no-dev --no-editable --extra namer --python /usr/local/bin/python3.12 \
+ && cd /app/.venv/lib/python3.12/site-packages \
+ && $COMPILE mail_mcp \
+ && { cut -d, -f1 mail_mcp_gateway-*.dist-info/RECORD; find mail_mcp -name '*.pyc'; } \
+    | xargs realpath -m --relative-to=/ > /tmp/files \
+ && mkdir /project \
+ && cd / && xargs -a /tmp/files cp -a --parents -t /project \
+ && find /project -exec touch -h -d @0 {} +
 
 # The embedding model of the search by meaning (mail_mcp.semantic):
 # intfloat/multilingual-e5-small (MIT licence), as converted to ONNX and
@@ -46,7 +77,8 @@ ARG MODEL_QUERY_PREFIX="query: "
 ARG MODEL_PASSAGE_PREFIX="passage: "
 
 COPY docker/fetch_model.py /tmp/fetch_model.py
-RUN python /tmp/fetch_model.py /opt/mail-mcp/model
+RUN python /tmp/fetch_model.py /out/opt/mail-mcp/model \
+ && find /out -exec touch -h -d @0 {} +
 
 # The language model that names the themes of the mail no listed theme fits
 # (mail_mcp.namer): Qwen3.5-2B (Apache 2.0 licence) in 4 bits (Q4_K_M), as
@@ -64,9 +96,13 @@ ARG NAMER_LICENCE=apache-2.0
 ARG NAMER_TEMPLATE=chatml
 
 COPY docker/fetch_model.py docker/fetch_namer.py /tmp/
-RUN python /tmp/fetch_namer.py /opt/mail-mcp/namer
+RUN python /tmp/fetch_namer.py /out/opt/mail-mcp/namer \
+ && find /out -exec touch -h -d @0 {} +
 
 FROM python:3.12-slim AS runtime
+
+COPY --link --from=model /out/ /
+COPY --link --from=namer /out/ /
 
 # Tesseract, for the OCR of pictures and scanned PDF pages (mail_mcp.ocr): the
 # library and its French and English models from Debian, not the tesseract
@@ -77,11 +113,10 @@ RUN apt-get update \
       libtesseract5 tesseract-ocr-fra tesseract-ocr-eng libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /app
+COPY --link --from=builder /out/ /
+COPY --link --from=project /project/ /
 
-COPY --from=builder /app/.venv /app/.venv
-COPY --from=model /opt/mail-mcp/model /opt/mail-mcp/model
-COPY --from=namer /opt/mail-mcp/namer /opt/mail-mcp/namer
+WORKDIR /app
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
