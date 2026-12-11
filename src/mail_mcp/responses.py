@@ -124,6 +124,14 @@ def capture(tool: str, result: Any, *, limit: int = RESPONSE_CHARS) -> Response 
             texts.append(str(_field(item, "text") or ""))
         else:
             withheld.append(_withheld(item, kind))
+    # A resource read (read_resource): its contents, text kept, files named.
+    contents = _field(result, "contents")
+    for item in contents if isinstance(contents, list) else []:
+        text = _field(item, "text")
+        if isinstance(text, str):
+            texts.append(text)
+        else:
+            withheld.append(_withheld({"resource": item}, "resource"))
     text = "\n\n".join(texts)
     if not texts and not withheld:
         structured = _field(result, "structured_content", "structuredContent")
