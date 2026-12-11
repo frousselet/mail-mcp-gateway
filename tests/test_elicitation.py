@@ -226,6 +226,27 @@ async def test_a_confirmed_draft_goes_out(tools, sent, call, imap_server):
     assert [m["recipients"] for m in sent] == [["bob@example.test"]]
 
 
+async def test_leaving_a_list_by_mail_is_asked_too(tools, sent, call, imap_server):
+    newsletter = EmailMessage()
+    newsletter["From"] = "Club <club@club.example>"
+    newsletter["To"] = "ada@example.test"
+    newsletter["Subject"] = "Issue 30"
+    newsletter["List-Unsubscribe"] = "<mailto:off@club.example?subject=stop>"
+    newsletter.set_content("Hello.")
+    uid = imap_server.state.folders["INBOX"].add(newsletter.as_bytes())
+    call(_call())
+    asked = await tools.unsubscribe(uid=uid)
+    assert isinstance(asked, InputRequiredResult), asked
+    message = asked.input_requests[server.CONFIRM_SEND].params.message
+    assert "To: off@club.example." in message and "Subject: stop." in message
+    assert sent == []
+    call(_call(responses={server.CONFIRM_SEND: ElicitResult(action="accept")},
+               state=asked.request_state))
+    out = await tools.unsubscribe(uid=uid)
+    assert "by email to off@club.example" in out
+    assert [m["recipients"] for m in sent] == [["off@club.example"]]
+
+
 # --- through the SDK, as Claude does it ----------------------------------------------------
 
 
