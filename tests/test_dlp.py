@@ -49,7 +49,7 @@ def _kinds(text: str) -> list[str]:
         ("xoxb-1234567890-abcdefghij", "token", "xoxb-••••"),
         ("Votre code de vérification est : 482913.", "code", "••••••"),
         ("Your verification code is 123 456", "code", "••••••"),
-        ("Code d’accès : 9876", "code", "••••"),
+        ("Code d\u2019accès : 9876", "code", "••••"),
         ("Mot de passe : hunter2!", "password", "••••"),
         ("password=Tr0ub4dor&3", "password", "••••"),
     ],
