@@ -668,7 +668,7 @@
  "Add a share": "共有フォルダを追加",
  "Add share": "共有フォルダを追加",
  "The agent finds and reads files, and never saves one.": "エージェントはファイルを探して読むだけで、保存はしません。",
- "Can save files": "ファイルを保存可能",
+ "Can change files": "ファイルを変更可能",
  "Share added. The agent can use it right away.": "共有フォルダを追加しました。エージェントはすぐに使えます。",
  "Share settings saved.": "共有フォルダの設定を保存しました。",
  "Share removed from that connector.": "そのコネクタから共有フォルダを外しました。",

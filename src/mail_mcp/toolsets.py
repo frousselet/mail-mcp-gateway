@@ -85,6 +85,10 @@ TOOLS: dict[str, str] = {
     "find_files": SHARES,
     "get_file": SHARES,
     "save_attachment": SHARES,
+    "put_file": SHARES,
+    "make_folder": SHARES,
+    "move_file": SHARES,
+    "delete_file": SHARES,
 }
 
 # A prompt is shown when the connector holds one of its kinds.

@@ -693,7 +693,7 @@
  "Add a share": "साझा फ़ोल्डर जोड़ें",
  "Add share": "साझा फ़ोल्डर जोड़ें",
  "The agent finds and reads files, and never saves one.": "एजेंट फ़ाइलें ढूँढता और पढ़ता है, और कोई फ़ाइल कभी नहीं सहेजता।",
- "Can save files": "फ़ाइलें सहेज सकता है",
+ "Can change files": "फ़ाइलें बदल सकता है",
  "Share added. The agent can use it right away.": "साझा फ़ोल्डर जोड़ा गया। एजेंट इसे तुरंत इस्तेमाल कर सकता है।",
  "Share settings saved.": "साझा फ़ोल्डर की सेटिंग सहेजी गईं।",
  "Share removed from that connector.": "उस कनेक्टर से साझा फ़ोल्डर हटाया गया।",
