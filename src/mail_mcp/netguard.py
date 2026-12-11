@@ -235,6 +235,56 @@ def pinned_transport(*, verify=True, always=False):
     return transport
 
 
+class _PinnedSyncBackend:
+    """:class:`_PinnedBackend` for httpx's blocking client (WebDAV runs in a
+    worker thread, as SMB does)."""
+
+    def __init__(self) -> None:
+        import httpcore
+
+        self._inner = httpcore.SyncBackend()
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        import httpcore
+
+        try:
+            addresses = resolve_checked(host, port)
+        except OSError as e:
+            raise httpcore.ConnectError(str(e)) from e
+        errors: list[Exception] = []
+        for address in addresses:
+            try:
+                return self._inner.connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except Exception as e:
+                errors.append(e)
+        causes = [e.__cause__ or e.__context__ or e for e in errors]
+        raise errors[causes.index(telling(causes))]
+
+    def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise TargetError("The gateway does not connect to local sockets.")
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+def pinned_sync_transport(*, verify=True):
+    """:func:`pinned_transport` for httpx's blocking client; None when the
+    guard is off."""
+    if not enforced():
+        return None
+    import httpx
+
+    transport = httpx.HTTPTransport(verify=verify)
+    transport._pool._network_backend = _PinnedSyncBackend()
+    return transport
+
+
 async def acheck_host(host: str) -> None:
     import asyncio
 

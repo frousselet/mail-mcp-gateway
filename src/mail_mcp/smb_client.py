@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from mail_mcp import netguard
-from mail_mcp.shares import ShareAccount, SharePathError, clean_path, join
+from mail_mcp.shares import WEBDAV, ShareAccount, SharePathError, clean_path, join
 
 logger = logging.getLogger("mail-mcp.smb")
 
@@ -591,10 +591,15 @@ class LocalBackend(Backend):
 
 
 class SmbClient:
-    """One share account's client: calls in turn, in a worker thread."""
+    """One share account's client, SMB or WebDAV (the backend): calls in turn,
+    in a worker thread."""
 
     def __init__(self, account: ShareAccount, *, backend: Backend | None = None):
         self.account = account
+        if backend is None and account.protocol == WEBDAV:
+            from mail_mcp.webdav_client import WebDavBackend
+
+            backend = WebDavBackend(account)
         self._backend = backend or SmbBackend(account)
         self._lock = asyncio.Lock()
         self._thread_lock = threading.Lock()
