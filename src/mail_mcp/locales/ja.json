@@ -1369,5 +1369,28 @@
  },
  "{count} moved to Junk": {
   "other": "{count} 通を迷惑メールに移動"
- }
+ },
+ "A server is required.": "サーバーを指定してください。",
+ "A share name is required.": "共有フォルダ名を入力してください。",
+ "{share} is not a share name.": "{share} は共有フォルダ名ではありません。",
+ "A username is required.": "ユーザー名を入力してください。",
+ "Share": "共有フォルダ",
+ "Edit a share": "共有フォルダを編集",
+ "Add a share": "共有フォルダを追加",
+ "Add share": "共有フォルダを追加",
+ "The agent finds and reads files, and never saves one.": "エージェントはファイルを探して読むだけで、保存はしません。",
+ "Can save files": "ファイルを保存可能",
+ "Share added. The agent can use it right away.": "共有フォルダを追加しました。エージェントはすぐに使えます。",
+ "Share settings saved.": "共有フォルダの設定を保存しました。",
+ "Share removed from that connector.": "そのコネクタから共有フォルダを外しました。",
+ "Connected. Files and folders found: {count}.": "接続しました。見つかったファイルとフォルダ：{count}。",
+ "Pick a server from the list.": "一覧からサーバーを選んでください。",
+ "That share is no longer there.": "その共有フォルダはもうありません。",
+ "Remove this share": "この共有フォルダを外す",
+ "The agent can no longer open these files. Nothing changes on the server, and you can attach the share again later.": "エージェントはこれらのファイルを開けなくなります。サーバー上は何も変わらず、あとで共有フォルダを再接続できます。",
+ "Remove share": "共有フォルダを外す",
+ "No file server is open to shares.": "共有フォルダに使えるファイルサーバーがありません。",
+ "Could not attach that share.": "その共有フォルダを接続できませんでした。",
+ "That share is already gone.": "その共有フォルダはすでにありません。",
+ "The share was not saved.": "共有フォルダは保存されませんでした。"
 }

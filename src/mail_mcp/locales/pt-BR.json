@@ -1444,5 +1444,28 @@
  "{count} moved to Junk": {
   "one": "{count} movida para Spam",
   "other": "{count} movidas para Spam"
- }
+ },
+ "A server is required.": "É preciso informar o servidor.",
+ "A share name is required.": "É preciso informar o nome do compartilhamento.",
+ "{share} is not a share name.": "{share} não é um nome de compartilhamento.",
+ "A username is required.": "É preciso informar o nome de usuário.",
+ "Share": "Compartilhamento",
+ "Edit a share": "Editar um compartilhamento",
+ "Add a share": "Adicionar um compartilhamento",
+ "Add share": "Adicionar compartilhamento",
+ "The agent finds and reads files, and never saves one.": "O agente encontra e lê arquivos, e nunca salva nenhum.",
+ "Can save files": "Pode salvar arquivos",
+ "Share added. The agent can use it right away.": "Compartilhamento adicionado. O agente pode usá-lo agora mesmo.",
+ "Share settings saved.": "Configurações do compartilhamento salvas.",
+ "Share removed from that connector.": "Compartilhamento removido desse conector.",
+ "Connected. Files and folders found: {count}.": "Conectado. Arquivos e pastas encontrados: {count}.",
+ "Pick a server from the list.": "Escolha um servidor da lista.",
+ "That share is no longer there.": "Esse compartilhamento não está mais lá.",
+ "Remove this share": "Remover este compartilhamento",
+ "The agent can no longer open these files. Nothing changes on the server, and you can attach the share again later.": "O agente não consegue mais abrir esses arquivos. Nada muda no servidor, e você pode vincular o compartilhamento de novo depois.",
+ "Remove share": "Remover compartilhamento",
+ "No file server is open to shares.": "Nenhum servidor de arquivos está aberto a compartilhamentos.",
+ "Could not attach that share.": "Não foi possível vincular esse compartilhamento.",
+ "That share is already gone.": "Esse compartilhamento já foi removido.",
+ "The share was not saved.": "O compartilhamento não foi salvo."
 }

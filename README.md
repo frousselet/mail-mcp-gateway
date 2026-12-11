@@ -277,6 +277,51 @@ compared). Photos are not kept. The agent can find and read contacts, never
 change them; a card's note is shown as untrusted text, since shared and
 imported cards are written by others.
 
+### File shares (SMB)
+
+| Tool                | Description                                                      |
+| ------------------- | ---------------------------------------------------------------- |
+| `list_files`        | List a folder of a share: folders, then files, with sizes and dates; `pattern` (`*.pdf`), paging |
+| `find_files`        | Find files and folders by name, from a folder down: words (case and accents aside) or a pattern |
+| `get_file`          | Read one file, as `get_attachment` reads an attachment: pictures as pictures, PDF and office files as their text, text inline, anything else base64; same ceiling |
+| `save_attachment`   | Save an attachment of a message in a share, straight from the mail server; never replaces a file; `dry_run` |
+
+The gateway is an SMB client: it signs in to a share that a Samba server, a
+NAS, a Mac or a Windows machine serves, and never serves files itself.
+Attach a share to a connector with **Add a share**: the server (from the list
+below), the share, a folder inside it if the agent should see only that
+folder, and the account. A share is **Read only** by default: the agent finds
+and reads files, and never saves one. Turned off, the agent may also save new
+files there (`save_attachment`); it still never replaces, moves or deletes
+one.
+
+A file of a share can go out as an attachment: `send_message`,
+`reply_message`, `save_draft`, `edit_message` and `update_draft` take
+`{"share": "Docs", "path": "Invoices/2026/march.pdf"}` among their
+attachments, and the gateway reads the file itself, so it does not pass
+through the agent. Before reading it, the gateway compares its size with the
+largest message the mail server takes (its `SIZE`, RFC 1870), and refuses a
+file the server would refuse anyway. The confirmation shown before sending
+covers the file's content.
+
+The administrator lists the file servers users may open, by name or address,
+in `MAIL_SMB_HOSTS` (commas or spaces between them). With no list, the form is
+not offered and no share opens. The gateway connects to those servers alone,
+whatever their addresses, and `MAIL_ALLOW_PRIVATE_TARGETS` stays off: a file
+server sits on the local network, where that switch would open every other
+address too. Microsoft advises blocking SMB (TCP 445) to and from the
+Internet; list servers of your own network only.
+
+The connection is SMB 3 and encrypted, signed in with NTLM
+([smbprotocol](https://github.com/jborean93/smbprotocol), MIT): a server that
+cannot encrypt is refused rather than read in the clear. Paths are names
+inside the share's folder, `/` between them; `..`, a stream (`name:stream`) or
+a character SMB forbids is refused before anything reaches the server. A link
+is listed, never followed or read, and a DFS referral to another server is
+refused. The folder is a boundary the gateway keeps, not the server: for a
+hard one, give the gateway an account that can open only that folder (with
+Samba, `valid users` and `read only` on the share).
+
 ### Mailing lists
 
 | Tool                 | Description                                                    |
@@ -1196,7 +1241,7 @@ picks the one to act on.
   with one of your own passkeys, so a session left open on a shared computer
   is not enough to copy it.
 - Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
-  `idempotentHint`, `openWorldHint`), so a client can let the twenty-three reading
+  `idempotentHint`, `openWorldHint`), so a client can let the thirty-one reading
   tools through and ask before the others. Sending, replying, forwarding,
   unsubscribing and calendar changes are marked open world: people outside
   the mailbox hear about them.
@@ -1294,6 +1339,10 @@ picks the one to act on.
   (subject, sender, title) cannot fake a new line of output, and the
   instructions tell the agent to treat all of it as data. The sending and
   deleting tools take `dry_run=true` to show what would happen first.
+- Shares open only on the file servers listed in `MAIL_SMB_HOSTS`, over
+  encrypted SMB 3, to the address resolved once; a DFS referral to another
+  server and a path that leaves the share's folder are refused. See
+  [File shares (SMB)](#file-shares-smb).
 - In multi-user mode the gateway does not connect to loopback, private,
   link-local or shared addresses (IMAP, SMTP, CalDAV with every redirect hop,
   autoconfig), so a signed-in user cannot use it to reach what sits next to it.

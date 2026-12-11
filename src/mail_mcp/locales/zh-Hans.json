@@ -1369,5 +1369,28 @@
  },
  "{count} moved to Junk": {
   "other": "{count} 封移至垃圾邮件"
- }
+ },
+ "A server is required.": "需要填写服务器。",
+ "A share name is required.": "需要填写共享文件夹名称。",
+ "{share} is not a share name.": "{share} 不是共享文件夹名称。",
+ "A username is required.": "需要填写用户名。",
+ "Share": "共享文件夹",
+ "Edit a share": "编辑共享文件夹",
+ "Add a share": "添加共享文件夹",
+ "Add share": "添加共享文件夹",
+ "The agent finds and reads files, and never saves one.": "代理会查找和读取文件，但从不保存文件。",
+ "Can save files": "可以保存文件",
+ "Share added. The agent can use it right away.": "共享文件夹已添加。代理可以立即使用。",
+ "Share settings saved.": "共享文件夹设置已保存。",
+ "Share removed from that connector.": "已从该连接器移除共享文件夹。",
+ "Connected. Files and folders found: {count}.": "已连接。找到的文件和文件夹：{count}。",
+ "Pick a server from the list.": "请从列表中选择一个服务器。",
+ "That share is no longer there.": "该共享文件夹已不存在。",
+ "Remove this share": "移除此共享文件夹",
+ "The agent can no longer open these files. Nothing changes on the server, and you can attach the share again later.": "代理将无法再打开这些文件。服务器上不会有任何变化，你之后可以重新连接该共享文件夹。",
+ "Remove share": "移除共享文件夹",
+ "No file server is open to shares.": "没有可用于共享文件夹的文件服务器。",
+ "Could not attach that share.": "无法连接该共享文件夹。",
+ "That share is already gone.": "该共享文件夹已被移除。",
+ "The share was not saved.": "共享文件夹未保存。"
 }

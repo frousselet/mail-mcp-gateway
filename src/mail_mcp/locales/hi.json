@@ -1444,5 +1444,28 @@
  "{count} moved to Junk": {
   "one": "{count} जंक में ले जाया गया",
   "other": "{count} जंक में ले जाए गए"
- }
+ },
+ "A server is required.": "सर्वर ज़रूरी है।",
+ "A share name is required.": "साझा फ़ोल्डर का नाम ज़रूरी है।",
+ "{share} is not a share name.": "{share} साझा फ़ोल्डर का नाम नहीं है।",
+ "A username is required.": "उपयोगकर्ता नाम ज़रूरी है।",
+ "Share": "साझा फ़ोल्डर",
+ "Edit a share": "साझा फ़ोल्डर संपादित करें",
+ "Add a share": "साझा फ़ोल्डर जोड़ें",
+ "Add share": "साझा फ़ोल्डर जोड़ें",
+ "The agent finds and reads files, and never saves one.": "एजेंट फ़ाइलें ढूँढता और पढ़ता है, और कोई फ़ाइल कभी नहीं सहेजता।",
+ "Can save files": "फ़ाइलें सहेज सकता है",
+ "Share added. The agent can use it right away.": "साझा फ़ोल्डर जोड़ा गया। एजेंट इसे तुरंत इस्तेमाल कर सकता है।",
+ "Share settings saved.": "साझा फ़ोल्डर की सेटिंग सहेजी गईं।",
+ "Share removed from that connector.": "उस कनेक्टर से साझा फ़ोल्डर हटाया गया।",
+ "Connected. Files and folders found: {count}.": "जुड़ गया। मिली फ़ाइलें और फ़ोल्डर: {count}।",
+ "Pick a server from the list.": "सूची में से एक सर्वर चुनें।",
+ "That share is no longer there.": "वह साझा फ़ोल्डर अब वहाँ नहीं है।",
+ "Remove this share": "यह साझा फ़ोल्डर हटाएँ",
+ "The agent can no longer open these files. Nothing changes on the server, and you can attach the share again later.": "एजेंट अब ये फ़ाइलें नहीं खोल सकता। सर्वर पर कुछ नहीं बदलता, और आप साझा फ़ोल्डर बाद में फिर जोड़ सकते हैं।",
+ "Remove share": "साझा फ़ोल्डर हटाएँ",
+ "No file server is open to shares.": "कोई फ़ाइल सर्वर साझा फ़ोल्डरों के लिए खुला नहीं है।",
+ "Could not attach that share.": "वह साझा फ़ोल्डर नहीं जोड़ा जा सका।",
+ "That share is already gone.": "वह साझा फ़ोल्डर पहले ही हटाया जा चुका है।",
+ "The share was not saved.": "साझा फ़ोल्डर सहेजा नहीं गया।"
 }

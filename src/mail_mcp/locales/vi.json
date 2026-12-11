@@ -1369,5 +1369,28 @@
  },
  "{count} moved to Junk": {
   "other": "Đã chuyển {count} vào Thư rác"
- }
+ },
+ "A server is required.": "Cần có máy chủ.",
+ "A share name is required.": "Cần có tên thư mục chia sẻ.",
+ "{share} is not a share name.": "{share} không phải là tên thư mục chia sẻ.",
+ "A username is required.": "Cần có tên người dùng.",
+ "Share": "Thư mục chia sẻ",
+ "Edit a share": "Sửa thư mục chia sẻ",
+ "Add a share": "Thêm thư mục chia sẻ",
+ "Add share": "Thêm thư mục chia sẻ",
+ "The agent finds and reads files, and never saves one.": "Tác nhân tìm và đọc tệp, và không bao giờ lưu tệp nào.",
+ "Can save files": "Có thể lưu tệp",
+ "Share added. The agent can use it right away.": "Đã thêm thư mục chia sẻ. Tác nhân có thể dùng ngay.",
+ "Share settings saved.": "Đã lưu cài đặt thư mục chia sẻ.",
+ "Share removed from that connector.": "Đã gỡ thư mục chia sẻ khỏi trình kết nối đó.",
+ "Connected. Files and folders found: {count}.": "Đã kết nối. Tệp và thư mục tìm thấy: {count}.",
+ "Pick a server from the list.": "Hãy chọn một máy chủ trong danh sách.",
+ "That share is no longer there.": "Thư mục chia sẻ đó không còn nữa.",
+ "Remove this share": "Gỡ thư mục chia sẻ này",
+ "The agent can no longer open these files. Nothing changes on the server, and you can attach the share again later.": "Tác nhân không còn mở được các tệp này. Không có gì thay đổi trên máy chủ, và bạn có thể gắn lại thư mục chia sẻ sau.",
+ "Remove share": "Gỡ thư mục chia sẻ",
+ "No file server is open to shares.": "Không có máy chủ tệp nào mở cho thư mục chia sẻ.",
+ "Could not attach that share.": "Không gắn được thư mục chia sẻ đó.",
+ "That share is already gone.": "Thư mục chia sẻ đó đã không còn.",
+ "The share was not saved.": "Chưa lưu thư mục chia sẻ."
 }

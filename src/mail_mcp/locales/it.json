@@ -1444,5 +1444,28 @@
  "{count} moved to Junk": {
   "one": "{count} spostato in Indesiderata",
   "other": "{count} spostati in Indesiderata"
- }
+ },
+ "A server is required.": "Serve un server.",
+ "A share name is required.": "Serve il nome della condivisione.",
+ "{share} is not a share name.": "{share} non è un nome di condivisione.",
+ "A username is required.": "Serve un nome utente.",
+ "Share": "Condivisione",
+ "Edit a share": "Modifica una condivisione",
+ "Add a share": "Aggiungi una condivisione",
+ "Add share": "Aggiungi la condivisione",
+ "The agent finds and reads files, and never saves one.": "L'agente trova e legge i file, e non ne salva mai.",
+ "Can save files": "Può salvare file",
+ "Share added. The agent can use it right away.": "Condivisione aggiunta. L'agente può usarla subito.",
+ "Share settings saved.": "Impostazioni della condivisione salvate.",
+ "Share removed from that connector.": "Condivisione rimossa da quel connettore.",
+ "Connected. Files and folders found: {count}.": "Connesso. File e cartelle trovati: {count}.",
+ "Pick a server from the list.": "Scegli un server dall'elenco.",
+ "That share is no longer there.": "Quella condivisione non c'è più.",
+ "Remove this share": "Rimuovi questa condivisione",
+ "The agent can no longer open these files. Nothing changes on the server, and you can attach the share again later.": "L'agente non può più aprire questi file. Sul server non cambia nulla e potrai collegare di nuovo la condivisione in seguito.",
+ "Remove share": "Rimuovi la condivisione",
+ "No file server is open to shares.": "Nessun file server è aperto alle condivisioni.",
+ "Could not attach that share.": "Impossibile collegare quella condivisione.",
+ "That share is already gone.": "Quella condivisione è già stata rimossa.",
+ "The share was not saved.": "La condivisione non è stata salvata."
 }
