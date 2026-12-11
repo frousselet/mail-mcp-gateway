@@ -94,6 +94,7 @@ from mail_mcp.events import (
     EventError,
     build_event,
     edit_event,
+    parse_events,
     parse_when,
     set_participation,
 )
@@ -309,6 +310,13 @@ def _instructions(held: frozenset[str] | None = None) -> str:
                 " Where your client shows forms to the user, the gateway also asks the "
                 "user itself before each message goes out: a declined or unanswered "
                 "message is not sent."
+            )
+        if calendar:
+            careful += (
+                " An event with attendees is a message too: the calendar server sends "
+                "the invitation or the update, so `create_event` and `update_event` go "
+                "through the sending rules of its mailbox and, where your client shows "
+                "forms, the user's yes."
             )
         parts.append(careful)
 
@@ -1193,22 +1201,38 @@ def _ask_to_send(
             ensure_ascii=False, default=str,
         ).encode()
     ).hexdigest()
+    parts = [f"Send from {envelope_from or account.address}?", f"To: {to or '(none)'}."]
+    if cc:
+        parts.append(f"Cc: {cc}.")
+    if hidden:
+        parts.append(f"Bcc: {', '.join(hidden)}.")
+    parts.append(f"Subject: {subject or '(none)'}.")
+    if attachments:
+        parts.append(f"Attachments: {attachments}.")
+    return _confirm(" ".join(parts), body, digest)
+
+
+def _confirm(
+    head: str,
+    text: str,
+    digest: str,
+    *,
+    thing: str = "message",
+    nothing: str = "nothing was sent",
+) -> InputRequiredResult | str | None:
+    """Ask the user to confirm ``head`` (and the start of ``text``), once.
+
+    The question the first time; then nothing once they said yes, or the
+    reason it stops. ``digest`` names what was asked about: an answer is good
+    for that alone, so a retry that changed anything asks again.
+    """
     answer = _answer(CONFIRM_SEND)
     if answer is None:
-        parts = [f"Send from {envelope_from or account.address}?", f"To: {to or '(none)'}."]
-        if cc:
-            parts.append(f"Cc: {cc}.")
-        if hidden:
-            parts.append(f"Bcc: {', '.join(hidden)}.")
-        parts.append(f"Subject: {subject or '(none)'}.")
-        if attachments:
-            parts.append(f"Attachments: {attachments}.")
-        head = " ".join(parts)
-        text = " ".join((body or "").split())
+        text = " ".join((text or "").split())
         room = QUESTION_CHARS - len(head) - len(" Text: ")
         if text and room > 1:
             head += " Text: " + (text if len(text) <= room else text[: room - 1] + "…")
-        activity.note_detail("Asked the user to confirm; nothing sent yet.")
+        activity.note_detail(f"Asked the user to confirm; {nothing.replace(' was ', ' ')} yet.")
         return InputRequiredResult(
             input_requests={
                 CONFIRM_SEND: ElicitRequest(
@@ -1226,15 +1250,15 @@ def _ask_to_send(
         state = None
     if not isinstance(state, dict) or state.get("send") != digest:
         return _not_sent(
-            "The message is not the one the user confirmed, so nothing was sent. "
+            f"The {thing} is not the one the user confirmed, so {nothing}. "
             "Call the tool again to ask the user about this one."
         )
     action = _action(answer)
     if action == "accept":
         return None
     if action == "decline":
-        return _not_sent("The user said no, so nothing was sent.")
-    return _not_sent("The user did not answer, so nothing was sent.")
+        return _not_sent(f"The user said no, so {nothing}.")
+    return _not_sent(f"The user did not answer, so {nothing}.")
 
 
 def _password_link(error: Exception) -> InputRequiredResult | None:
@@ -1314,27 +1338,40 @@ def _ensure_may_send(account: MailAccount, recipients: list[str]) -> None:
 
     Each refusal says what to change in the web UI; nothing is sent.
     """
-    if _MULTITENANT and STORE is not None:
-        token = get_access_token()
-        connection = STORE.get_connection_by_client_id(token.client_id) if token else None
-        if connection is not None and not connection.can_send:
-            raise _denied(
-                f"Sending is off for the connector {connection.label!r}, so nothing "
-                "was sent. save_draft still works. The owner turns sending on in "
-                "the web UI: Allow sending, on this connector's card (Connectors "
-                "page) or in the settings of one of its mailboxes."
-            )
+    _ensure_connector_sends("nothing was sent. save_draft still works")
     if account.drafts_only:
         raise _denied(
             f"{account.address} is set to drafts only, so nothing was sent. Save "
             "the message with save_draft for the owner to send."
         )
+    _ensure_recipients_and_limits(account, recipients, "nothing was sent")
+
+
+def _ensure_connector_sends(outcome: str) -> None:
+    """Stop the call when the connector behind it may not send at all."""
+    if not (_MULTITENANT and STORE is not None):
+        return
+    token = get_access_token()
+    connection = STORE.get_connection_by_client_id(token.client_id) if token else None
+    if connection is not None and not connection.can_send:
+        raise _denied(
+            f"Sending is off for the connector {connection.label!r}, so {outcome}. "
+            "The owner turns sending on in the web UI: Allow sending, on this "
+            "connector's card (Connectors page) or in the settings of one of its "
+            "mailboxes."
+        )
+
+
+def _ensure_recipients_and_limits(
+    account: MailAccount, recipients: list[str], outcome: str
+) -> None:
+    """The mailbox's own rules: who mail may go to, and how much of it."""
     refused = [r for r in recipients if not account.recipient_allowed(r)]
     if refused:
         raise _denied(
             f"{account.address} may only send to "
             f"{', '.join(account.allowed_recipients)}; not to {', '.join(refused)}. "
-            "Nothing was sent."
+            f"{outcome[:1].upper()}{outcome[1:]}."
         )
     if STORE is None:
         return
@@ -1346,7 +1383,7 @@ def _ensure_may_send(account: MailAccount, recipients: list[str]) -> None:
         if limit and STORE.sends_since(account.account_id, now - window) >= limit:
             raise _denied(
                 f"{account.address} has reached its limit of {limit} message(s) "
-                f"{what}, so nothing was sent. Try again later, or raise the limit "
+                f"{what}, so {outcome}. Try again later, or raise the limit "
                 "in the web UI."
             )
 
@@ -1365,6 +1402,139 @@ async def _send(
             except Exception:  # the message is gone: never report it as failed
                 logger.exception("Could not count a sent message")
         return result
+
+
+# ---------------------------------------------------------------------------
+# Invitations: an event with attendees is mail that the calendar server sends
+# ---------------------------------------------------------------------------
+
+# Saving an event that names attendees makes the CalDAV server write to them
+# itself, title and notes included ("implicit scheduling", RFC 6638, 3.2), so
+# an invitation goes through the same guardrails and the same question as a
+# message. An agent talked into it by an invitation it read could otherwise
+# copy private data into an event for an outsider (Miggo against Gemini,
+# January 2026).
+
+INVITATION_NOT_SAVED = "the event was not saved and nobody was written to"
+
+
+def _mailbox_of(calendar_account: CalendarAccount) -> MailAccount | None:
+    """The mailbox of the connection that the invitations go out as.
+
+    The one whose password the calendar account uses, else the one with the
+    same address: its recipients and limits apply to invitations too.
+    """
+    try:
+        mailboxes = list(_current_account_set())
+    except Exception:
+        return None
+    if calendar_account.password_from:
+        for mailbox in mailboxes:
+            if mailbox.account_id == calendar_account.password_from:
+                return mailbox
+    wanted = calendar_account.address.strip().lower()
+    for mailbox in mailboxes:
+        if wanted in {a.lower() for a in mailbox.sending_identities()}:
+            return mailbox
+    return None
+
+
+def _own_addresses(
+    calendar_account: CalendarAccount, mailbox: MailAccount | None
+) -> set[str]:
+    own = {calendar_account.address.strip().lower()}
+    if mailbox is not None:
+        own |= {a.lower() for a in mailbox.sending_identities()}
+    return own - {""}
+
+
+def _invited(raw: bytes, own: set[str]) -> list[str]:
+    """The addresses the calendar server writes to when ``raw`` is saved.
+
+    The attendees of the events this account organizes, or that name no
+    organizer (the server takes the account as one), the account left out.
+    Where someone else organizes, a change stays in this account's copy.
+    """
+    people: list[str] = []
+    for record in parse_events(raw):
+        if record.organizer and record.organizer.strip().lower() not in own:
+            continue
+        for attendee in record.attendees:
+            address = attendee.email.strip()
+            if address and address.lower() not in own and address.lower() not in {
+                p.lower() for p in people
+            }:
+                people.append(address)
+    return people
+
+
+def _ensure_may_invite(
+    calendar_account: CalendarAccount, mailbox: MailAccount | None, people: list[str]
+) -> None:
+    """The sending guardrails, for an event the server sends to ``people``."""
+    _ensure_connector_sends(
+        f"{INVITATION_NOT_SAVED}. Without attendees, the event can be saved"
+    )
+    if mailbox is None:
+        return
+    if mailbox.drafts_only:
+        raise _denied(
+            f"{mailbox.address} is set to drafts only, so {INVITATION_NOT_SAVED}. "
+            "Without attendees, the event can be saved."
+        )
+    _ensure_recipients_and_limits(mailbox, people, INVITATION_NOT_SAVED)
+
+
+def _ask_to_invite(
+    calendar_account: CalendarAccount,
+    *,
+    verb: str,
+    raw: bytes,
+    people: list[str],
+    fingerprint: Any = None,
+) -> InputRequiredResult | str | None:
+    """Ask the user before the server sends an invitation or an update."""
+    if not _takes("form"):
+        return None
+    records = parse_events(raw)
+    event = next((r for r in records if not r.recurrence_id), records[0])
+    digest = hashlib.sha256(
+        json.dumps(
+            [calendar_account.account_id, verb, sorted(p.lower() for p in people),
+             event.summary, str(event.start), str(event.end),
+             event.location, event.description, event.recurrence, event.status,
+             fingerprint],
+            ensure_ascii=False, default=str,
+        ).encode()
+    ).hexdigest()
+    parts = [
+        f"Send the {verb} from {calendar_account.address}?",
+        f"To: {', '.join(people)}.",
+        f"Event: {formatting.one_line(event.summary) or '(none)'}.",
+    ]
+    if isinstance(event.start, datetime):
+        when = formatting.span_text(event.start, event.end)
+        parts.append(f"When: {when}, {formatting.zone_label(event.start)} time.")
+    elif event.start is not None:
+        parts.append(f"When: {event.start.isoformat()} (all day).")
+    if event.location:
+        parts.append(f"Where: {formatting.one_line(event.location)}.")
+    if event.recurrence:
+        parts.append(f"Repeats: {event.recurrence}.")
+    return _confirm(
+        " ".join(parts), event.description, digest,
+        thing=verb, nothing=INVITATION_NOT_SAVED,
+    )
+
+
+async def _count_invitation(mailbox: MailAccount | None) -> None:
+    """Count a sent invitation against the limits of its mailbox."""
+    if mailbox is None or STORE is None:
+        return
+    try:
+        await STORE.record_send(mailbox.account_id)
+    except Exception:  # the invitation is out: never report it as failed
+        logger.exception("Could not count a sent invitation")
 
 
 def _limit(limit: int) -> int:
@@ -4183,8 +4353,13 @@ async def create_event(
     recurrence: str = "",
     calendar: str | None = None,
     account: str | None = None,
-) -> str:
+) -> str | InputRequiredResult:
     """Create an event. This is real and other attendees may be notified.
+
+    With attendees, the calendar server sends them the invitation: the
+    sending rules apply (the connector may send; the mailbox with this
+    address is not drafts only, allows these recipients, is under its
+    limits), and where the client shows forms the user confirms first.
 
     Args:
         summary: The event title.
@@ -4226,7 +4401,19 @@ async def create_event(
             organizer=calendar_account.address,
             recurrence=recurrence,
         )
+        mailbox = _mailbox_of(calendar_account)
+        people = _invited(ics, _own_addresses(calendar_account, mailbox))
+        if people:
+            _ensure_may_invite(calendar_account, mailbox, people)
+            asked = _ask_to_invite(
+                calendar_account, verb="invitation", raw=ics, people=people,
+                fingerprint=calendar,
+            )
+            if asked is not None:
+                return asked
         _, target = await client.create(ics, uid, calendar=calendar)
+        if people:
+            await _count_invitation(mailbox)
         if all_day:
             first, last = starts.date(), max(ends.date(), starts.date())
             when = f"{first} (all day)" if first == last else f"{first} to {last} (all day)"
@@ -4261,11 +4448,15 @@ async def update_event(
     all_day: bool | None = None,
     calendar: str | None = None,
     account: str | None = None,
-) -> str:
+) -> str | InputRequiredResult:
     """Change an existing event. Only the fields you pass are touched.
 
     The event is re-read before writing and the write is conditional, so a
     change someone else made in the meantime is reported rather than lost.
+
+    When this account organizes an event with attendees, the server sends
+    them the update: the same sending rules as create_event apply, and where
+    the client shows forms the user confirms first.
 
     Args:
         uid: The UID of the event to change.
@@ -4304,11 +4495,37 @@ async def update_event(
                 all_day=all_day,
             )
 
+        # Who the server will write to once the change is saved: they go
+        # through the sending guardrails and the user's yes first.
+        mailbox = _mailbox_of(calendar_account)
+        own = _own_addresses(calendar_account, mailbox)
+        people = _invited(apply(event.raw), own)
+        if people:
+            _ensure_may_invite(calendar_account, mailbox, people)
+            asked = _ask_to_invite(
+                calendar_account, verb="update", raw=apply(event.raw), people=people,
+                fingerprint=[uid, target.name],
+            )
+            if asked is not None:
+                return asked
+        cleared = {p.lower() for p in people}
+
+        def checked(raw: bytes) -> bytes:
+            updated = apply(raw)
+            if not {p.lower() for p in _invited(updated, own)} <= cleared:
+                raise _denied(
+                    "Someone changed the event's attendees meanwhile, so "
+                    f"{INVITATION_NOT_SAVED}. Read the event again."
+                )
+            return updated
+
         # Re-read the resource and write against its own validator: the ETag
         # from the UID lookup is not one every server will honour.
         event = await client.update_resource(
-            event.href, apply, calendar=target.name
+            event.href, checked, calendar=target.name
         )
+        if people:
+            await _count_invitation(mailbox)
         changed = [
             name
             for name, value in (
