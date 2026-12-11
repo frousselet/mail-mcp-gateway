@@ -302,7 +302,7 @@ async def test_a_share_alone_shows_the_file_tools_alone(client, share_only):  # 
     assert prompts == set()
 
     instructions = await _instructions(client, token)
-    assert instructions.startswith("Read and write files of file shares (SMB) for the")
+    assert instructions.startswith("Read and write files of file shares (SMB, WebDAV) for")
     assert "`list_files`" in instructions
     assert "list_messages" not in instructions
     assert "save_draft" not in instructions  # the links with the mail need a mailbox

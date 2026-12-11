@@ -149,7 +149,7 @@ _DOES = {
     toolsets.MAIL: "read and send email (IMAP/SMTP)",
     toolsets.CALENDARS: "read and write calendars and tasks (CalDAV, including Apple iCloud)",
     toolsets.CONTACTS: "look people up in address books (CardDAV)",
-    toolsets.SHARES: "read and write files of file shares (SMB)",
+    toolsets.SHARES: "read and write files of file shares (SMB, WebDAV)",
 }
 
 _MAIL_GUIDE = (
@@ -187,7 +187,7 @@ _CONTACTS_GUIDE = (
 )
 _CONTACTS_BEFORE_MAIL = " Look a person up there before searching the mail for their address."
 _SHARES_GUIDE = (
-    "File shares (SMB, the shares `list_accounts` lists): `list_files`, "
+    "File shares (SMB or WebDAV, the shares `list_accounts` lists): `list_files`, "
     "`find_files`, `get_file`. Where a share is not read-only: `put_file`, "
     "`make_folder`, `move_file`, `delete_file` (no trash: show the user "
     "`dry_run=true` before replacing or deleting)."

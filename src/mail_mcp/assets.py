@@ -1459,6 +1459,8 @@ label .tip, legend .tip { margin-inline-start: .35rem; }
 .connector-gate .inactive-note { color: var(--ink-2); margin: 0 0 var(--s2); }
 .inactive-note .i { width: 1rem; height: 1rem; }
 .tile:has(#sieve:not(:checked)) .sieve-server { display: none; }
+.tile:has(#protocol_webdav:checked) .smb-only,
+.tile:has(#protocol_smb:checked) .webdav-only { display: none; }
 .sieve-server { margin-top: var(--s4); }
 .tile .server-group legend { float: none; font-size: var(--t-sm); margin-bottom: var(--s1); }
 .tile .server-group legend .i { width: 1rem; height: 1rem; color: var(--accent); }
@@ -2468,13 +2470,18 @@ async function testContacts(button) {
 }
 
 // --- share form ------------------------------------------------------------
-const SHARE_FIELDS = ['host', 'share', 'folder', 'username', 'secret', 'connection_id', 'share_id'];
+const SHARE_FIELDS = ['host', 'share', 'url', 'folder', 'username', 'secret', 'connection_id',
+  'share_id'];
 
 async function testShare(button) {
   const restore = busy(button, T('Testing'));
   setStatus('probe', T('Testing'), 'busy');
   try {
-    const result = await postJSON('/test-share', fields(SHARE_FIELDS));
+    const payload = fields(SHARE_FIELDS);
+    const protocol = document.querySelector('input[name="protocol"]:checked')
+      || document.querySelector('input[name="protocol"][type="hidden"]');
+    payload.protocol = protocol ? protocol.value : 'smb';
+    const result = await postJSON('/test-share', payload);
     setStatus('probe', result.message, result.ok ? 'ok' : 'error');
   } catch (error) {
     setStatus('probe', error.message, 'error');
