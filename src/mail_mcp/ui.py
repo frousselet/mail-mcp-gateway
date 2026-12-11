@@ -2845,7 +2845,7 @@ def share_form_page(
         tr("The agent finds and reads files, and never saves one."),
         checked=_checked(values, "read_only", default=True),
     )
-    indexed = bool(_checked(values, "index"))
+    indexed = _checked(values, "index")
     index = (
         _switch("index", tr("Index this share"),
                 tr("The gateway keeps an encrypted copy of the names and text of every file, "
