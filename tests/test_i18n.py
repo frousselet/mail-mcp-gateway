@@ -182,6 +182,7 @@ def test_months_and_days_follow_the_language(speak):
     assert i18n.month_year(3, 2026) == "March 2026"
     speak("fr")
     assert (i18n.month_year(3, 2026), i18n.day_month(3, 2)) == ("mars 2026", "3 févr.")
+    assert i18n.day_month_year(3, 2, 2026) == "3 févr. 2026"
     speak("es")
     assert i18n.month_year(3, 2026) == "marzo de 2026"
     speak("ja")
@@ -190,6 +191,7 @@ def test_months_and_days_follow_the_language(speak):
     assert i18n.month_year(3, 2026) == "tháng 3 năm 2026"
     speak("zh-Hans")
     assert (i18n.month_year(3, 2026), i18n.day_month(3, 2)) == ("2026年3月", "2月3日")
+    assert i18n.day_month_year(3, 2, 2026) == "2026年2月3日"
     speak("ko")
     assert i18n.month_year(3, 2026) == "2026년 3월"
     speak("pt-PT")

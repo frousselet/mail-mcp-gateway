@@ -202,7 +202,7 @@
  "Outgoing mail": "发信",
  "Calendar": "日历",
  "Contacts": "联系人",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "在邮箱设置中开启“按含义搜索”，即可查看其邮件的主题。",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "在邮箱设置中开启“自然语言搜索”，即可查看其邮件的主题。",
  "{count} calendar account": {
   "other": "{count} 个日历账户"
  },
@@ -384,6 +384,8 @@
  "Call": "调用",
  "Close": "关闭",
  "Calls": "调用",
+ "Mail indexing": "邮件索引",
+ "Calendar indexing": "日历索引",
  "Received mail": "已收邮件",
  "Custom": "自定义",
  "Duration": "时长",
@@ -542,7 +544,6 @@
  "Stop": "停止",
  "Wait": "等待",
  "{name}: {done} of {total}, {share}": "{name}：{done}/{total}，{share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "已统计 {total} 封邮件中的 {done} 封：其余邮件在开始统计前已被读取。",
  "Last round failed: {error}": "上一轮失败：{error}",
  "Up to date": "已是最新",
  "Unavailable": "不可用",
@@ -552,13 +553,11 @@
  "Waiting for its first round.": "正在等待第一轮。",
  "Attachments and OCR": "附件和 OCR",
  "Text": "文字",
- "Meaning": "含义",
+ "Natural language": "自然语言",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "没有已索引的邮箱。请在邮箱设置中开启。",
  "The index cannot run: {problem}.": "索引无法运行：{problem}。",
- "Full-text index": "全文索引",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "没有已索引的日历账户。请在日历账户设置中开启。",
  "The calendar index cannot run: {problem}.": "日历索引无法运行：{problem}。",
- "Calendar index": "日历索引",
  "{used} of {limit}": "{used} / {limit}",
  "No mailbox.": "没有邮箱。",
  "Edit": "编辑",
@@ -706,7 +705,7 @@
  "scans with text": "个扫描件有文字",
  "No file": "没有文件",
  "Not written yet": "尚未写入",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "文字：已读取的邮件，附件按各邮箱的设置处理。按含义：从最新的开始。文件：提取出文字的附件。加密文件最多每小时保存一次，网关停止时也会保存。",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "文字：已读取的邮件，附件按各邮箱的设置处理。自然语言：从最新的开始。文件：已读取附件的邮件。加密文件最多每小时保存一次，网关停止时也会保存。",
  "Messages only": "仅邮件",
  "Files": "文件",
  "Update now": "立即更新",
@@ -790,7 +789,7 @@
  "{count} sent": {
   "other": "已发送 {count} 封"
  },
- "The search by meaning is still reading your mail.": "按含义搜索仍在读取你的邮件。",
+ "The natural-language search is still reading your mail.": "自然语言搜索仍在读取你的邮件。",
  "{count} mailbox not read yet.": {
   "other": "{count} 个邮箱尚未读取。"
  },
@@ -985,14 +984,14 @@
  "New link created; the previous one no longer works. It is shown only now.": "已创建新链接；旧链接已失效。它只在此时显示。",
  "User updated.": "用户已更新。",
  "Activity log retention saved.": "活动日志保留时长已保存。",
- "Full-text index unavailable: {problem}.": "全文索引不可用：{problem}。",
- "Full-text index: waiting for its first round.": "全文索引：正在等待第一轮。",
- "Full-text index: {count} message": {
-  "other": "全文索引：{count} 封邮件"
+ "Mail indexing unavailable: {problem}.": "邮件索引不可用：{problem}。",
+ "Mail indexing: waiting for its first round.": "邮件索引：正在等待第一轮。",
+ "Mail indexing: {count} message": {
+  "other": "邮件索引：{count} 封邮件"
  },
  "Attached files: {read} read, {failed} failed": "附件：已读取 {read} 个，失败 {failed} 个",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "other": "按含义搜索：{done}/{count} 封邮件，从最新的开始。"
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "other": "自然语言搜索：{done}/{count} 封邮件，从最新的开始。"
  },
  "Index unavailable: {problem}.": "索引不可用：{problem}。",
  "Index: waiting for its first round.": "索引：正在等待第一轮。",
@@ -1006,19 +1005,19 @@
  "SMTP OK.": "SMTP 正常。",
  "The owner of the gateway is always an administrator.": "网关的所有者始终是管理员。",
  "You cannot remove your own administrator rights.": "你不能移除自己的管理员权限。",
- "Full-text index with attachments and OCR: {count} message": {
-  "other": "包含附件和 OCR 的全文索引：{count} 封邮件"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "other": "包含附件和 OCR 的邮件索引：{count} 封邮件"
  },
- "Full-text index with attachments: {count} message": {
-  "other": "包含附件的全文索引：{count} 封邮件"
+ "Mail indexing with attachments: {count} message": {
+  "other": "包含附件的邮件索引：{count} 封邮件"
  },
  "{count} still to read": "还有 {count} 待读取",
  "updated {age}": "{age}更新",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR：{text} 张图片和扫描件有文字，{blank} 张没有，{failed} 张失败",
  "(counted on {done} of {total} messages)": "（基于 {total} 封邮件中的 {done} 封统计）",
- "Search by meaning stopped: {problem}.": "按含义搜索已停止：{problem}。",
- "Search by meaning: all {count} message.": {
-  "other": "按含义搜索：全部 {count} 封邮件。"
+ "Natural-language search stopped: {problem}.": "自然语言搜索已停止：{problem}。",
+ "Natural-language search: all {count} message.": {
+  "other": "自然语言搜索：全部 {count} 封邮件。"
  },
  "read {age}": "{age}读取",
  "inbox at once, other folders every {minutes} min": "收件箱即时，其他文件夹每 {minutes} 分钟",
@@ -1073,7 +1072,7 @@
  "Delete {email} and everything they set up here?": "删除 {email} 以及其在这里设置的所有内容？",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "其通行密钥、{connectors}（含 {mailboxes}和{calendars}）以及活动日志都将被删除。使用这些连接器的代理会立即失去访问权限。邮件和日历服务器上的内容不受影响。此操作无法撤销。",
  "Delete user": "删除用户",
- "Search by meaning: all {count}.": "按含义搜索：全部 {count}。",
+ "Natural-language search: all {count}.": "自然语言搜索：全部 {count}。",
  "verification failed": "验证失败",
  "Themes saved. The cloud follows in a minute or two.": "主题已保存。词云会在一两分钟内更新。",
  "Give the connector a name.": "请为连接器命名。",
@@ -1092,7 +1091,7 @@
  "That address book is no longer there.": "该通讯录已不存在。",
  "That address book is already gone.": "该通讯录已被移除。",
  "Connectors are not touched: agents keep their access.": "连接器不受影响：代理保留其访问权限。",
- "Search by meaning: {done} of {count}.": "按含义搜索：{done}/{count}。",
+ "Natural-language search: {done} of {count}.": "自然语言搜索：{done}/{count}。",
  "The mailbox was not saved.": "邮箱未保存。",
  "Not saved. {error}": "未保存。{error}",
  "The calendar was not saved.": "日历未保存。",
@@ -1310,8 +1309,7 @@
  "Rule {number}: this Sieve test cannot be read.": "规则 {number}：无法读取此 Sieve 测试。",
  "Rule {number}: give one size.": "规则 {number}：只能填写一个大小。",
  "Background tasks": "后台任务",
- "Mail index": "邮件索引",
- "Search by meaning": "按含义搜索",
+ "Natural-language search": "自然语言搜索",
  "Inbox watch": "收件箱监视",
  "Mail count": "邮件统计",
  "Calendar count": "日历统计",

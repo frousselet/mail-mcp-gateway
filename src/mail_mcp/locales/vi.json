@@ -202,7 +202,7 @@
  "Outgoing mail": "Thư đi",
  "Calendar": "Lịch",
  "Contacts": "Danh bạ",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "Bật \"Tìm theo ý nghĩa\" trong cài đặt của hộp thư để xem các chủ đề trong thư.",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "Bật \"Tìm kiếm bằng ngôn ngữ tự nhiên\" trong cài đặt của hộp thư để xem các chủ đề trong thư.",
  "{count} calendar account": {
   "other": "{count} tài khoản lịch"
  },
@@ -384,6 +384,8 @@
  "Call": "Lệnh gọi",
  "Close": "Đóng",
  "Calls": "Lệnh gọi",
+ "Mail indexing": "Lập chỉ mục thư",
+ "Calendar indexing": "Lập chỉ mục lịch",
  "Received mail": "Thư đã nhận",
  "Custom": "Tùy chỉnh",
  "Duration": "Thời lượng",
@@ -542,7 +544,6 @@
  "Stop": "Dừng",
  "Wait": "Chờ",
  "{name}: {done} of {total}, {share}": "{name}: {done} trên {total}, {share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "Đếm trên {done} trong {total} thư: các thư còn lại đã được đọc trước khi bắt đầu đếm.",
  "Last round failed: {error}": "Lượt gần nhất bị lỗi: {error}",
  "Up to date": "Đã cập nhật",
  "Unavailable": "Không khả dụng",
@@ -552,13 +553,11 @@
  "Waiting for its first round.": "Đang chờ lượt đầu tiên.",
  "Attachments and OCR": "Tệp đính kèm và OCR",
  "Text": "Văn bản",
- "Meaning": "Ý nghĩa",
+ "Natural language": "Ngôn ngữ tự nhiên",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "Chưa có hộp thư nào được lập chỉ mục. Hãy bật trong cài đặt của hộp thư.",
  "The index cannot run: {problem}.": "Chỉ mục không chạy được: {problem}.",
- "Full-text index": "Chỉ mục toàn văn",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "Chưa có tài khoản lịch nào được lập chỉ mục. Hãy bật trong cài đặt của tài khoản lịch.",
  "The calendar index cannot run: {problem}.": "Chỉ mục lịch không chạy được: {problem}.",
- "Calendar index": "Chỉ mục lịch",
  "{used} of {limit}": "{used} trên {limit}",
  "No mailbox.": "Không có hộp thư.",
  "Edit": "Sửa",
@@ -706,7 +705,7 @@
  "scans with text": "bản quét có chữ",
  "No file": "Không có tệp",
  "Not written yet": "Chưa ghi",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "Văn bản: thư đã đọc, kèm tệp đính kèm tùy theo cài đặt của từng hộp thư. Ý nghĩa: thư mới nhất trước. Tệp: tệp đính kèm đã cho ra chữ. Tệp mã hóa được lưu nhiều nhất mỗi giờ một lần, và khi cổng dừng.",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "Văn bản: thư đã đọc, kèm tệp đính kèm tùy theo cài đặt của từng hộp thư. Ngôn ngữ tự nhiên: thư mới nhất trước. Tệp: thư đã được đọc tệp đính kèm. Tệp mã hóa được lưu nhiều nhất mỗi giờ một lần, và khi cổng dừng.",
  "Messages only": "Chỉ thư",
  "Files": "Tệp",
  "Update now": "Cập nhật ngay",
@@ -790,7 +789,7 @@
  "{count} sent": {
   "other": "{count} đã gửi"
  },
- "The search by meaning is still reading your mail.": "Tìm kiếm theo ý nghĩa vẫn đang đọc thư của bạn.",
+ "The natural-language search is still reading your mail.": "Tìm kiếm bằng ngôn ngữ tự nhiên vẫn đang đọc thư của bạn.",
  "{count} mailbox not read yet.": {
   "other": "{count} hộp thư chưa được đọc."
  },
@@ -985,14 +984,14 @@
  "New link created; the previous one no longer works. It is shown only now.": "Đã tạo liên kết mới; liên kết trước không còn hoạt động. Liên kết chỉ hiển thị lúc này.",
  "User updated.": "Đã cập nhật người dùng.",
  "Activity log retention saved.": "Đã lưu thời hạn giữ nhật ký hoạt động.",
- "Full-text index unavailable: {problem}.": "Chỉ mục toàn văn không khả dụng: {problem}.",
- "Full-text index: waiting for its first round.": "Chỉ mục toàn văn: đang chờ lượt đầu tiên.",
- "Full-text index: {count} message": {
-  "other": "Chỉ mục toàn văn: {count} thư"
+ "Mail indexing unavailable: {problem}.": "Lập chỉ mục thư không khả dụng: {problem}.",
+ "Mail indexing: waiting for its first round.": "Lập chỉ mục thư: đang chờ lượt đầu tiên.",
+ "Mail indexing: {count} message": {
+  "other": "Lập chỉ mục thư: {count} thư"
  },
  "Attached files: {read} read, {failed} failed": "Tệp đính kèm: {read} đã đọc, {failed} lỗi",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "other": "Tìm kiếm theo ý nghĩa: {done} trên {count} thư, mới nhất trước."
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "other": "Tìm kiếm bằng ngôn ngữ tự nhiên: {done} trên {count} thư, mới nhất trước."
  },
  "Index unavailable: {problem}.": "Chỉ mục không khả dụng: {problem}.",
  "Index: waiting for its first round.": "Chỉ mục: đang chờ lượt đầu tiên.",
@@ -1006,19 +1005,19 @@
  "SMTP OK.": "SMTP OK.",
  "The owner of the gateway is always an administrator.": "Chủ sở hữu cổng luôn là quản trị viên.",
  "You cannot remove your own administrator rights.": "Bạn không thể gỡ quyền quản trị của chính mình.",
- "Full-text index with attachments and OCR: {count} message": {
-  "other": "Chỉ mục toàn văn có tệp đính kèm và OCR: {count} thư"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "other": "Lập chỉ mục thư có tệp đính kèm và OCR: {count} thư"
  },
- "Full-text index with attachments: {count} message": {
-  "other": "Chỉ mục toàn văn có tệp đính kèm: {count} thư"
+ "Mail indexing with attachments: {count} message": {
+  "other": "Lập chỉ mục thư có tệp đính kèm: {count} thư"
  },
  "{count} still to read": "còn {count} cần đọc",
  "updated {age}": "cập nhật {age}",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR: {text} hình ảnh và bản quét có chữ, {blank} không có, {failed} lỗi",
  "(counted on {done} of {total} messages)": "(đếm trên {done} trong {total} thư)",
- "Search by meaning stopped: {problem}.": "Tìm kiếm theo ý nghĩa đã dừng: {problem}.",
- "Search by meaning: all {count} message.": {
-  "other": "Tìm kiếm theo ý nghĩa: đủ {count} thư."
+ "Natural-language search stopped: {problem}.": "Tìm kiếm bằng ngôn ngữ tự nhiên đã dừng: {problem}.",
+ "Natural-language search: all {count} message.": {
+  "other": "Tìm kiếm bằng ngôn ngữ tự nhiên: đủ {count} thư."
  },
  "read {age}": "đã đọc {age}",
  "inbox at once, other folders every {minutes} min": "hộp thư đến ngay lập tức, thư mục khác mỗi {minutes} phút",
@@ -1073,7 +1072,7 @@
  "Delete {email} and everything they set up here?": "Xóa {email} và mọi thứ họ đã thiết lập ở đây?",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "Khóa truy cập, {connectors} cùng {mailboxes} và {calendars}, và nhật ký hoạt động của họ sẽ bị xóa. Các tác nhân dùng những trình kết nối đó mất quyền truy cập ngay. Không có gì trên máy chủ thư và máy chủ lịch bị đụng đến. Không thể hoàn tác.",
  "Delete user": "Xóa người dùng",
- "Search by meaning: all {count}.": "Tìm kiếm theo ý nghĩa: đủ {count}.",
+ "Natural-language search: all {count}.": "Tìm kiếm bằng ngôn ngữ tự nhiên: đủ {count}.",
  "verification failed": "xác minh không thành công",
  "Themes saved. The cloud follows in a minute or two.": "Đã lưu chủ đề. Đám mây từ sẽ cập nhật trong một hai phút.",
  "Give the connector a name.": "Hãy đặt tên cho trình kết nối.",
@@ -1092,7 +1091,7 @@
  "That address book is no longer there.": "Sổ địa chỉ đó không còn nữa.",
  "That address book is already gone.": "Sổ địa chỉ đó đã không còn.",
  "Connectors are not touched: agents keep their access.": "Trình kết nối không bị đụng đến: các tác nhân vẫn giữ quyền truy cập.",
- "Search by meaning: {done} of {count}.": "Tìm kiếm theo ý nghĩa: {done} trên {count}.",
+ "Natural-language search: {done} of {count}.": "Tìm kiếm bằng ngôn ngữ tự nhiên: {done} trên {count}.",
  "The mailbox was not saved.": "Chưa lưu hộp thư.",
  "Not saved. {error}": "Chưa lưu. {error}",
  "The calendar was not saved.": "Chưa lưu lịch.",
@@ -1310,8 +1309,7 @@
  "Rule {number}: this Sieve test cannot be read.": "Quy tắc {number}: không đọc được phép thử Sieve này.",
  "Rule {number}: give one size.": "Quy tắc {number}: chỉ nhập một kích thước.",
  "Background tasks": "Tác vụ nền",
- "Mail index": "Chỉ mục thư",
- "Search by meaning": "Tìm theo ý nghĩa",
+ "Natural-language search": "Tìm kiếm bằng ngôn ngữ tự nhiên",
  "Inbox watch": "Theo dõi hộp thư đến",
  "Mail count": "Đếm thư",
  "Calendar count": "Đếm lịch",

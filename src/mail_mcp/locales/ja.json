@@ -202,7 +202,7 @@
  "Outgoing mail": "送信メール",
  "Calendar": "カレンダー",
  "Contacts": "連絡先",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "メールボックスの設定で「意味による検索」をオンにすると、メールのテーマが表示されます。",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "メールボックスの設定で「自然言語検索」をオンにすると、メールのテーマが表示されます。",
  "{count} calendar account": {
   "other": "{count} 件のカレンダーアカウント"
  },
@@ -384,6 +384,8 @@
  "Call": "呼び出し",
  "Close": "閉じる",
  "Calls": "呼び出し",
+ "Mail indexing": "メールのインデックス作成",
+ "Calendar indexing": "カレンダーのインデックス作成",
  "Received mail": "受信メール",
  "Custom": "カスタム",
  "Duration": "期間",
@@ -542,7 +544,6 @@
  "Stop": "停止",
  "Wait": "待機",
  "{name}: {done} of {total}, {share}": "{name}：{total} 中 {done}、{share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "{total} 通中 {done} 通で集計。残りは集計開始前に読み取られました。",
  "Last round failed: {error}": "前回の処理は失敗しました：{error}",
  "Up to date": "最新",
  "Unavailable": "利用不可",
@@ -552,13 +553,11 @@
  "Waiting for its first round.": "最初の処理を待っています。",
  "Attachments and OCR": "添付ファイルと OCR",
  "Text": "テキスト",
- "Meaning": "意味",
+ "Natural language": "自然言語",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "インデックス対象のメールボックスはありません。メールボックスの設定でオンにしてください。",
  "The index cannot run: {problem}.": "インデックスを実行できません：{problem}。",
- "Full-text index": "全文インデックス",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "インデックス対象のカレンダーアカウントはありません。カレンダーアカウントの設定でオンにしてください。",
  "The calendar index cannot run: {problem}.": "カレンダーのインデックスを実行できません：{problem}。",
- "Calendar index": "カレンダーのインデックス",
  "{used} of {limit}": "{limit} 中 {used}",
  "No mailbox.": "メールボックスはありません。",
  "Edit": "編集",
@@ -706,7 +705,7 @@
  "scans with text": "件のスキャンからテキストを取得",
  "No file": "ファイルなし",
  "Not written yet": "未保存",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "テキスト：読み取ったメール（各メールボックスの設定に応じて添付ファイルも）。意味：新しいものから。ファイル：テキストを取得できた添付ファイル。暗号化ファイルは最大 1 時間に 1 回、およびゲートウェイの停止時に保存されます。",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "テキスト：読み取ったメール（各メールボックスの設定に応じて添付ファイルも）。自然言語：新しいものから。ファイル：添付ファイルを読み取ったメール。暗号化ファイルは最大 1 時間に 1 回、およびゲートウェイの停止時に保存されます。",
  "Messages only": "メールのみ",
  "Files": "ファイル",
  "Update now": "今すぐ更新",
@@ -790,7 +789,7 @@
  "{count} sent": {
   "other": "{count} 通送信"
  },
- "The search by meaning is still reading your mail.": "意味による検索はまだメールを読み取っています。",
+ "The natural-language search is still reading your mail.": "自然言語検索はまだメールを読み取っています。",
  "{count} mailbox not read yet.": {
   "other": "{count} 個のメールボックスがまだ読み取られていません。"
  },
@@ -985,14 +984,14 @@
  "New link created; the previous one no longer works. It is shown only now.": "新しいリンクを作成しました。前のリンクは使えません。表示されるのは今だけです。",
  "User updated.": "ユーザーを更新しました。",
  "Activity log retention saved.": "アクティビティログの保持期間を保存しました。",
- "Full-text index unavailable: {problem}.": "全文インデックスは利用できません：{problem}。",
- "Full-text index: waiting for its first round.": "全文インデックス：最初の処理を待っています。",
- "Full-text index: {count} message": {
-  "other": "全文インデックス：{count} 通"
+ "Mail indexing unavailable: {problem}.": "メールのインデックス作成は利用できません：{problem}。",
+ "Mail indexing: waiting for its first round.": "メールのインデックス作成：最初の処理を待っています。",
+ "Mail indexing: {count} message": {
+  "other": "メールのインデックス作成：{count} 通"
  },
  "Attached files: {read} read, {failed} failed": "添付ファイル：読み取り {read}、失敗 {failed}",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "other": "意味による検索：{count} 通中 {done} 通、新しいものから。"
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "other": "自然言語検索：{count} 通中 {done} 通、新しいものから。"
  },
  "Index unavailable: {problem}.": "インデックスは利用できません：{problem}。",
  "Index: waiting for its first round.": "インデックス：最初の処理を待っています。",
@@ -1006,19 +1005,19 @@
  "SMTP OK.": "SMTP OK。",
  "The owner of the gateway is always an administrator.": "ゲートウェイの所有者は常に管理者です。",
  "You cannot remove your own administrator rights.": "自分の管理者権限は外せません。",
- "Full-text index with attachments and OCR: {count} message": {
-  "other": "添付ファイルと OCR を含む全文インデックス：{count} 通"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "other": "添付ファイルと OCR を含むメールのインデックス作成：{count} 通"
  },
- "Full-text index with attachments: {count} message": {
-  "other": "添付ファイルを含む全文インデックス：{count} 通"
+ "Mail indexing with attachments: {count} message": {
+  "other": "添付ファイルを含むメールのインデックス作成：{count} 通"
  },
  "{count} still to read": "残り {count}",
  "updated {age}": "{age}に更新",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR：テキストのある画像とスキャン {text}、なし {blank}、失敗 {failed}",
  "(counted on {done} of {total} messages)": "（{total} 通中 {done} 通で集計）",
- "Search by meaning stopped: {problem}.": "意味による検索は停止しました：{problem}。",
- "Search by meaning: all {count} message.": {
-  "other": "意味による検索：全 {count} 通。"
+ "Natural-language search stopped: {problem}.": "自然言語検索は停止しました：{problem}。",
+ "Natural-language search: all {count} message.": {
+  "other": "自然言語検索：全 {count} 通。"
  },
  "read {age}": "{age}に読み取り",
  "inbox at once, other folders every {minutes} min": "受信トレイは即時、ほかのフォルダは {minutes} 分ごと",
@@ -1073,7 +1072,7 @@
  "Delete {email} and everything they set up here?": "{email} と、その人がここで設定したすべてを削除しますか？",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "パスキー、{connectors}（{mailboxes}と{calendars}を含む）、アクティビティログが削除されます。それらのコネクタを使うエージェントはすぐにアクセスを失います。メールサーバーとカレンダーサーバー上のものには触れません。この操作は元に戻せません。",
  "Delete user": "ユーザーを削除",
- "Search by meaning: all {count}.": "意味による検索：全 {count}。",
+ "Natural-language search: all {count}.": "自然言語検索：全 {count}。",
  "verification failed": "検証に失敗しました",
  "Themes saved. The cloud follows in a minute or two.": "テーマを保存しました。1、2 分でワードクラウドに反映されます。",
  "Give the connector a name.": "コネクタに名前を付けてください。",
@@ -1092,7 +1091,7 @@
  "That address book is no longer there.": "そのアドレス帳はもうありません。",
  "That address book is already gone.": "そのアドレス帳はすでにありません。",
  "Connectors are not touched: agents keep their access.": "コネクタには触れません。エージェントのアクセスはそのままです。",
- "Search by meaning: {done} of {count}.": "意味による検索：{count} 中 {done}。",
+ "Natural-language search: {done} of {count}.": "自然言語検索：{count} 中 {done}。",
  "The mailbox was not saved.": "メールボックスは保存されませんでした。",
  "Not saved. {error}": "保存されませんでした。{error}",
  "The calendar was not saved.": "カレンダーは保存されませんでした。",
@@ -1310,8 +1309,7 @@
  "Rule {number}: this Sieve test cannot be read.": "ルール {number}：この Sieve テストを読み取れません。",
  "Rule {number}: give one size.": "ルール {number}：サイズは 1 つだけ指定してください。",
  "Background tasks": "バックグラウンドタスク",
- "Mail index": "メールのインデックス",
- "Search by meaning": "意味による検索",
+ "Natural-language search": "自然言語検索",
  "Inbox watch": "受信トレイの監視",
  "Mail count": "メールの集計",
  "Calendar count": "カレンダーの集計",

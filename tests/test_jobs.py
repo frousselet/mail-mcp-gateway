@@ -297,7 +297,7 @@ def test_the_tasks_read_in_the_language_of_the_page():
         html = ui.jobs_list(view)
     finally:
         i18n.LANGUAGE.reset(token)
-    assert "Index du courrier" in html and "Planifiées" in html
+    assert "Indexation des mails" in html and "Planifiées" in html
     assert "2 nouveaux messages indexés" in html
     assert "Prochaine exécution à" in html and 'data-ts-part="time"' in html
     assert "Dernière exécution <time" in html and ">à l&#x27;instant</time>" in html  # 30 s ago

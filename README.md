@@ -168,7 +168,7 @@ filters it. Tick **Index events and tasks** on a calendar account (off by
 default) and the gateway keeps its own index of every event and task of every
 calendar and task list, whatever their dates: `search_calendars` searches the
 titles, places, categories, organizer, attendees and notes at once, case and
-accents ignored. Tick **Search by meaning** and it also finds them by what
+accents ignored. Tick **Natural-language search** and it also finds them by what
 they are about, with the model of the mail's search by meaning (see below).
 
 The index is held in memory, with a copy on disk sealed like the mail's index
@@ -539,7 +539,7 @@ are kept for it, in memory.
 
 ### Search by meaning
 
-`search_fulltext` finds the words of a query. Tick **Search by meaning** on
+`search_fulltext` finds the words of a query. Tick **Natural-language search** on
 an indexed mailbox (off by default) and `search_semantic` also finds messages
 by what they are about, whatever their words: "facture EDF à payer" finds
 "Votre facture d'électricité de novembre est disponible", "réunion des
@@ -660,7 +660,7 @@ whatever its age: one name per theme, up to 40, the bigger the more messages
 (the size follows the square root of a theme's share of the biggest, so the
 area of a name follows its count), the biggest in the middle; the count and
 share of each theme are in its tooltip. It uses the vectors of the search by
-meaning, so only the mailboxes with **Search by meaning** count, and only
+meaning, so only the mailboxes with **Natural-language search** count, and only
 the mail received (Sent, Drafts, Junk and Trash left out).
 
 - **Your list of themes**: the names come first from a list of 20 themes, in
@@ -804,23 +804,25 @@ administrator made one. Every other account gets a "page not found" there.
   kept for an hour (sealed on disk too, so a restart shows them at once); the
   page reloads itself once they are in.
   **Count messages again** forces a new count.
-- **Full-text index**: first, in a sentence, what is left (mailboxes waiting
+- **Mail indexing**: first, in a sentence, what is left (mailboxes waiting
   for their first round or failing, messages left to read, messages left to
   read by meaning) or that it is up to date. Then each indexed mailbox with its
   owner, what it reads (messages only, attachments, attachments and OCR) and
-  its folders, a bar and a count for each step (**Text**: messages read out of
-  those on the server, 5,200 of 12,600, 41%; **By meaning**: messages with a
-  vector, or Off), what reading its attached files gave (**Files**: files that
-  gave text and readers that failed or ran out of time; with OCR, pictures and
-  scans in which it found text, those without, OCR that failed, and messages
-  left to read), its date range, last update and state. The files are counted
-  message by message as they are read: mail read by an earlier release is not
-  in the counts, and the page says on how many messages they stand. Below, the
+  its folders, a share, a bar and what was done out of the whole for each step
+  (**Text**: messages read out of those on the server, 41%, 5,200 / 12,600;
+  **Natural language**: messages with a vector, or Off; **Files**: messages
+  whose attached files were read), the number of files that gave text, and in
+  the tooltip what reading them gave (readers that failed or ran out of time;
+  with OCR, pictures and scans in which it found text, those without, OCR that
+  failed, and messages left to read), its first and last dates in full, last
+  update and state. The files are counted message by message as they are read;
+  mail indexed by an earlier release, before the counts, is read again, newest
+  first, so that every file is indexed and counted. Below, the
   size in memory, the encrypted file, the last round and how long it took, the
   round interval, the search by meaning overall, and the files and OCR of every
   mailbox in all. **Update the index now** starts a round. The line of each
   mailbox on the connectors page gives the same figures in a sentence.
-- **Calendar index**: the same for the events and tasks of each indexed
+- **Calendar indexing**: the same for the events and tasks of each indexed
   calendar account: how many, how many read by meaning, when last read.
 - While an index still has something to read, both sections update by
   themselves every 10 seconds (the page asks `/admin/indexes`, the sections

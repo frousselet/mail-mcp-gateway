@@ -1624,7 +1624,7 @@ def _themes_chart(figures: dict[str, Any]) -> str:
     )
     if not figures.get("themes_wanted"):
         message = tr(
-            "Turn on \u201cSearch by meaning\u201d in a mailbox's settings "
+            "Turn on \u201cNatural-language search\u201d in a mailbox's settings "
             "to see the themes of its mail."
         )
     elif found is None:
@@ -1632,7 +1632,7 @@ def _themes_chart(figures: dict[str, Any]) -> str:
     elif found.reason == "failed":
         message = tr("The themes could not be found. The server log says why.")
     elif not named and figures.get("themes_reading"):
-        message = tr("The search by meaning is still reading your mail.")
+        message = tr("The natural-language search is still reading your mail.")
     elif not found.labels:
         message = tr("Too few messages: {count}, {needed} needed.",
                      count=_number(found.messages), needed=num(themes.MIN_MESSAGES))
@@ -2177,7 +2177,7 @@ def mailbox_form_page(
                   "processor. Changing this reads the mailbox again."),
                   checked=_checked(values, "index_ocr"), line_id="index_ocr_label",
                   inactive=not (indexed and _checked(values, "index_attachments")))
-        + _switch("index_semantic", tr("Search by meaning"),
+        + _switch("index_semantic", tr("Natural-language search"),
                   tr("The agent also finds messages by what they are about, not only by their "
                   "words. Computed on this server, newest messages first. Nothing is sent "
                   "elsewhere."),
@@ -2285,7 +2285,7 @@ def mailbox_form_page(
                 title=tr("Rights"), name="shield", span="span-12",
                 ident="f-access")
         + _tile(limits, title=tr("Sending limits"), name="gauge", span="span-6", ident="f-limits")
-        + _tile(index, title=tr("Full-text index"), name="database", span="span-6",
+        + _tile(index, title=tr("Mail indexing"), name="database", span="span-6",
                 ident="f-index")
         + _tile(sorting, title=tr("Rules and filters"), name="filter", span="span-12",
                 ident="f-rules")
@@ -2295,7 +2295,7 @@ def mailbox_form_page(
     sections = [
         ("f-account", tr("Account")), ("f-servers", tr("Servers")),
         ("f-access", tr("Rights")), ("f-limits", tr("Sending limits")),
-        ("f-index", tr("Full-text index")), ("f-rules", tr("Rules and filters")),
+        ("f-index", tr("Mail indexing")), ("f-rules", tr("Rules and filters")),
         ("identity", tr("Identity")), ("advanced", tr("Advanced")),
     ]
     # Changing a mailbox: one section at a time. Adding one: the whole form,
@@ -2460,7 +2460,7 @@ def _dav_form(
                     tr("The agent searches all of them at once, whatever their dates. Kept on "
                     "this server, encrypted on disk."),
                     checked=_checked(values, "index"))
-            + _switch("index_semantic", tr("Search by meaning"),
+            + _switch("index_semantic", tr("Natural-language search"),
                       tr("The agent also finds events and tasks by what they are about, not only "
                       "by their words. Computed on this server. Nothing is sent elsewhere."),
                       checked=_checked(values, "index_semantic"),
@@ -3035,6 +3035,14 @@ def _date(stamp: float) -> str:
     return _time.strftime("%Y-%m-%d", _time.gmtime(stamp)) if stamp else ""
 
 
+def _long_date(stamp: float) -> str:
+    """"3 Mar 2026", in the language of the page (UTC)."""
+    import time as _time
+
+    day = _time.gmtime(stamp)
+    return i18n.day_month_year(day.tm_mday, day.tm_mon, day.tm_year)
+
+
 SIGNUP_STATES = {
     "closed": (
         N_("Closed"),
@@ -3083,8 +3091,8 @@ def _user_badges(user: dict[str, Any], me: str, now: float) -> str:
 
 ADMIN_SECTIONS = [
     ("users", N_("Users")),
-    ("index", N_("Full-text index")),
-    ("calendars", N_("Calendar index")),
+    ("index", N_("Mail indexing")),
+    ("calendars", N_("Calendar indexing")),
     ("log", N_("Activity log")),
     ("signup", N_("Sign-up")),
     ("system", N_("System")),
@@ -3372,13 +3380,20 @@ def _system_section(system: dict[str, Any], now: float) -> str:
 
 
 def _gauge(label: str, share: float | None, value: str, *, tone: str = "",
-           title: str = "") -> str:
-    """A small ring with its word under it, for a row of figures."""
+           title: str = "", count: str = "") -> str:
+    """A small bar with its word under it, for a row of figures; ``count``
+    adds what was done out of the whole, under the bar."""
     hover = f' title="{esc(title)}"' if title else ""
+    done = f'<small class="gauge-count">{esc(count)}</small>' if count else ""
     return (
         f'<div class="gauge"{hover}>{_level(share, value, label, tone=tone, size="sm")}'
-        f"<span>{esc(label)}</span></div>"
+        f"{done}<span>{esc(label)}</span></div>"
     )
+
+
+def _out_of(done: int, total: int) -> str:
+    """"3 120 / 13 000": how many were done out of how many."""
+    return f"{_number(done)} / {_number(total)}"
 
 
 def _reading_gauge(label: str, pair: tuple[int, int] | None, *, on: bool = True,
@@ -3396,10 +3411,10 @@ def _reading_gauge(label: str, pair: tuple[int, int] | None, *, on: bool = True,
     if total <= 0:
         return _gauge(label, None, "0", tone="idle", title=tr("{name}: nothing to read", name=label))
     if done >= total:
-        return _gauge(label, 1.0, pct(1), tone="good",
+        return _gauge(label, 1.0, pct(1), tone="good", count=_out_of(total, total),
                       title=tr("{name}: all {total}", name=label, total=_number(total)))
     share = done * 100 // total  # never 100% before the end
-    return _gauge(label, done / total, pct(share / 100),
+    return _gauge(label, done / total, pct(share / 100), count=_out_of(done, total),
                   title=tr("{name}: {done} of {total}, {share}", name=label, done=_number(done),
                            total=_number(total), share=pct(share / 100)))
 
@@ -3416,12 +3431,6 @@ def _files_words(figures: dict[str, Any], ocr: bool, backlog: int = 0) -> list[s
         if backlog:
             line += ", " + trn("{count} message left", "{count} messages left", backlog)
         lines.append(line)
-    if figures["counted"] < figures["readable"]:
-        lines.append(
-            tr("Counted on {done} of {total} messages: the others were read before the "
-               "counts began.", done=_number(figures["counted"]),
-               total=_number(figures["readable"]))
-        )
     return lines
 
 
@@ -3468,19 +3477,19 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         _fact(_level(index["messages"] / total if total else None,
                     pct(index["messages"] * 100 // total / 100) if total else "-",
                     tone="good" if not index["backlog"] else "", size="sm"),
-              _number(index["messages"]), tr("Text"), title=text_tip),
+              _out_of(index["messages"], total), tr("Text"), title=text_tip),
     ]
     if meaning.get("enabled"):
         if not meaning["available"]:
-            reading.append(_fact(_ico("brain", "bad", "sm"), tr("Stopped"), tr("Meaning"),
+            reading.append(_fact(_ico("brain", "bad", "sm"), tr("Stopped"), tr("Natural language"),
                                  title=meaning["problem"] or tr("no model")))
         elif meaning["mailboxes"] and meaning["total"]:
             done, whole = meaning["done"], meaning["total"]
             reading.append(_fact(
                 _level(done / whole, pct(done * 100 // whole / 100),
                       tone="good" if done >= whole else "", size="sm"),
-                _number(done), tr("Meaning"),
-                title=tr("{name}: {done} of {total}, {share}", name=tr("Meaning"),
+                _out_of(done, whole), tr("Natural language"),
+                title=tr("{name}: {done} of {total}, {share}", name=tr("Natural language"),
                          done=_number(done), total=_number(whole),
                          share=pct(done * 100 // whole / 100))))
     if index["round_finished_at"]:
@@ -3515,7 +3524,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         (tr("Storage"), storage),
         tip=tr(
             "Text: messages read, with their attachments as each mailbox asks. "
-            "By meaning: newest first. Files: attached files that gave text. "
+            "Natural language: newest first. Files: messages whose attached files are read. "
             "The encrypted file is saved at most once an hour, and when the gateway stops.")
         + (" " + tr("Themes: a language model names the themes of the home page, apart "
                     "from the index and at low priority, on {threads} threads.",
@@ -3542,15 +3551,13 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
         chips = ([f'<span class="mini">{icon("user")}{esc(box["owner"])}</span>'] if owners else [])
         chips.append(f'<span class="mini">{icon("folder")}{esc(reads)}</span>')
         if detail and detail["oldest"] and detail["newest"]:
-            chips.append(
-                f'<span class="mini" title="{esc(tr("{start} to {end}", start=_date(detail["oldest"]), end=_date(detail["newest"])))}">'
-                f'{icon("calendar-days")}'
-                f'{esc(tr("{start} to {end}", start=_date(detail["oldest"])[:4], end=_date(detail["newest"])[:4]))}</span>'
-            )
+            span = tr("{start} to {end}", start=_long_date(detail["oldest"]),
+                      end=_long_date(detail["newest"]))
+            chips.append(f'<span class="mini">{icon("calendar-days")}{esc(span)}</span>')
         text = _reading_gauge(
             tr("Text"), (status["messages"], status["messages"] + status["backlog"]) if status
             else None)
-        by_meaning = _reading_gauge(tr("Meaning"), box["vectors"], on=bool(box["semantic"]),
+        by_meaning = _reading_gauge(tr("Natural language"), box["vectors"], on=bool(box["semantic"]),
                                     stopped=stopped)
         if not box["attachments"]:
             attached = _gauge(tr("Files"), None, tr("Off"), tone="idle")
@@ -3558,16 +3565,25 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
             attached = _gauge(tr("Files"), None, tr("Wait"), tone="idle",
                               title=tr("{name}: waiting", name=tr("Files")))
         else:
-            lines = _files_words(box["files"], box["ocr"], status["backlog"] if status else 0)
+            # How many messages had their files read, of those whose files
+            # are read: the ones indexed before the counts are read again.
             figures = box["files"]
-            readable = figures["files"] + figures["failed"]
-            attached = _gauge(
-                tr("Files"), figures["files"] / readable if readable else None,
-                _compact(figures["files"]),
-                tone="good" if not figures["failed"] else "warn",
-                title=" ".join(f"{line}." if not line.endswith(".") else line
-                               for line in lines),
-            )
+            tip = " ".join(f"{line}." if not line.endswith(".") else line
+                           for line in _files_words(figures, box["ocr"],
+                                                    status["backlog"] if status else 0))
+            done, whole = min(figures["counted"], figures["readable"]), figures["readable"]
+            if whole <= 0:
+                attached = _gauge(tr("Files"), None, "0", tone="idle", title=tip)
+            else:
+                finished = done >= whole
+                attached = _gauge(
+                    tr("Files"), done / whole, pct(1 if finished else done * 100 // whole / 100),
+                    count=_out_of(done, whole),
+                    tone=("warn" if figures["failed"] else "good") if finished else "",
+                    title=tip,
+                )
+            chips.append(f'<span class="mini" title="{esc(tip)}">{icon("paperclip")}'
+                         f'{esc(trn("{count} file", "{count} files", figures["files"]))}</span>')
         updated = (
             f'<time class="row-age" title="{esc(_utc(status["synced_at"]))}">'
             f'{esc(_short_age(status["synced_at"], now))}</time>'
@@ -3580,7 +3596,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
   <td class="index-what"><a class="row-title" href="/admin/mailboxes/{esc(box["account_id"])}">{esc(box["address"])}</a>
   <span class="row-sub minis">{"".join(chips)}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
   <td class="index-gauge"><span class="label">{tr("Text")}</span>{text}</td>
-  <td class="index-gauge"><span class="label">{tr("Meaning")}</span>{by_meaning}</td>
+  <td class="index-gauge"><span class="label">{tr("Natural language")}</span>{by_meaning}</td>
   <td class="index-gauge"><span class="label">{tr("Files")}</span>{attached}</td>
   <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
 </tr>"""
@@ -3588,7 +3604,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
     listing = (
         f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
         f'<th scope="col">{tr("Mailbox")}</th><th scope="col">{tr("Text")}</th>'
-        f'<th scope="col">{tr("Meaning")}</th><th scope="col">{tr("Files")}</th>'
+        f'<th scope="col">{tr("Natural language")}</th><th scope="col">{tr("Files")}</th>'
         f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table></div>'
         if rows
@@ -3606,7 +3622,7 @@ def _index_section(index: dict[str, Any], now: float, live: str = "") -> str:
     )
     return _tile(
         f"{problem}{strip if index['available'] and boxes else ''}{listing}",
-        title=tr("Full-text index"), name="database", span="span-12", ident="index",
+        title=tr("Mail indexing"), name="database", span="span-12", ident="index",
         action=f"{live}{state}{action}",
     )
 
@@ -3658,7 +3674,7 @@ def _calendar_index_section(
                 f'<span class="mini" title="{tr("Tasks")}">{icon("list-checks")}'
                 f'{esc(trn("{count} task", "{count} tasks", status["tasks"]))}</span>'
             )
-        by_meaning = _reading_gauge(tr("Meaning"), row["vectors"], on=bool(row["semantic"]),
+        by_meaning = _reading_gauge(tr("Natural language"), row["vectors"], on=bool(row["semantic"]),
                                     stopped=stopped)
         updated = (
             f'<time class="row-age" title="{esc(_utc(status["synced_at"]))}">'
@@ -3670,13 +3686,13 @@ def _calendar_index_section(
             f"""<tr>
   <td class="index-what"><span class="row-title">{esc(row["address"])}</span>
   <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
-  <td class="index-gauge"><span class="label">{tr("Meaning")}</span>{by_meaning}</td>
+  <td class="index-gauge"><span class="label">{tr("Natural language")}</span>{by_meaning}</td>
   <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
 </tr>"""
         )
     listing = (
         f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
-        f'<th scope="col">{tr("Account")}</th><th scope="col">{tr("Meaning")}</th>'
+        f'<th scope="col">{tr("Account")}</th><th scope="col">{tr("Natural language")}</th>'
         f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table></div>'
         if rows
@@ -3689,7 +3705,7 @@ def _calendar_index_section(
     ) else ""
     tip = _tip(tr("Every event and task is read again every 15 minutes, and right after the "
                "agent changes one."))
-    return _tile(f"{problem}{listing}", title=tr("Calendar index"), name="calendar-days",
+    return _tile(f"{problem}{listing}", title=tr("Calendar indexing"), name="calendar-days",
                  span="span-12", ident="calendar-index", action=f"{live}{tip}{state}")
 
 
@@ -5636,9 +5652,9 @@ def _server_filters(view: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 JOB_KINDS: dict[str, tuple[str, str]] = {
-    jobs.INDEX: (N_("Mail index"), "database"),
-    jobs.MEANING: (N_("Search by meaning"), "brain"),
-    jobs.CALENDAR_INDEX: (N_("Calendar index"), "calendar-days"),
+    jobs.INDEX: (N_("Mail indexing"), "database"),
+    jobs.MEANING: (N_("Natural-language search"), "brain"),
+    jobs.CALENDAR_INDEX: (N_("Calendar indexing"), "calendar-days"),
     jobs.WATCH: (N_("Inbox watch"), "eye"),
     jobs.SCAN: (N_("Inbox scan"), "shield-check"),
     jobs.TRIAL: (N_("Rules trial"), "list-filter"),

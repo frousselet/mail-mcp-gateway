@@ -215,7 +215,7 @@
  "Outgoing mail": "Courrier sortant",
  "Calendar": "Agenda",
  "Contacts": "Contacts",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "Activez « Recherche par le sens » dans les réglages d'une boîte pour voir les thèmes de ses messages.",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "Activez « Recherche en langage naturel » dans les réglages d'une boîte pour voir les thèmes de ses messages.",
  "{count} calendar account": {
   "one": "{count} compte d'agenda",
   "other": "{count} comptes d'agenda"
@@ -402,6 +402,8 @@
  "Call": "Appel",
  "Close": "Fermer",
  "Calls": "Appels",
+ "Mail indexing": "Indexation des mails",
+ "Calendar indexing": "Indexation des calendriers",
  "Received mail": "Courrier reçu",
  "Custom": "Personnalisée",
  "Duration": "Durée",
@@ -565,7 +567,6 @@
  "Stop": "Arrêt",
  "Wait": "Attente",
  "{name}: {done} of {total}, {share}": "{name} : {done} sur {total}, {share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "Compté sur {done} messages sur {total} : les autres ont été lus avant le début des comptes.",
  "Last round failed: {error}": "Dernier passage en échec : {error}",
  "Up to date": "À jour",
  "Unavailable": "Indisponible",
@@ -575,13 +576,11 @@
  "Waiting for its first round.": "En attente de son premier passage.",
  "Attachments and OCR": "Pièces jointes et OCR",
  "Text": "Texte",
- "Meaning": "Sens",
+ "Natural language": "Langage naturel",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "Aucune boîte indexée. Activez l'index dans les réglages d'une boîte.",
  "The index cannot run: {problem}.": "L'index ne peut pas fonctionner : {problem}.",
- "Full-text index": "Index plein texte",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "Aucun compte d'agenda indexé. Activez l'index dans les réglages d'un compte d'agenda.",
  "The calendar index cannot run: {problem}.": "L'index des agendas ne peut pas fonctionner : {problem}.",
- "Calendar index": "Index des agendas",
  "{used} of {limit}": "{used} sur {limit}",
  "No mailbox.": "Aucune boîte mail.",
  "Edit": "Modifier",
@@ -733,7 +732,7 @@
  "scans with text": "scans avec texte",
  "No file": "Aucun fichier",
  "Not written yet": "Pas encore écrit",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "Texte : messages lus, avec leurs pièces jointes selon le réglage de chaque boîte. Sens : les plus récents d'abord. Fichiers : pièces jointes qui ont donné du texte. Le fichier chiffré est enregistré au plus une fois par heure, et à l'arrêt de la passerelle.",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "Texte : messages lus, avec leurs pièces jointes selon le réglage de chaque boîte. Langage naturel : les plus récents d'abord. Fichiers : messages dont les pièces jointes sont lues. Le fichier chiffré est enregistré au plus une fois par heure, et à l'arrêt de la passerelle.",
  "Messages only": "Messages seulement",
  "Files": "Fichiers",
  "Update now": "Mettre à jour",
@@ -825,7 +824,7 @@
   "one": "{count} envoyé",
   "other": "{count} envoyés"
  },
- "The search by meaning is still reading your mail.": "La recherche par le sens lit encore votre courrier.",
+ "The natural-language search is still reading your mail.": "La recherche en langage naturel lit encore votre courrier.",
  "{count} mailbox not read yet.": {
   "one": "{count} boîte pas encore lue.",
   "other": "{count} boîtes pas encore lues."
@@ -1035,16 +1034,16 @@
  "New link created; the previous one no longer works. It is shown only now.": "Nouveau lien créé ; le précédent ne fonctionne plus. Il n'est affiché que maintenant.",
  "User updated.": "Utilisateur mis à jour.",
  "Activity log retention saved.": "Durée de conservation du journal enregistrée.",
- "Full-text index unavailable: {problem}.": "Index plein texte indisponible : {problem}.",
- "Full-text index: waiting for its first round.": "Index plein texte : en attente de son premier passage.",
- "Full-text index: {count} message": {
-  "one": "Index plein texte : {count} message",
-  "other": "Index plein texte : {count} messages"
+ "Mail indexing unavailable: {problem}.": "Indexation des mails indisponible : {problem}.",
+ "Mail indexing: waiting for its first round.": "Indexation des mails : en attente de son premier passage.",
+ "Mail indexing: {count} message": {
+  "one": "Indexation des mails : {count} message",
+  "other": "Indexation des mails : {count} messages"
  },
  "Attached files: {read} read, {failed} failed": "Pièces jointes : {read} lues, {failed} en échec",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "one": "Recherche par le sens : {done} message sur {count}, les plus récents d'abord.",
-  "other": "Recherche par le sens : {done} messages sur {count}, les plus récents d'abord."
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "one": "Recherche en langage naturel : {done} message sur {count}, les plus récents d'abord.",
+  "other": "Recherche en langage naturel : {done} messages sur {count}, les plus récents d'abord."
  },
  "Index unavailable: {problem}.": "Index indisponible : {problem}.",
  "Index: waiting for its first round.": "Index : en attente de son premier passage.",
@@ -1058,22 +1057,22 @@
  "SMTP OK.": "SMTP OK.",
  "The owner of the gateway is always an administrator.": "Le propriétaire de la passerelle est toujours administrateur.",
  "You cannot remove your own administrator rights.": "Vous ne pouvez pas retirer vos propres droits d'administrateur.",
- "Full-text index with attachments and OCR: {count} message": {
-  "one": "Index plein texte avec pièces jointes et OCR : {count} message",
-  "other": "Index plein texte avec pièces jointes et OCR : {count} messages"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "one": "Indexation des mails avec pièces jointes et OCR : {count} message",
+  "other": "Indexation des mails avec pièces jointes et OCR : {count} messages"
  },
- "Full-text index with attachments: {count} message": {
-  "one": "Index plein texte avec pièces jointes : {count} message",
-  "other": "Index plein texte avec pièces jointes : {count} messages"
+ "Mail indexing with attachments: {count} message": {
+  "one": "Indexation des mails avec pièces jointes : {count} message",
+  "other": "Indexation des mails avec pièces jointes : {count} messages"
  },
  "{count} still to read": "{count} encore à lire",
  "updated {age}": "mis à jour {age}",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR : {text} images et scans avec texte, {blank} sans, {failed} en échec",
  "(counted on {done} of {total} messages)": "(compté sur {done} messages sur {total})",
- "Search by meaning stopped: {problem}.": "Recherche par le sens arrêtée : {problem}.",
- "Search by meaning: all {count} message.": {
-  "one": "Recherche par le sens : {count} message lu.",
-  "other": "Recherche par le sens : les {count} messages sont lus."
+ "Natural-language search stopped: {problem}.": "Recherche en langage naturel arrêtée : {problem}.",
+ "Natural-language search: all {count} message.": {
+  "one": "Recherche en langage naturel : {count} message lu.",
+  "other": "Recherche en langage naturel : les {count} messages sont lus."
  },
  "read {age}": "lu {age}",
  "inbox at once, other folders every {minutes} min": "boîte de réception aussitôt, autres dossiers toutes les {minutes} min",
@@ -1129,7 +1128,7 @@
  "Delete {email} and everything they set up here?": "Supprimer {email} et tout ce que cette personne a configuré ici ?",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "Ses clés d'accès, ses {connectors} avec {mailboxes} et {calendars}, et son journal d'activité sont supprimés. Les agents qui utilisent ces connecteurs perdent l'accès aussitôt. Rien n'est touché sur les serveurs de messagerie et d'agenda. Cette action est irréversible.",
  "Delete user": "Supprimer l'utilisateur",
- "Search by meaning: all {count}.": "Recherche par le sens : les {count} sont lus.",
+ "Natural-language search: all {count}.": "Recherche en langage naturel : les {count} sont lus.",
  "verification failed": "échec de la vérification",
  "Themes saved. The cloud follows in a minute or two.": "Thèmes enregistrés. Le nuage suit d'ici une à deux minutes.",
  "Give the connector a name.": "Donnez un nom au connecteur.",
@@ -1148,7 +1147,7 @@
  "That address book is no longer there.": "Ce carnet d'adresses n'existe plus.",
  "That address book is already gone.": "Ce carnet d'adresses a déjà été retiré.",
  "Connectors are not touched: agents keep their access.": "Les connecteurs ne sont pas touchés : les agents gardent leur accès.",
- "Search by meaning: {done} of {count}.": "Recherche par le sens : {done} sur {count}.",
+ "Natural-language search: {done} of {count}.": "Recherche en langage naturel : {done} sur {count}.",
  "The mailbox was not saved.": "La boîte mail n'a pas été enregistrée.",
  "Not saved. {error}": "Non enregistré. {error}",
  "The calendar was not saved.": "L'agenda n'a pas été enregistré.",
@@ -1375,8 +1374,7 @@
  "Rule {number}: this Sieve test cannot be read.": "Règle {number} : ce test Sieve est illisible.",
  "Rule {number}: give one size.": "Règle {number} : indiquez une seule taille.",
  "Background tasks": "Tâches de fond",
- "Mail index": "Index du courrier",
- "Search by meaning": "Recherche par le sens",
+ "Natural-language search": "Recherche en langage naturel",
  "Inbox watch": "Surveillance de la boîte de réception",
  "Mail count": "Comptage du courrier",
  "Calendar count": "Comptage des agendas",

@@ -442,7 +442,7 @@ def test_the_overview_shows_the_themes_or_says_why_not():
     naming = ui._themes_chart(_figures(themes=other, themes_naming=True))
     assert "950 messages received. Naming more themes</span>" in naming
 
-    assert "\u201cSearch by meaning\u201d" in ui._themes_chart(_figures(themes_wanted=False))
+    assert "\u201cNatural-language search\u201d" in ui._themes_chart(_figures(themes_wanted=False))
     assert "/themes" not in ui._themes_chart(_figures(themes_wanted=False))
     assert "Grouping your mail by theme." in ui._themes_chart(_figures())
     assert "could not be found" in ui._themes_chart(

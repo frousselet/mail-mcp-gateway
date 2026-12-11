@@ -215,7 +215,7 @@
  "Outgoing mail": "जाने वाला मेल",
  "Calendar": "कैलेंडर",
  "Contacts": "संपर्क",
- "Turn on “Search by meaning” in a mailbox's settings to see the themes of its mail.": "किसी मेलबॉक्स के मेल के विषय देखने के लिए उसकी सेटिंग में “अर्थ से खोज” चालू करें।",
+ "Turn on “Natural-language search” in a mailbox's settings to see the themes of its mail.": "किसी मेलबॉक्स के मेल के विषय देखने के लिए उसकी सेटिंग में “प्राकृतिक भाषा में खोज” चालू करें।",
  "{count} calendar account": {
   "one": "{count} कैलेंडर खाता",
   "other": "{count} कैलेंडर खाते"
@@ -402,6 +402,8 @@
  "Call": "कॉल",
  "Close": "बंद करें",
  "Calls": "कॉल",
+ "Mail indexing": "मेल इंडेक्सिंग",
+ "Calendar indexing": "कैलेंडर इंडेक्सिंग",
  "Received mail": "प्राप्त मेल",
  "Custom": "कस्टम",
  "Duration": "अवधि",
@@ -565,7 +567,6 @@
  "Stop": "रोकें",
  "Wait": "प्रतीक्षा करें",
  "{name}: {done} of {total}, {share}": "{name}: {total} में से {done}, {share}",
- "Counted on {done} of {total} messages: the others were read before the counts began.": "{total} में से {done} संदेशों पर गिना गया: बाक़ी गिनती शुरू होने से पहले पढ़े गए थे।",
  "Last round failed: {error}": "पिछला दौर विफल रहा: {error}",
  "Up to date": "अद्यतन",
  "Unavailable": "उपलब्ध नहीं",
@@ -575,13 +576,11 @@
  "Waiting for its first round.": "अपने पहले दौर का इंतज़ार।",
  "Attachments and OCR": "अटैचमेंट और OCR",
  "Text": "टेक्स्ट",
- "Meaning": "अर्थ",
+ "Natural language": "प्राकृतिक भाषा",
  "No mailbox indexed. Turn it on in the settings of a mailbox.": "कोई मेलबॉक्स इंडेक्स नहीं है। इसे किसी मेलबॉक्स की सेटिंग में चालू करें।",
  "The index cannot run: {problem}.": "इंडेक्स नहीं चल सकता: {problem}।",
- "Full-text index": "पूर्ण-पाठ इंडेक्स",
  "No calendar account indexed. Turn it on in the settings of a calendar account.": "कोई कैलेंडर खाता इंडेक्स नहीं है। इसे किसी कैलेंडर खाते की सेटिंग में चालू करें।",
  "The calendar index cannot run: {problem}.": "कैलेंडर इंडेक्स नहीं चल सकता: {problem}।",
- "Calendar index": "कैलेंडर इंडेक्स",
  "{used} of {limit}": "{limit} में से {used}",
  "No mailbox.": "कोई मेलबॉक्स नहीं।",
  "Edit": "संपादित करें",
@@ -733,7 +732,7 @@
  "scans with text": "स्कैन में टेक्स्ट मिला",
  "No file": "कोई फ़ाइल नहीं",
  "Not written yet": "अभी लिखा नहीं गया",
- "Text: messages read, with their attachments as each mailbox asks. By meaning: newest first. Files: attached files that gave text. The encrypted file is saved at most once an hour, and when the gateway stops.": "टेक्स्ट: पढ़े गए संदेश, हर मेलबॉक्स की सेटिंग के अनुसार अटैचमेंट सहित। अर्थ से: सबसे नए पहले। फ़ाइलें: अटैच की गई फ़ाइलें जिनसे टेक्स्ट मिला। एन्क्रिप्टेड फ़ाइल घंटे में अधिकतम एक बार, और गेटवे रुकने पर, सहेजी जाती है।",
+ "Text: messages read, with their attachments as each mailbox asks. Natural language: newest first. Files: messages whose attached files are read. The encrypted file is saved at most once an hour, and when the gateway stops.": "टेक्स्ट: पढ़े गए संदेश, हर मेलबॉक्स की सेटिंग के अनुसार अटैचमेंट सहित। प्राकृतिक भाषा: सबसे नए पहले। फ़ाइलें: वे संदेश जिनके अटैचमेंट पढ़े गए। एन्क्रिप्टेड फ़ाइल घंटे में अधिकतम एक बार, और गेटवे रुकने पर, सहेजी जाती है।",
  "Messages only": "केवल संदेश",
  "Files": "फ़ाइलें",
  "Update now": "अभी अपडेट करें",
@@ -825,7 +824,7 @@
   "one": "{count} भेजा गया",
   "other": "{count} भेजे गए"
  },
- "The search by meaning is still reading your mail.": "अर्थ से खोज अभी आपका मेल पढ़ रही है।",
+ "The natural-language search is still reading your mail.": "प्राकृतिक भाषा में खोज अभी आपका मेल पढ़ रही है।",
  "{count} mailbox not read yet.": {
   "one": "{count} मेलबॉक्स अभी पढ़ा नहीं गया।",
   "other": "{count} मेलबॉक्स अभी पढ़े नहीं गए।"
@@ -1035,16 +1034,16 @@
  "New link created; the previous one no longer works. It is shown only now.": "नया लिंक बनाया गया; पिछला अब काम नहीं करता। यह केवल अभी दिखाया जाता है।",
  "User updated.": "उपयोगकर्ता अपडेट हुआ।",
  "Activity log retention saved.": "गतिविधि लॉग रखने की अवधि सहेजी गई।",
- "Full-text index unavailable: {problem}.": "पूर्ण-पाठ इंडेक्स उपलब्ध नहीं: {problem}।",
- "Full-text index: waiting for its first round.": "पूर्ण-पाठ इंडेक्स: अपने पहले दौर का इंतज़ार।",
- "Full-text index: {count} message": {
-  "one": "पूर्ण-पाठ इंडेक्स: {count} संदेश",
-  "other": "पूर्ण-पाठ इंडेक्स: {count} संदेश"
+ "Mail indexing unavailable: {problem}.": "मेल इंडेक्सिंग उपलब्ध नहीं: {problem}।",
+ "Mail indexing: waiting for its first round.": "मेल इंडेक्सिंग: अपने पहले दौर का इंतज़ार।",
+ "Mail indexing: {count} message": {
+  "one": "मेल इंडेक्सिंग: {count} संदेश",
+  "other": "मेल इंडेक्सिंग: {count} संदेश"
  },
  "Attached files: {read} read, {failed} failed": "अटैच की गई फ़ाइलें: {read} पढ़ी गईं, {failed} विफल",
- "Search by meaning: {done} of {count} message, newest first.": {
-  "one": "अर्थ से खोज: {count} में से {done} संदेश, सबसे नए पहले।",
-  "other": "अर्थ से खोज: {count} में से {done} संदेश, सबसे नए पहले।"
+ "Natural-language search: {done} of {count} message, newest first.": {
+  "one": "प्राकृतिक भाषा में खोज: {count} में से {done} संदेश, सबसे नए पहले।",
+  "other": "प्राकृतिक भाषा में खोज: {count} में से {done} संदेश, सबसे नए पहले।"
  },
  "Index unavailable: {problem}.": "इंडेक्स उपलब्ध नहीं: {problem}।",
  "Index: waiting for its first round.": "इंडेक्स: अपने पहले दौर का इंतज़ार।",
@@ -1058,22 +1057,22 @@
  "SMTP OK.": "SMTP ठीक।",
  "The owner of the gateway is always an administrator.": "गेटवे का स्वामी हमेशा व्यवस्थापक होता है।",
  "You cannot remove your own administrator rights.": "आप अपने व्यवस्थापक अधिकार नहीं हटा सकते।",
- "Full-text index with attachments and OCR: {count} message": {
-  "one": "अटैचमेंट और OCR के साथ पूर्ण-पाठ इंडेक्स: {count} संदेश",
-  "other": "अटैचमेंट और OCR के साथ पूर्ण-पाठ इंडेक्स: {count} संदेश"
+ "Mail indexing with attachments and OCR: {count} message": {
+  "one": "अटैचमेंट और OCR के साथ मेल इंडेक्सिंग: {count} संदेश",
+  "other": "अटैचमेंट और OCR के साथ मेल इंडेक्सिंग: {count} संदेश"
  },
- "Full-text index with attachments: {count} message": {
-  "one": "अटैचमेंट के साथ पूर्ण-पाठ इंडेक्स: {count} संदेश",
-  "other": "अटैचमेंट के साथ पूर्ण-पाठ इंडेक्स: {count} संदेश"
+ "Mail indexing with attachments: {count} message": {
+  "one": "अटैचमेंट के साथ मेल इंडेक्सिंग: {count} संदेश",
+  "other": "अटैचमेंट के साथ मेल इंडेक्सिंग: {count} संदेश"
  },
  "{count} still to read": "{count} अभी पढ़ने बाक़ी",
  "updated {age}": "{age} अपडेट हुआ",
  "OCR: {text} pictures and scans with text, {blank} without, {failed} failed": "OCR: {text} तस्वीरों और स्कैन में टेक्स्ट, {blank} में नहीं, {failed} विफल",
  "(counted on {done} of {total} messages)": "({total} में से {done} संदेशों पर गिना गया)",
- "Search by meaning stopped: {problem}.": "अर्थ से खोज रुकी: {problem}।",
- "Search by meaning: all {count} message.": {
-  "one": "अर्थ से खोज: सभी {count} संदेश।",
-  "other": "अर्थ से खोज: सभी {count} संदेश।"
+ "Natural-language search stopped: {problem}.": "प्राकृतिक भाषा में खोज रुकी: {problem}।",
+ "Natural-language search: all {count} message.": {
+  "one": "प्राकृतिक भाषा में खोज: सभी {count} संदेश।",
+  "other": "प्राकृतिक भाषा में खोज: सभी {count} संदेश।"
  },
  "read {age}": "{age} पढ़ा गया",
  "inbox at once, other folders every {minutes} min": "इनबॉक्स तुरंत, बाक़ी फ़ोल्डर हर {minutes} मिनट पर",
@@ -1129,7 +1128,7 @@
  "Delete {email} and everything they set up here?": "{email} और उनकी यहाँ बनाई हर चीज़ हटाएँ?",
  "Their passkeys, their {connectors} with {mailboxes} and {calendars}, and their activity log are deleted. Agents using those connectors lose access at once. Nothing on the mail and calendar servers is touched. This cannot be undone.": "उनकी पासकी, {mailboxes} और {calendars} वाले उनके {connectors}, और उनका गतिविधि लॉग हटा दिए जाते हैं। उन कनेक्टरों का इस्तेमाल करने वाले एजेंट तुरंत पहुँच खो देते हैं। मेल और कैलेंडर सर्वरों पर कुछ नहीं छुआ जाता। इसे पूर्ववत नहीं किया जा सकता।",
  "Delete user": "उपयोगकर्ता हटाएँ",
- "Search by meaning: all {count}.": "अर्थ से खोज: सभी {count}।",
+ "Natural-language search: all {count}.": "प्राकृतिक भाषा में खोज: सभी {count}।",
  "verification failed": "सत्यापन विफल",
  "Themes saved. The cloud follows in a minute or two.": "विषय सहेजे गए। क्लाउड एक-दो मिनट में अपडेट होगा।",
  "Give the connector a name.": "कनेक्टर को नाम दें।",
@@ -1148,7 +1147,7 @@
  "That address book is no longer there.": "वह पता पुस्तिका अब वहाँ नहीं है।",
  "That address book is already gone.": "वह पता पुस्तिका पहले ही हटाई जा चुकी है।",
  "Connectors are not touched: agents keep their access.": "कनेक्टरों को छुआ नहीं जाता: एजेंटों की पहुँच बनी रहती है।",
- "Search by meaning: {done} of {count}.": "अर्थ से खोज: {count} में से {done}।",
+ "Natural-language search: {done} of {count}.": "प्राकृतिक भाषा में खोज: {count} में से {done}।",
  "The mailbox was not saved.": "मेलबॉक्स सहेजा नहीं गया।",
  "Not saved. {error}": "सहेजा नहीं गया। {error}",
  "The calendar was not saved.": "कैलेंडर सहेजा नहीं गया।",
@@ -1375,8 +1374,7 @@
  "Rule {number}: this Sieve test cannot be read.": "नियम {number}: यह Sieve जाँच पढ़ी नहीं जा सकती।",
  "Rule {number}: give one size.": "नियम {number}: एक ही आकार दें।",
  "Background tasks": "बैकग्राउंड कार्य",
- "Mail index": "मेल इंडेक्स",
- "Search by meaning": "अर्थ से खोज",
+ "Natural-language search": "प्राकृतिक भाषा में खोज",
  "Inbox watch": "इनबॉक्स की निगरानी",
  "Mail count": "मेल की गिनती",
  "Calendar count": "कैलेंडर की गिनती",

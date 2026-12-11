@@ -387,7 +387,7 @@ async def test_the_tool_finds_by_meaning_and_says_how_much_it_covers(
 async def test_the_tool_says_when_no_mailbox_is_searched_by_meaning(tool):
     out = await tool(query="vol", account="plain@example.test")
     assert "plain@example.test: no search by meaning" in out
-    assert "Full-text index, Search by meaning)" in out
+    assert "Mail indexing, Natural-language search)" in out
 
 
 async def test_the_tool_says_why_the_search_by_meaning_stopped(tool, embedder):

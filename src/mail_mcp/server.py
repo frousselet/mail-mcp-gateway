@@ -1136,7 +1136,7 @@ def _search_index(
         names = ", ".join(box.address for box in chosen) or "this connection"
         raise ToolError(
             f"{names}: no full-text index. Its owner can turn it on in the web "
-            f"UI (Edit mailbox, Full-text index). Use {fallback} meanwhile."
+            f"UI (Edit mailbox, Mail indexing). Use {fallback} meanwhile."
         )
     hits, total = INDEX.search(
         query,
@@ -1272,7 +1272,7 @@ async def _search_meaning(
         names = ", ".join(box.address for box in chosen) or "this connection"
         raise ToolError(
             f"{names}: no search by meaning. Its owner can turn it on in the web UI "
-            "(Edit mailbox, Full-text index, Search by meaning). Use "
+            "(Edit mailbox, Mail indexing, Natural-language search). Use "
             "search_fulltext meanwhile."
         )
     embedder = SEMANTIC.embedder
