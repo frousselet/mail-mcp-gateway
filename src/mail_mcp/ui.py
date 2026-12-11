@@ -853,14 +853,15 @@ def _contacts_rows(connection: dict[str, Any]) -> str:
 
 def share_badge(read_only: bool) -> str:
     """What the agent may do with a share, in words."""
-    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can save files"), "write")
+    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can change files"), "write")
 
 
 def _share_rows(connection: dict[str, Any]) -> str:
     cid = connection["connection_id"]
     return "".join(
         _held_row("share", cid, share["account_id"], share["label"], share_badge(share["read_only"]),
-                  [_server_chip("server", share["host"], share["address"])])
+                  [_server_chip("globe" if share.get("protocol") == "webdav" else "server",
+                                share["host"], share["address"])])
         for share in connection.get("shares", [])
     )
 
@@ -878,9 +879,8 @@ def _connector_pane(connection: dict[str, Any]) -> str:
         (f"/connections/{connection_id}/contacts", "book-user", tr("Add an address book"),
          tr("Address book")),
     )
-    if connection.get("smb_hosts"):  # the administrator opened file servers to shares
-        adds += ((f"/connections/{connection_id}/shares", "hard-drive", tr("Add a share"),
-                  tr("Share")),)
+    adds += ((f"/connections/{connection_id}/shares", "hard-drive", tr("Add a share"),
+              tr("Share")),)
     rows = (_mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
             + _share_rows(connection))
     if rows:
@@ -2616,16 +2616,19 @@ def share_form_page(
 ) -> str:
     """Attach a share of a file server, or change one (``editing`` is its id).
 
-    The servers are those the administrator listed (``smb_hosts``): a choice,
-    not a free field. Everything typed survives a failed attempt but the
-    password, and when editing an empty password field keeps the stored one.
+    SMB or WebDAV. The SMB servers are those the administrator listed
+    (``smb_hosts``): a choice, not a free field, and no SMB at all when there
+    is none. Everything typed survives a failed attempt but the password, and
+    when editing an empty password field keeps the stored one.
     """
     title = tr("Edit a share") if editing else tr("Add a share")
     cid = connection["connection_id"]
     hosts = list(connection.get("smb_hosts") or [])
+    protocol = str((values or {}).get("protocol") or ("smb" if hosts else "webdav"))
     chosen = str((values or {}).get("host") or (hosts[0] if hosts else ""))
-    if chosen and chosen not in hosts:
+    if protocol == "smb" and chosen and chosen not in hosts:
         hosts.append(chosen)  # a server no longer listed: shown, refused on saving
+    offered = (["smb"] if hosts else []) + ["webdav"]
     ids = f'<input type="hidden" id="connection_id" name="connection_id" value="{esc(cid)}">'
     if editing:
         action = "/shares/update"
@@ -2644,11 +2647,30 @@ def share_form_page(
                     "as you left it."), "info")
             if error and values else ""
         )
-    server = f"""
-    <label class="field" for="host">{_named(tr("Server"))}<select id="host" name="host" required>
+    names = {"smb": "SMB", "webdav": "WebDAV"}
+    picks = "".join(
+        f'<label class="check card" for="protocol_{value}">'
+        f'<input type="radio" id="protocol_{value}" name="protocol" value="{value}"'
+        f'{" checked" if value == protocol else ""}>'
+        f'<span class="card-body">{_ico("hard-drive" if value == "smb" else "globe", "", "sm")}'
+        f"<strong>{names[value]}</strong></span></label>"
+        for value in offered
+    )
+    choice = (
+        f'<div class="field">{_named(tr("Protocol"))}<div class="choices protocols">{picks}</div></div>'
+        if len(offered) > 1
+        else f'<input type="hidden" name="protocol" value="{esc(offered[0])}">'
+    )
+    smb_fields = f"""
+    <label class="field smb-only" for="host">{_named(tr("Server"))}<select id="host" name="host">
       {_option_list([(h, h) for h in hosts], chosen)}</select></label>
-    <label class="field" for="share">{_named(tr("Name"))}<input id="share" name="share" required
-      autocomplete="off" value="{_value(values, 'share')}"></label>
+    <label class="field smb-only" for="share">{_named(tr("Name"))}<input id="share" name="share"
+      autocomplete="off" value="{_value(values, 'share')}"></label>""" if hosts else ""
+    server = f"""{choice}{smb_fields}
+    <label class="field webdav-only" for="url">{_named(tr("Address"))}<input id="url" name="url"
+      type="url" inputmode="url" autocomplete="off" spellcheck="false" dir="ltr"
+      placeholder="https://cloud.example.com/remote.php/dav/files/me/"
+      value="{_value(values, 'url')}"></label>
     <label class="field" for="folder">{_named(tr("Folder"))}<input id="folder" name="folder"
       autocomplete="off" placeholder="/" value="{_value(values, 'folder')}"></label>"""
     account = f"""

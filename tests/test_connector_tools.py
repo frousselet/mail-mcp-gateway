@@ -296,12 +296,13 @@ async def test_a_share_alone_shows_the_file_tools_alone(client, share_only):  # 
     session_id = await _mcp_session(client, token)
     tools = await _listed(client, token, session_id, "tools/list", "tools")
     assert tools == SHARE_TOOLS | {"list_accounts"}
-    assert {"list_files", "find_files", "get_file", "save_attachment"} <= tools
+    assert {"list_files", "find_files", "get_file", "save_attachment", "put_file",
+            "make_folder", "move_file", "delete_file"} <= tools
     prompts = await _listed(client, token, session_id, "prompts/list", "prompts")
     assert prompts == set()
 
     instructions = await _instructions(client, token)
-    assert instructions.startswith("Read files of file shares (SMB) for the accounts")
+    assert instructions.startswith("Read and write files of file shares (SMB, WebDAV) for")
     assert "`list_files`" in instructions
     assert "list_messages" not in instructions
     assert "save_draft" not in instructions  # the links with the mail need a mailbox

@@ -294,3 +294,37 @@ def test_the_instructions_say_it_where_the_connector_holds_calendars():
     assert "An event with attendees is a message too" in calendars
     mail = server._instructions(frozenset({toolsets.MAIL}))
     assert "An event with attendees" not in mail
+
+
+# --- DLP: what an invitation carries ----------------------------------------------
+
+
+async def test_the_dlp_of_the_mailbox_blocks_an_invitation(tools, mailbox, caldav_server):
+    mailbox.dlp = {"iban": "block"}
+    out = await tools.create_event(
+        **{**INVITE, "description": "RIB : FR76 3000 6000 0112 3456 7890 189"}
+    )
+    assert "DLP" in out and "IBAN" in out and "FR76 •••• 0189" in out
+    assert "the event was not saved and nobody was written to" in out
+    assert "3000 6000" not in out
+    assert _stored(caldav_server) == []
+
+
+async def test_a_warned_invitation_is_not_saved_without_a_form(tools, mailbox, caldav_server):
+    mailbox.dlp = {"iban": "warn"}
+    out = await tools.create_event(
+        **{**INVITE, "description": "RIB : FR76 3000 6000 0112 3456 7890 189"}
+    )
+    assert "cannot be asked" in out and _stored(caldav_server) == []
+
+
+async def test_a_warned_invitation_names_the_data_in_the_question(tools, mailbox, caldav_server):
+    mailbox.dlp = {"iban": "warn"}
+    server._CALL.set(_forms())
+    out = await tools.create_event(
+        **{**INVITE, "description": "RIB : FR76 3000 6000 0112 3456 7890 189"}
+    )
+    assert isinstance(out, InputRequiredResult)
+    question = next(iter(out.input_requests.values())).params.message
+    assert "Sensitive data" in question and "FR76 •••• 0189" in question
+    assert _stored(caldav_server) == []

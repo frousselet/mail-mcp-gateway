@@ -17,13 +17,13 @@ SENDS = {"send_message", "reply_message", "forward_message", "send_draft", "unsu
 DESTRUCTIVE = {
     "edit_message", "update_draft", "move_messages", "delete_messages",
     "update_event", "delete_event", "set_filter", "delete_filter", "set_rules",
-    "delete_folder", "update_task", "delete_task",
+    "delete_folder", "update_task", "delete_task", "put_file", "move_file", "delete_file",
 }
 
 
 async def test_every_tool_says_what_it_can_do():
     tools = {tool.name: tool for tool in await server.mcp.list_tools()}
-    assert len(tools) == 56
+    assert len(tools) == 60
     for name, tool in tools.items():
         hints = tool.annotations
         assert hints is not None, name
