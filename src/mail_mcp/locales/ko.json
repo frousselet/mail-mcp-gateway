@@ -1394,5 +1394,6 @@
  },
  "{count} moved to Junk": {
   "other": "스팸함으로 {count}개 이동됨"
- }
+ },
+ "Name saved.": "이름이 저장되었습니다."
 }

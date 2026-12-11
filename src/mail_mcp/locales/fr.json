@@ -1469,5 +1469,6 @@
  "{count} moved to Junk": {
   "one": "{count} déplacé dans Indésirables",
   "other": "{count} déplacés dans Indésirables"
- }
+ },
+ "Name saved.": "Nom enregistré."
 }

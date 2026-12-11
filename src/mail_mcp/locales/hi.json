@@ -1469,5 +1469,6 @@
  "{count} moved to Junk": {
   "one": "{count} जंक में ले जाया गया",
   "other": "{count} जंक में ले जाए गए"
- }
+ },
+ "Name saved.": "नाम सहेजा गया।"
 }

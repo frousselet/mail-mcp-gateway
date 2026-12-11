@@ -1469,5 +1469,6 @@
  "{count} moved to Junk": {
   "one": "{count} movida para Spam",
   "other": "{count} movidas para Spam"
- }
+ },
+ "Name saved.": "Nome guardado."
 }

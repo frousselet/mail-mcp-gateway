@@ -49,6 +49,19 @@ logger = logging.getLogger("mail-mcp.store")
 DEFAULT_STORE_PATH = "/data/mail_connections.json"
 MAX_CODES_PER_CLIENT = 20
 INVITE_SECONDS = 7 * 86400  # how long a link to create one's passkey works
+NAME_MAX = 80  # characters of a person's name
+
+
+def clean_name(value: object) -> str:
+    """A person's name as typed, made safe to keep: control characters and
+    runs of spaces dropped, ``NAME_MAX`` characters at most; "" for none."""
+    text = "".join(c if c.isprintable() else " " for c in str(value or ""))
+    return " ".join(text.split())[:NAME_MAX].strip()
+
+
+def shown_name(user: dict[str, Any]) -> str:
+    """What the pages call an account: its name, else its address."""
+    return user.get("name") or user.get("email", "")
 
 
 # ---------------------------------------------------------------------------
@@ -1164,7 +1177,7 @@ class ConnectionStore:
         return user is not None and (bool(user.get("admin")) or user_id == self.owner_id())
 
     async def create_invited_user(
-        self, email: str, *, admin: bool = False
+        self, email: str, *, admin: bool = False, name: str = ""
     ) -> tuple[str, str]:
         """An account with no passkey yet, and the one-time token to give it one.
 
@@ -1180,6 +1193,8 @@ class ConnectionStore:
                 "invite_hash": self._hash(token),
                 "invite_expires_at": int(time.time()) + INVITE_SECONDS,
             }
+            if name:
+                self._data["users"][user_id]["name"] = name
             await self._save()
         return user_id, token
 
@@ -1217,9 +1232,12 @@ class ConnectionStore:
                 await self._save()
 
     async def update_user(
-        self, user_id: str, *, email: str | None = None, admin: bool | None = None
+        self, user_id: str, *, email: str | None = None, admin: bool | None = None,
+        name: str | None = None,
     ) -> str:
-        """Change an account's address or rights: "" when done, else why not.
+        """Change an account's address, name or rights: "" when done, else why not.
+
+        An empty ``name`` removes it: the pages show the address again.
 
         The owner always stays an administrator.
         """
@@ -1233,10 +1251,27 @@ class ConnectionStore:
                         return "taken"
             if email is not None:
                 user["email"] = email
+            if name is not None:
+                if name:
+                    user["name"] = name
+                else:
+                    user.pop("name", None)
             if admin is not None and user_id != self.owner_id():
                 user["admin"] = bool(admin)
             await self._save()
             return ""
+
+    async def set_user_name(self, user_id: str, name: str) -> bool:
+        """Keep the name a person goes by on the pages; "" shows their address."""
+        return await self.update_user(user_id, name=name) == ""
+
+    def display_name(self, user_id: str) -> str:
+        """What the pages call an account: its name, else its address."""
+        return shown_name(self._data["users"].get(user_id) or {})
+
+    def display_names(self) -> dict[str, str]:
+        """:meth:`display_name` of every account, by id."""
+        return {user_id: shown_name(record) for user_id, record in self._data["users"].items()}
 
     async def set_user_themes(self, user_id: str, text: str | None) -> bool:
         """Keep the list of themes a person wants their mail sorted into
@@ -1281,6 +1316,7 @@ class ConnectionStore:
             {
                 "user_id": user_id,
                 "email": record.get("email", ""),
+                "name": record.get("name", ""),
                 "created_at": record.get("created_at", 0),
                 "admin": bool(record.get("admin")) or user_id == owner,
                 "invite_expires_at": record.get("invite_expires_at", 0)

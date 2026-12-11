@@ -104,6 +104,7 @@ APP_CSS = """
 /* A setting that is one choice and its button, side by side. */
 .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .inline-form select { width: auto; min-width: 14rem; max-width: 100%; }
+.inline-form input[type="text"] { flex: 0 1 22rem; width: auto; min-width: 0; }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f1113; --surface: #17191c; --surface-2: #1d2024; --surface-3: #25292e;

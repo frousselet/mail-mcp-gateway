@@ -31,6 +31,7 @@ from mail_mcp.assets import CSS_VERSION, FAVICON_VERSIONS, JS_VERSION
 from mail_mcp.i18n import N_, num, pct, tr, trn
 from mail_mcp.icons import ICONS
 from mail_mcp.responses import RESPONSE_CHARS
+from mail_mcp.store import NAME_MAX
 
 PRODUCT = "Mail MCP Gateway"
 
@@ -39,6 +40,9 @@ CSRF_TOKEN: contextvars.ContextVar[str] = contextvars.ContextVar("csrf_token", d
 # Whether the signed-in user owns the gateway, set by the web app: the
 # masthead links to the admin pages for them only.
 IS_ADMIN: contextvars.ContextVar[bool] = contextvars.ContextVar("is_admin", default=False)
+# The signed-in user's name, set by the web app: the pages show it in place of
+# their address when they gave one.
+USER_NAME: contextvars.ContextVar[str] = contextvars.ContextVar("user_name", default="")
 # The signed-in user's connectors and what each holds, set by the web app as
 # a function: only the pages that draw the tree of the Connectors pages call it.
 TREE: contextvars.ContextVar[Callable[[], list[dict[str, Any]]] | None] = (
@@ -194,7 +198,7 @@ def _initials(text: str) -> str:
     name = (text or "?").split("@", 1)[0]
     if "@" not in (text or "") and "." in name and " " not in name:
         return name[:1].upper()  # a domain: its first letter
-    words = [w for w in re.split(r"[^0-9A-Za-zÀ-ÿ]+", name) if w]
+    words = [w for w in re.split(r"[\W_]+", name) if w]
     if not words:
         return "?"
     if len(words) == 1:
@@ -342,12 +346,13 @@ def _masthead(email: str = "", current: str = "") -> str:
         return f'<a href="{esc(href)}"{mark}>{icon(name)}<span>{esc(tr(text))}</span></a>'
 
     links = [link(*item) for item in NAV]
+    who = USER_NAME.get() or email
     if IS_ADMIN.get():
         links.append(link("/admin", N_("Admin"), "admin", "shield"))
     menu = f"""<details class="who user-menu">
-    <summary title="{esc(email)}">{_avatar(email, "sm")}<span class="who-email">{esc(email)}</span>{icon("chevron-down")}</summary>
+    <summary title="{esc(who)}">{_avatar(who, "sm")}<span class="who-email">{esc(who)}</span>{icon("chevron-down")}</summary>
     <div class="menu">
-      <p class="menu-who">{esc(email)}</p>
+      <p class="menu-who">{esc(who)}</p>
       <a href="/account"{' aria-current="page"' if current == "account" else ""}>{icon("fingerprint")}{tr("Passkeys")}</a>
       <a href="/account#language">{icon("languages")}{tr("Language")}</a>
       <form method="post" action="/logout"><button type="submit" class="menu-item">{icon("log-out")}{tr("Sign out")}</button></form>
@@ -679,9 +684,10 @@ def signup_closed_page() -> str:
 
 def account_page(
     email: str, credentials: list[dict[str, Any]], *, open_registration: bool = False,
-    language: str = "", notice: str = "",
+    language: str = "", notice: str = "", name: str = "",
 ) -> str:
     """Passkeys: the page that keeps a lost device from being a lost gateway."""
+    who = name or email
     only = len(credentials) == 1
     rows = "".join(
         f"""<li>{_ico("fingerprint", "", "sm")}
@@ -710,7 +716,7 @@ def account_page(
         else ""
     )
     me = (
-        f'<div class="me">{_avatar(email, "lg")}<div><strong>{esc(email)}</strong>'
+        f'<div class="me">{_avatar(who, "lg")}<div><strong>{esc(who)}</strong>'
         f'<span class="row-sub wrap">{tr("Signing out does not cut off your agents.")}</span></div>'
         f'<form method="post" action="/logout"><button class="secondary small" type="submit">'
         f'{icon("log-out")}{tr("Sign out")}</button></form></div>'
@@ -724,10 +730,22 @@ def account_page(
 <div class="bento">
   {_tile(keys, title=tr("Passkeys"), name="key-round", span="span-8", ident="keys")}
   {_tile(me, title=tr("This account"), name="user", span="span-4")}
+  {_tile(_name_form(name), title=tr("Name"), name="user", span="span-12", ident="name")}
   {_tile(_language_form(language), title=tr("Language"), name="languages", span="span-12", ident="language")}
 </div>
 """
     return page(body, title=tr("Passkeys"), email=email, current="account")
+
+
+def _name_form(name: str) -> str:
+    """The name the pages show in place of the address."""
+    return (
+        '<form method="post" action="/account/name" class="inline-form">'
+        f'<label class="sr-only" for="name">{tr("Name")}</label>'
+        f'<input id="name" name="name" type="text" maxlength="{NAME_MAX}" autocomplete="name" '
+        f'value="{esc(name)}">'
+        f'<button class="secondary small" type="submit">{tr("Save")}</button></form>'
+    )
 
 
 def _language_form(setting: str) -> str:
@@ -1938,7 +1956,8 @@ def logout_page(email: str) -> str:
 </form>"""
     return page(
         _focus("log-out", tr("Sign out?"),
-               tr("Every browser signed in as {email} is signed out.", email=email) if email
+               tr("Every browser signed in as {email} is signed out.",
+                  email=USER_NAME.get() or email) if email
                else tr("Every browser signed in to this account is signed out."),
                inner),
         title=tr("Sign out"), email=email,
@@ -3265,7 +3284,7 @@ def admin_page(
     signup_label, signup_text = tr(signup_label), tr(signup_text)
 
     # --- key figures, as tiles
-    faces = "".join(_avatar(user["email"], "sm") for user in users[:5])
+    faces = "".join(_avatar(user.get("name") or user["email"], "sm") for user in users[:5])
     more_faces = f'<span class="faces-more">+{len(users) - 5}</span>' if len(users) > 5 else ""
     users_tile = _stat(
         "users", tr("Users"), _number(len(users)),
@@ -3309,6 +3328,8 @@ def admin_page(
     typed = new_user or {}
     add_user = f"""{_notice(error, "error")}
 <form method="post" action="/admin/users/new" class="stack-form">
+  <label class="field" for="new_name">{tr('Name')}<input id="new_name" name="name" type="text"
+    maxlength="{NAME_MAX}" autocomplete="off" value="{esc(typed.get('name', ''))}"></label>
   <label class="field" for="new_email">{tr('Email')}<input id="new_email" name="email" type="email"
     required autocomplete="off" placeholder="{tr('someone@example.com')}"
     value="{esc(typed.get('email', ''))}"></label>
@@ -3393,8 +3414,9 @@ def _user_row(user: dict[str, Any], me: str, now: float) -> str:
         f'{icon("mail")}{num(len(user["mailboxes"]))}</span>'
         f"{_user_messages(user)}{calls}{signed}"
     )
-    return f"""<li>{_avatar(user["email"])}
-  <div class="row-main"><div class="row-line"><a class="row-title" href="{href}">{esc(user["email"])}</a>{_user_badges(user, me, now)}</div>
+    who = user.get("name") or user["email"]
+    return f"""<li>{_avatar(who)}
+  <div class="row-main"><div class="row-line"><a class="row-title" href="{href}">{esc(who)}</a>{_user_badges(user, me, now)}</div>
   <span class="row-sub minis">{minis}</span></div>
   <div class="row-end"><a class="btn small secondary" href="{href}">{tr('Manage')}</a></div>
 </li>"""
@@ -3925,6 +3947,7 @@ def admin_user_page(
 ) -> str:
     """One account: what it has set up, the mail it holds, what can be done to it."""
     badges = _user_badges(user, me, now)
+    who = user.get("name") or user["email"]
     user_id = esc(user["user_id"])
     boxes = user["mailboxes"]
     indexed = sum(1 for box in boxes if box["indexed"])
@@ -4023,7 +4046,7 @@ def admin_user_page(
             '<p id="copy-status" class="status" role="status" aria-live="polite"></p>',
             title=tr("Link"), name="send", span="span-12",
             action=_tip(tr("Opening it lets {email} create their passkey. It works once, "
-                           "for 7 days, and is not shown again.", email=user["email"])),
+                           "for 7 days, and is not shown again.", email=who)),
         )
     elif not user["passkeys"]:
         expires = user.get("invite_expires_at", 0)
@@ -4052,10 +4075,10 @@ def admin_user_page(
         f'{icon("log-out")}{tr("Sign out everywhere")}</a>{delete}</div>'
     )
     body = f"""
-{_crumbs([(tr("Administration"), "/admin")], user["email"])}
+{_crumbs([(tr("Administration"), "/admin")], who)}
 <div class="hero">
-  {_avatar(user["email"], "lg")}
-  <div><h1>{esc(user["email"])}</h1>
+  {_avatar(who, "lg")}
+  <div><h1>{esc(who)}</h1>
   <p class="hero-sub">{badges} {esc(rights)} {esc(tr("Added {date}.", date=_date(user["created_at"])))}</p></div>
   {actions}
 </div>
@@ -4069,7 +4092,7 @@ def admin_user_page(
   {_tile(f'<ul class="rows">{passkey_rows}</ul>' if passkey_rows else _empty("fingerprint", tr("No passkey: this account cannot sign in.")), title=tr("Passkeys"), name="fingerprint", span="span-6", ident="passkeys")}
 </div>
 """
-    return page(body, title=user["email"], wide=True, email=email, current="admin")
+    return page(body, title=who, wide=True, email=email, current="admin")
 
 
 def _plain_ago(stamp: float, now: float) -> str:
@@ -4087,10 +4110,10 @@ def admin_user_form_page(
     error: str = "",
     current_email: str = "",
 ) -> str:
-    """Change an account's address and whether it is an administrator.
+    """Change an account's name, address and whether it is an administrator.
 
-    ``current_email`` is the address on file, for the way back: ``values``
-    holds what was typed.
+    ``current_email`` is what the pages call the account now (its name, else
+    its address), for the way back: ``values`` holds what was typed.
     """
     checked = " checked" if values.get("admin") else ""
     if rights_locked:
@@ -4115,6 +4138,8 @@ def admin_user_form_page(
 {_notice(error, "error")}
 <form method="post" action="/admin/users/{esc(user_id)}/edit">
   <div class="sheet">
+    <label class="field" for="name">{tr('Name')}<input id="name" name="name" type="text"
+      maxlength="{NAME_MAX}" autocomplete="off" value="{esc(values.get("name", ""))}"></label>
     <label class="field" for="email">{tr('Email')}<span class="hint">{tr('The address they sign in with. Their passkey keeps working; the name their device shows for it does not change.')}</span><input id="email" name="email" type="email" required
       autocomplete="off" value="{esc(values.get("email", ""))}"></label>
   </div>
