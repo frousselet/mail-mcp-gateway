@@ -288,3 +288,143 @@ async def test_list_accounts_says_a_share_is_indexed(tools, monkeypatch):
     out = formatting.format_share_accounts([_share(index_semantic=True), _share(index=False)])
     assert "indexed (search_files, by meaning too)" in out
     assert out.count("indexed") == 1
+
+
+# --- moves and deletions ----------------------------------------------------------------------
+
+
+def _reads(indexer) -> list[str]:
+    reads: list[str] = []
+    original = indexer._read_file
+
+    async def counted(client, share, path, size):
+        reads.append(path)
+        return await original(client, share, path, size)
+
+    indexer._read_file = counted
+    return reads
+
+
+async def test_a_file_moved_outside_the_gateway_is_not_read_again(indexer, index, tree):
+    await indexer.run_once()
+    reads = _reads(indexer)
+    (tree / "Archives").mkdir()
+    (tree / "Factures" / "2026" / "facture-edf.txt").rename(tree / "Archives" / "facture-edf.txt")
+    await indexer.run_once()
+    assert reads == []
+    hits, total = index.search("electricite", ["shr_1"])
+    assert (_paths(hits), total) == (["Archives/facture-edf.txt"], 1)
+    assert hits[0].state == READ
+    # Its new folder is searched as one of its words.
+    assert _paths(index.search("archives", ["shr_1"])[0]) == ["Archives/facture-edf.txt"]
+    assert index.status("shr_1")["files"] == 5
+
+
+async def test_a_copied_file_takes_the_text_and_vector_of_its_twin(index, tree, held):
+    import shutil
+
+    jobs.reset()
+    held["shares"] = [_share(index_semantic=True)]
+    indexer = FileIndexer(
+        index, lambda: held["shares"], max_bytes=4000, embedder=LocalEmbedder(),
+        client_factory=lambda share: SmbClient(share, backend=LocalBackend(tree, share)),
+    )
+    await indexer.run_once()
+    while await indexer.compute_vectors():
+        pass
+    reads = _reads(indexer)
+    (tree / "Copie").mkdir()
+    shutil.copy2(tree / "Notes" / "courses.md", tree / "Copie" / "courses.md")
+    await indexer.run_once()
+    assert reads == []
+    assert sorted(_paths(index.search("tomates", ["shr_1"])[0])) == [
+        "Copie/courses.md", "Notes/courses.md",
+    ]
+    assert index.vector_status("shr_1") == (6, 6)
+
+
+async def test_two_twins_or_another_date_mean_the_file_is_read(indexer, index, tree):
+    import shutil
+
+    await indexer.run_once()
+    shutil.copy2(tree / "Notes" / "courses.md", tree / "courses.md")
+    await indexer.run_once()
+    reads = _reads(indexer)
+    (tree / "Autre").mkdir()
+    # Two files already read with this name, size and date: which one is it?
+    shutil.copy2(tree / "Notes" / "courses.md", tree / "Autre" / "courses.md")
+    # The same name and size, another date: not the same file.
+    (tree / "Autre" / "facture-edf.txt").write_text(SECRET, encoding="utf-8")
+    os.utime(tree / "Autre" / "facture-edf.txt", (1_000_000, 1_000_000))
+    await indexer.run_once()
+    assert sorted(reads) == ["Autre/courses.md", "Autre/facture-edf.txt"]
+
+
+async def test_the_index_follows_a_move_through_the_gateway_at_once(tools, indexer, index, held):
+    held["shares"] = [_share(read_only=False)]
+    await indexer.run_once()
+    due = indexer._due["shr_1"]
+    out = await tools.move_file(path="Factures", to="Archives")
+    assert out.startswith("Moved the folder Factures")
+    assert indexer._due["shr_1"] == due  # no round: the index followed the move
+    assert _paths(index.search("electricite", ["shr_1"])[0]) == [
+        "Archives/2026/facture-edf.txt"
+    ]
+    assert _paths(index.search("crediteur", ["shr_1"])[0]) == ["Archives/2026/releve.pdf"]
+    assert index.search("factures", ["shr_1"])[0] == []
+    reads = _reads(indexer)
+    await indexer.run_once()
+    assert reads == []
+    assert index.status("shr_1")["files"] == 5
+    out = await tools.move_file(path="Notes/courses.md", to="Notes/liste.md")
+    assert out.startswith("Moved the file")
+    assert _paths(index.search("liste", ["shr_1"])[0]) == ["Notes/liste.md"]
+
+
+async def test_the_index_follows_a_deletion_through_the_gateway_at_once(
+    tools, indexer, index, held
+):
+    held["shares"] = [_share(read_only=False)]
+    await indexer.run_once()
+    due = indexer._due["shr_1"]
+    out = await tools.delete_file(path="Notes/courses.md")
+    assert out.startswith("Deleted the file")
+    assert indexer._due["shr_1"] == due
+    assert index.search("tomates", ["shr_1"])[0] == []
+    assert index.status("shr_1")["files"] == 4
+
+
+async def test_a_dry_run_leaves_the_index_alone(tools, indexer, index, held):
+    held["shares"] = [_share(read_only=False)]
+    await indexer.run_once()
+    await tools.move_file(path="Notes/courses.md", to="Notes/liste.md", dry_run=True)
+    await tools.delete_file(path="Notes/courses.md", dry_run=True)
+    assert _paths(index.search("tomates", ["shr_1"])[0]) == ["Notes/courses.md"]
+
+
+async def test_search_files_leaves_out_and_forgets_a_file_gone_from_the_share(
+    tools, indexer, index, tree
+):
+    await indexer.run_once()
+    (tree / "Factures" / "2026" / "facture-edf.txt").unlink()
+    out = await tools.search_files(query="electricite")
+    assert out.startswith('Nothing found for "electricite"')
+    assert index.status("shr_1")["files"] == 4
+    # The others are still found.
+    assert "Notes/courses.md" in await tools.search_files(query="tomates")
+
+
+async def test_search_files_keeps_its_hits_when_the_share_cannot_be_reached(
+    tools, indexer, index, monkeypatch
+):
+    from mail_mcp.smb_client import SmbError
+
+    await indexer.run_once()
+
+    def down(self, names):
+        raise SmbError("The file server nas.test cannot be reached.")
+
+    monkeypatch.setattr(LocalBackend, "stat", down)
+    out = await tools.search_files(query="electricite")
+    assert "Factures/2026/facture-edf.txt" in out
+    assert index.status("shr_1")["files"] == 5

@@ -53,6 +53,10 @@ ATTR_REPARSE_POINT = 0x400
 FIND_SECONDS = 60.0
 
 
+# What a file or folder that is not there gives, whatever the protocol.
+NOT_FOUND = "There is no such file or folder in the share."
+
+
 class SmbError(Exception):
     """A failure to show the agent: ``message`` for it, ``detail`` for the log."""
 
@@ -64,6 +68,11 @@ class SmbError(Exception):
 
     def __str__(self) -> str:
         return self.message
+
+
+def missing(error: BaseException) -> bool:
+    """True when the error says the file or folder is not there."""
+    return isinstance(error, SmbError) and error.message == NOT_FOUND
 
 
 @dataclass
@@ -180,10 +189,10 @@ _STATUS_MESSAGES = {
     0xC00000CC: "{host} has no share named {share!r}.",  # BAD_NETWORK_NAME
     0xC0000022: "The file server refused this to {username} (access denied).",  # ACCESS_DENIED
     0xC0000061: "The file server refused this to {username} (access denied).",
-    0xC0000034: "There is no such file or folder in the share.",  # OBJECT_NAME_NOT_FOUND
-    0xC000003A: "There is no such file or folder in the share.",  # OBJECT_PATH_NOT_FOUND
-    0xC000000F: "There is no such file or folder in the share.",  # NO_SUCH_FILE
-    0xC0000225: "There is no such file or folder in the share.",  # NOT_FOUND
+    0xC0000034: NOT_FOUND,  # OBJECT_NAME_NOT_FOUND
+    0xC000003A: NOT_FOUND,  # OBJECT_PATH_NOT_FOUND
+    0xC000000F: NOT_FOUND,  # NO_SUCH_FILE
+    0xC0000225: NOT_FOUND,  # NOT_FOUND
     0xC0000035: "A file or folder of that name is already there.",  # OBJECT_NAME_COLLISION
     0xC00000BA: "That is a folder, not a file.",  # FILE_IS_A_DIRECTORY
     0xC0000103: "That is a file, not a folder.",  # NOT_A_DIRECTORY
@@ -525,7 +534,7 @@ class LocalBackend(Backend):
 
     def _fail(self, error: OSError) -> SmbError:
         if isinstance(error, FileNotFoundError):
-            return SmbError("There is no such file or folder in the share.")
+            return SmbError(NOT_FOUND)
         if isinstance(error, FileExistsError):
             return SmbError("A file or folder of that name is already there.")
         if isinstance(error, IsADirectoryError):

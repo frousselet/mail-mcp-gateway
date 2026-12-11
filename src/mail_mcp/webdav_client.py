@@ -33,7 +33,7 @@ import httpx
 
 from mail_mcp import netguard
 from mail_mcp.shares import ShareAccount, join
-from mail_mcp.smb_client import Backend, FileInfo, SmbError
+from mail_mcp.smb_client import NOT_FOUND, Backend, FileInfo, SmbError
 
 logger = logging.getLogger("mail-mcp.webdav")
 
@@ -51,7 +51,7 @@ _QUOTA = (
     "<d:quota-available-bytes/><d:quota-used-bytes/>"
     "</d:prop></d:propfind>"
 )
-_NOT_FOUND = "There is no such file or folder in the share."
+_NOT_FOUND = NOT_FOUND
 _TAKEN = "A file or folder of that name is already there."
 
 

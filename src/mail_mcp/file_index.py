@@ -24,14 +24,18 @@ current one. A database no key opens, or of another schema, is set aside
 is indexed any more, the file is deleted.
 
 How it stays current: every :data:`DEFAULT_INTERVAL` seconds (an hour), right
-after the agent changes a file through the gateway, and right after a share
-is added, changed or removed. Each round lists every folder of the share
-(links are never entered, hidden and system folders are left out) and
-compares each file's size and date with the index: only the new and changed
-files are read, newest first, a few at a time, so that the other shares and
-the search by meaning get their turn. A file larger than the ceiling of the
-attachments (``MAIL_ATTACHMENT_MAX_BYTES``), or of a kind the reader does not
-open, is indexed by its name and folders only.
+after the agent writes a file through the gateway, and right after a share
+is added, changed or removed. A file the agent moves or deletes through the
+gateway is followed in the index at once, without a round; a file
+``search_files`` finds gone from the share leaves the index too. Each round
+lists every folder of the share (links are never entered, hidden and system
+folders are left out) and compares each file's size and date with the index:
+a new file with the name, size and date of exactly one file already read
+(moved or copied there) takes its text and vector; only the other new and
+changed files are read, newest first, a few at a time, so that the other
+shares and the search by meaning get their turn. A file larger than the
+ceiling of the attachments (``MAIL_ATTACHMENT_MAX_BYTES``), or of a kind the
+reader does not open, is indexed by its name and folders only.
 """
 
 from __future__ import annotations
@@ -191,6 +195,11 @@ class FileIndex:
         )
         if outcome == cipherdb.SET_ASIDE:
             logger.warning("File index set aside: the shares are read again.")
+        # Finds the file a new one was moved or copied from (see _twin).
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS files_twin ON files (account_id, size, modified)"
+        )
+        db.commit()
         self._db = db
         return db
 
@@ -284,7 +293,9 @@ class FileIndex:
 
     def seen(self, account_id: str, number: int, entries: list[FileInfo]) -> int:
         """The files of one folder listed in round ``number``: the unchanged
-        are marked, the new and changed wait to be read. Returns how many wait."""
+        are marked, the new and changed wait to be read. A new file with the
+        name, size and date of exactly one file already read (moved or copied
+        there) takes its text and vector instead. Returns how many wait."""
         changed = 0
         with self._lock:
             db = self._open()
@@ -299,6 +310,10 @@ class FileIndex:
                     continue
                 if row is not None:
                     self._delete_files(db, "id = ?", (row[0],))
+                twin = self._twin(db, account_id, entry, modified)
+                if twin is not None:
+                    self._copy(db, twin, entry.path, number)
+                    continue
                 cursor = db.execute(
                     "INSERT INTO files (account_id, path, size, modified, state, round) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
@@ -311,6 +326,100 @@ class FileIndex:
                 changed += 1
             db.commit()
         return changed
+
+    @staticmethod
+    def _twin(db, account_id: str, entry: FileInfo, modified: float | None) -> int | None:
+        """The id of the one file already read with this name, size and date;
+        None when there is none, or more than one (then the file is read)."""
+        if modified is None:
+            return None
+        found = [
+            file_id
+            for file_id, path in db.execute(
+                "SELECT id, path FROM files WHERE account_id = ? AND size = ? "
+                "AND modified = ? AND state != ?",
+                (account_id, entry.size, modified, PENDING),
+            )
+            if path != entry.path and path.rsplit("/", 1)[-1] == entry.name
+        ]
+        return found[0] if len(found) == 1 else None
+
+    @staticmethod
+    def _copy(db, twin: int, path: str, number: int) -> int:
+        """A new entry at ``path`` with the text and vector of ``twin``."""
+        file_id = db.execute(
+            "INSERT INTO files (account_id, path, size, modified, state, round) "
+            "SELECT account_id, ?, size, modified, state, ? FROM files WHERE id = ?",
+            (path, number, twin),
+        ).lastrowid
+        db.execute(
+            "INSERT INTO fts (rowid, name, folders, body) "
+            "SELECT ?, name, ?, body FROM fts WHERE rowid = ?",
+            (file_id, _folders(path), twin),
+        )
+        db.execute(
+            "INSERT INTO vectors (file_id, vec) SELECT ?, vec FROM vectors WHERE file_id = ?",
+            (file_id, twin),
+        )
+        return file_id
+
+    # --- what the agent changed through the gateway -----------------------------
+
+    def moved(self, account_id: str, old: str, new: str) -> int:
+        """The agent moved a file or a folder: its entries follow it, with
+        their text and vectors, and nothing is read again. Returns how many
+        entries moved."""
+        if not old or not new or old == new:
+            return 0
+        prefix = f"{old}/"
+        with self._lock:
+            if not self.exists:
+                return 0
+            db = self._open()
+            share = db.execute(
+                "SELECT round FROM shares WHERE account_id = ?", (account_id,)
+            ).fetchone()
+            if share is None:
+                return 0
+            rows = db.execute(
+                "SELECT id, path FROM files WHERE account_id = ? "
+                "AND (path = ? OR substr(path, 1, ?) = ?)",
+                (account_id, old, len(prefix), prefix),
+            ).fetchall()
+            for file_id, path in rows:
+                target = new + path[len(old):]
+                # What the index still holds there is gone: the move replaces nothing.
+                self._delete_files(
+                    db, "account_id = ? AND path = ? AND id != ?", (account_id, target, file_id)
+                )
+                # Seen in the round under way, if one is: its sweep keeps it.
+                db.execute(
+                    "UPDATE files SET path = ?, round = ? WHERE id = ?",
+                    (target, int(share[0]), file_id),
+                )
+                db.execute(
+                    "UPDATE fts SET name = ?, folders = ? WHERE rowid = ?",
+                    (target.rsplit("/", 1)[-1], _folders(target), file_id),
+                )
+            db.commit()
+            return len(rows)
+
+    def removed(self, account_id: str, path: str) -> int:
+        """A file or a folder is not in the share any more: its entries go.
+        Returns how many."""
+        if not path:
+            return 0
+        prefix = f"{path}/"
+        with self._lock:
+            if not self.exists:
+                return 0
+            db = self._open()
+            removed = self._delete_files(
+                db, "account_id = ? AND (path = ? OR substr(path, 1, ?) = ?)",
+                (account_id, path, len(prefix), prefix),
+            )
+            db.commit()
+            return removed
 
     def keep_folder(self, account_id: str, number: int, folder: str) -> None:
         """A folder that could not be listed: what the index holds of it stays."""
