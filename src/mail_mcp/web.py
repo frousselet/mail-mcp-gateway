@@ -96,6 +96,7 @@ from mail_mcp import (
     rulebuilder,
     sealed,
     server,
+    sharestats,
     smtp_client,
     themes,
     ui,
@@ -1066,7 +1067,7 @@ async def home(request: Request) -> Response:
             services=_health_view(_uid(request) or ""),
             zone=_zone(),
             view=request.query_params.get("view", "")
-            if request.query_params.get("view") in ("mail", "calendars") else "",
+            if request.query_params.get("view") in ("mail", "calendars", "files") else "",
         )
     )
 
@@ -1121,8 +1122,10 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
     connections = store.list_connections(owner_id=uid) if store else []
     mailboxes = [account for connection in connections for account in connection.accounts]
     calendars = [calendar for connection in connections for calendar in connection.calendars]
+    shares = [share for connection in connections for share in connection.shares]
     COUNTER.refresh(mailboxes)
     CAL_COUNTER.refresh(calendars)
+    SHARE_COUNTER.refresh(shares)
     counts = [COUNTER.result(account) for account in mailboxes]
     good = [count for count in counts if count is not None and not count.error]
     index = server.INDEX
@@ -1138,6 +1141,7 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
         else None
     )
     cal_results = [CAL_COUNTER.result(calendar) for calendar in calendars]
+    share_results = [SHARE_COUNTER.result(share) for share in shares]
     by_meaning = _theme_accounts(mailboxes)
     if by_meaning:
         user = store.get_user(uid) if store else None
@@ -1190,12 +1194,23 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
             for calendar, result in zip(calendars, cal_results, strict=True)
             if result is not None and result.error
         ],
+        "shares": len(shares),
+        "files": sharestats.combine(share_results),
+        "shares_failed": [
+            share.label
+            for share, result in zip(shares, share_results, strict=True)
+            if result is not None and result.error
+        ],
+        "shares_reading": any(SHARE_COUNTER.pending(share.account_id) for share in shares),
         "pending": themes_pending or any(
             COUNTER.pending(account.account_id) and count is None
             for account, count in zip(mailboxes, counts, strict=True)
         ) or any(
             CAL_COUNTER.pending(calendar.account_id) and result is None
             for calendar, result in zip(calendars, cal_results, strict=True)
+        ) or any(
+            SHARE_COUNTER.pending(share.account_id) and result is None
+            for share, result in zip(shares, share_results, strict=True)
         ),
         "reading": any(COUNTER.pending(account.account_id) for account in mailboxes)
         or any(CAL_COUNTER.pending(calendar.account_id) for calendar in calendars),
@@ -1217,7 +1232,7 @@ def _theme_accounts(mailboxes: list[MailAccount]) -> list[str]:
 
 @mcp.custom_route("/stats/pending", methods=["GET"])
 async def stats_pending(request: Request) -> JSONResponse:
-    """How many of your mailboxes and calendars are still being read."""
+    """How many of your mailboxes, calendars and shares are still being read."""
     uid = _uid(request)
     if not uid:
         return JSONResponse({"error": tr("not signed in")}, status_code=401)
@@ -1228,6 +1243,9 @@ async def stats_pending(request: Request) -> JSONResponse:
     ) + sum(
         1 for connection in connections for calendar in connection.calendars
         if CAL_COUNTER.pending(calendar.account_id)
+    ) + sum(
+        1 for connection in connections for share in connection.shares
+        if SHARE_COUNTER.pending(share.account_id)
     )
     by_meaning = _theme_accounts(
         [account for connection in connections for account in connection.accounts]
@@ -3467,6 +3485,7 @@ async def share_delete(request: Request) -> Response:
     share_id = str(form.get("share_id", ""))
     if store and connection_id and share_id:
         await store.remove_share(connection_id, share_id, owner_id=uid)
+        SHARE_COUNTER.forget([share_id])
     return _redirect(_connector_path(connection_id), "share_removed")
 
 
@@ -3863,6 +3882,8 @@ async def test_settings(request: Request) -> JSONResponse:
 # and one point a day of each kept next to the store.
 COUNTER = admin.MailCounter(history=admin.MailHistory())
 CAL_COUNTER = calstats.CalendarCounter()
+# Through this module's SmbClient, so that the tests can stand a folder for a share.
+SHARE_COUNTER = sharestats.ShareCounter(lambda account: SmbClient(account))
 HEALTH = health.HealthMonitor()
 
 
@@ -4681,11 +4702,17 @@ async def admin_delete(request: Request) -> Response:
         for connection in store.list_connections(owner_id=user_id)
         for calendar in connection.calendars
     ]
+    shares = [
+        share.account_id
+        for connection in store.list_connections(owner_id=user_id)
+        for share in connection.shares
+    ]
     clients = await store.delete_user(user_id)
     for client_id in clients or []:
         _forget(client_id)
     COUNTER.forget(accounts)
     CAL_COUNTER.forget(calendars)
+    SHARE_COUNTER.forget(shares)
     _reindex()  # the index drops the mailboxes that are gone
     if server.ACTIVITY is not None:
         await asyncio.to_thread(server.ACTIVITY.forget_owner, user_id)
@@ -4980,6 +5007,13 @@ async def _maintenance() -> None:
                         for calendar in connection.calendars
                     }
                 )
+                SHARE_COUNTER.keep_only(
+                    {
+                        share.account_id
+                        for connection in server.STORE.list_connections()
+                        for share in connection.shares
+                    }
+                )
             COUNTER.next_round_at = sampled_at + admin.SAMPLE_EVERY
             if server.WATCHER is not None:
                 # Mailboxes changed elsewhere (another process, a restored store).
@@ -5010,6 +5044,7 @@ async def _maintenance() -> None:
 
 COUNTS_FILE = "mail_stats.enc"  # next to the store
 CALENDAR_COUNTS_FILE = "calendar_stats.enc"
+SHARE_COUNTS_FILE = "share_stats.enc"
 
 
 async def _load_kept_counts(store) -> None:
@@ -5017,6 +5052,7 @@ async def _load_kept_counts(store) -> None:
     for counter, name, purpose in (
         (COUNTER, COUNTS_FILE, admin.STATE_PURPOSE),
         (CAL_COUNTER, CALENDAR_COUNTS_FILE, calstats.STATE_PURPOSE),
+        (SHARE_COUNTER, SHARE_COUNTS_FILE, sharestats.STATE_PURPOSE),
     ):
         counter.keep_sealed(
             sealed.SealedFile(store.path.with_name(name), store.derived_keys(purpose), purpose)
@@ -5073,6 +5109,7 @@ def _with_housekeeping(app) -> None:
                     await server.INDEXER.stop()
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()
+                await SHARE_COUNTER.stop()
                 if server.CAL_INDEXER is not None:
                     await server.CAL_INDEXER.stop()
                 if server.WATCHER is not None:

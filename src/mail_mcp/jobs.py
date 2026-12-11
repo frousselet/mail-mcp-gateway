@@ -45,12 +45,13 @@ TRIAL = "trial"  # rules tried on a whole inbox, on demand
 THEMES = "themes"  # the themes of a person's mail
 COUNT = "count"  # the figures of a mailbox
 CALENDAR_COUNT = "calendar_count"  # the figures of a calendar account
+SHARE_COUNT = "share_count"  # the figures of a file share
 CHECK = "check"  # a server checked
 BLOCKLIST = "blocklist"  # a list of fraudulent domains downloaded
 HOUSEKEEPING = "housekeeping"  # expired tokens, old calls, idle connections
 KINDS = (
     INDEX, MEANING, CALENDAR_INDEX, WATCH, SCAN, TRIAL, THEMES, COUNT, CALENDAR_COUNT,
-    CHECK, BLOCKLIST, HOUSEKEEPING,
+    SHARE_COUNT, CHECK, BLOCKLIST, HOUSEKEEPING,
 )
 ONCE = frozenset({SCAN, TRIAL})
 

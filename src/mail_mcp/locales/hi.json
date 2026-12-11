@@ -1490,5 +1490,23 @@
  "One-time codes, sign-in links, card numbers, IBAN": "वन-टाइम कोड, साइन-इन लिंक, कार्ड नंबर, IBAN",
  "Deactivate": "निष्क्रिय करें",
  "Masking on.": "मास्किंग चालू।",
- "Masking off.": "मास्किंग बंद।"
+ "Masking off.": "मास्किंग बंद।",
+ "{count} file in the last year": {
+  "one": "पिछले एक साल में {count} फ़ाइल",
+  "other": "पिछले एक साल में {count} फ़ाइलें"
+ },
+ "{count} share": {
+  "one": "{count} साझा फ़ोल्डर",
+  "other": "{count} साझा फ़ोल्डर"
+ },
+ "Saved the file {path}": "फ़ाइल {path} सहेजी",
+ "Replaced the file {path}": "फ़ाइल {path} बदली",
+ "Moved {path} to {to}": "{path} को {to} में ले जाया",
+ "Deleted {path}": "{path} हटाया",
+ "Saved an attachment in {folder}": "एक अटैचमेंट {folder} में सहेजा",
+ "File count": "फ़ाइलों की गिनती",
+ "Reading your shares.": "आपके साझा फ़ोल्डर पढ़े जा रहे हैं।",
+ "Age": "उम्र",
+ "Types": "प्रकार",
+ "Largest files": "सबसे बड़ी फ़ाइलें"
 }

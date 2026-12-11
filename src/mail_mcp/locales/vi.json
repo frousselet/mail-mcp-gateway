@@ -1415,5 +1415,21 @@
  "One-time codes, sign-in links, card numbers, IBAN": "Mã dùng một lần, liên kết đăng nhập, số thẻ, IBAN",
  "Deactivate": "Tắt",
  "Masking on.": "Đã bật che dữ liệu.",
- "Masking off.": "Đã tắt che dữ liệu."
+ "Masking off.": "Đã tắt che dữ liệu.",
+ "{count} file in the last year": {
+  "other": "{count} tệp trong năm qua"
+ },
+ "{count} share": {
+  "other": "{count} thư mục chia sẻ"
+ },
+ "Saved the file {path}": "Đã lưu tệp {path}",
+ "Replaced the file {path}": "Đã thay thế tệp {path}",
+ "Moved {path} to {to}": "Đã chuyển {path} sang {to}",
+ "Deleted {path}": "Đã xóa {path}",
+ "Saved an attachment in {folder}": "Đã lưu một tệp đính kèm vào {folder}",
+ "File count": "Đếm tệp",
+ "Reading your shares.": "Đang đọc các thư mục chia sẻ của bạn.",
+ "Age": "Tuổi",
+ "Types": "Loại",
+ "Largest files": "Tệp lớn nhất"
 }

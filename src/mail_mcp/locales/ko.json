@@ -1415,5 +1415,21 @@
  "One-time codes, sign-in links, card numbers, IBAN": "일회용 코드, 로그인 링크, 카드 번호, IBAN",
  "Deactivate": "비활성화",
  "Masking on.": "마스킹을 켰습니다.",
- "Masking off.": "마스킹을 껐습니다."
+ "Masking off.": "마스킹을 껐습니다.",
+ "{count} file in the last year": {
+  "other": "지난 1년간 파일 {count}개"
+ },
+ "{count} share": {
+  "other": "공유 폴더 {count}개"
+ },
+ "Saved the file {path}": "파일 {path}을(를) 저장함",
+ "Replaced the file {path}": "파일 {path}을(를) 교체함",
+ "Moved {path} to {to}": "{path}을(를) {to}(으)로 이동함",
+ "Deleted {path}": "{path}을(를) 삭제함",
+ "Saved an attachment in {folder}": "첨부 파일을 {folder}에 저장함",
+ "File count": "파일 집계",
+ "Reading your shares.": "공유 폴더를 읽는 중입니다.",
+ "Age": "경과 기간",
+ "Types": "유형",
+ "Largest files": "큰 파일"
 }

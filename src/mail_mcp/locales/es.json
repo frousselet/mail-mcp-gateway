@@ -1490,5 +1490,23 @@
  "One-time codes, sign-in links, card numbers, IBAN": "Códigos de un solo uso, enlaces de acceso, tarjetas, IBAN",
  "Deactivate": "Desactivar",
  "Masking on.": "Enmascaramiento activado.",
- "Masking off.": "Enmascaramiento desactivado."
+ "Masking off.": "Enmascaramiento desactivado.",
+ "{count} file in the last year": {
+  "one": "{count} archivo en el último año",
+  "other": "{count} archivos en el último año"
+ },
+ "{count} share": {
+  "one": "{count} recurso compartido",
+  "other": "{count} recursos compartidos"
+ },
+ "Saved the file {path}": "Guardó el archivo {path}",
+ "Replaced the file {path}": "Reemplazó el archivo {path}",
+ "Moved {path} to {to}": "Movió {path} a {to}",
+ "Deleted {path}": "Eliminó {path}",
+ "Saved an attachment in {folder}": "Guardó un adjunto en {folder}",
+ "File count": "Recuento de los archivos",
+ "Reading your shares.": "Leyendo tus recursos compartidos.",
+ "Age": "Antigüedad",
+ "Types": "Tipos",
+ "Largest files": "Archivos más grandes"
 }
