@@ -296,7 +296,7 @@ async def test_a_share_alone_shows_the_file_tools_alone(client, share_only):  # 
     session_id = await _mcp_session(client, token)
     tools = await _listed(client, token, session_id, "tools/list", "tools")
     assert tools == SHARE_TOOLS | {"list_accounts"}
-    assert {"list_files", "find_files", "get_file", "save_attachment", "put_file",
+    assert {"list_files", "find_files", "search_files", "get_file", "save_attachment", "put_file",
             "make_folder", "move_file", "delete_file"} <= tools
     prompts = await _listed(client, token, session_id, "prompts/list", "prompts")
     assert prompts == set()

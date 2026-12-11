@@ -5,7 +5,7 @@ any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
 account, a CalDAV server and a CardDAV server and the agent can read, search,
 sort and send mail, leave mailing lists, read and write calendars and tasks, find
 people and sort arriving mail with the server's own filters or with rules the
-gateway runs itself, through **60 tools**.
+gateway runs itself, through **61 tools**.
 
 It is built to be run once and shared:
 
@@ -256,7 +256,7 @@ tools, one with a calendar account alone the 16 calendar and task tools.
 | a mailbox with filters (Sieve)      | `list_filters`, `get_filter`, `set_filter`, `delete_filter` |
 | a calendar account                  | the 10 event tools and the 6 task tools           |
 | an address book                     | `search_contacts`, `get_contact`                  |
-| a file share                        | `list_files`, `find_files`, `get_file`, `save_attachment`, `put_file`, `make_folder`, `move_file`, `delete_file` |
+| a file share                        | `list_files`, `find_files`, `search_files`, `get_file`, `save_attachment`, `put_file`, `make_folder`, `move_file`, `delete_file` |
 | a mailbox or a calendar account     | the `today` prompt                                |
 
 A call to a tool the connector does not show answers `Unknown tool`, with what
@@ -381,6 +381,7 @@ imported cards are written by others.
 | ------------------- | ---------------------------------------------------------------- |
 | `list_files`        | List a folder of a share: folders, then files, with sizes and dates; `pattern` (`*.pdf`), paging |
 | `find_files`        | Find files and folders by name, from a folder down: words (case and accents aside) or a pattern |
+| `search_files`      | Search the names, folders and text of every file of the indexed shares at once, from the gateway's index; by meaning too where it is on; `path` to stay under a folder |
 | `get_file`          | Read one file, as `get_attachment` reads an attachment: pictures as pictures, PDF and office files as their text, text inline, anything else base64; same ceiling |
 | `save_attachment`   | Save an attachment of a message in a share, straight from the mail server; never replaces a file; `dry_run` |
 | `put_file`          | Save a file (text, or base64): a new one, or in place of a file with `replace`; `dry_run` |
@@ -447,6 +448,39 @@ Redirects are not followed, so the password goes only to the address typed.
 The requests are those of RFC 4918: `PROPFIND`, `GET` with a range, `PUT`
 with `If-None-Match: *` (never over a file), `MOVE` with `Overwrite: F`,
 `MKCOL`, `DELETE`.
+
+### File index
+
+`find_files` walks the folders on every call and matches names only. Tick
+**Index this share** in the **File indexing** part of a share's settings (off
+by default) and the gateway keeps its own index of every file of the share:
+its name, its folders, and the text of text, PDF, Word, Excel, PowerPoint and
+OpenDocument files, read by the confined reader of the attachments (see
+[Security](#security)). `search_files` searches all of it at once, case and
+accents ignored. **OCR** reads pictures and scanned PDF pages too; **Natural-
+language search** also finds files by what they are about, with the model of
+the mail's search by meaning. A file larger than `MAIL_ATTACHMENT_MAX_BYTES`,
+or of another kind (an archive, a video), is found by its name and folders
+only.
+
+The index is not held in memory: a share holds far more than a mailbox. It is
+a SQLite database on disk, `file_index.db` next to the store, encrypted page
+by page by [SQLCipher](https://www.zetetic.net/sqlcipher/) (AES-256 with an
+HMAC per page; its write-ahead log too) under a key derived from the store's
+key, like the sealed files. Memory holds an 8 MB page cache, whatever the
+size of the shares, and a search by meaning reads the vectors by chunks. A
+database the key cannot open is set aside (`file_index.db.unreadable`) and
+the shares are read again; when no share is indexed any more, the file is
+deleted.
+
+It is brought up to date every hour, right after the agent changes a file
+through the gateway, and right after the share is changed. A round lists
+every folder (links are never entered; hidden folders, recycle bins and
+snapshots are left out) and compares each file's size and date with the
+index: only the new and changed files are read, newest first, a few at a
+time so that the other shares get their turn. A folder that cannot be listed
+keeps what the index holds of it. The round shows on the **Tasks** page, and
+each share's figures in the administration's **File indexing** section.
 
 ### Mailing lists
 
@@ -1089,7 +1123,7 @@ Font License), so the strict Content-Security-Policy needs no outside origin.
 
 The **Background tasks** page (`/jobs`, in the side menu) lists what the
 gateway does on its own: each mailbox's index round, the search by meaning,
-the calendar index, the inbox watch, the inbox scan with the blocklists and
+the calendar index, the file index of each share, the inbox watch, the inbox scan with the blocklists and
 the trial of the rules (both started from the Filters page, run in the
 background, and linked to their result), the themes, the mail and calendar
 counts, the server checks, the blocklist downloads and the housekeeping.
@@ -1101,7 +1135,7 @@ counts, the server checks, the blocklist downloads and the housekeeping.
   that ended or were stopped). Tabs show one section at a time.
 - An administrator sees every task, with the user it runs for, and the tasks
   of the gateway itself (housekeeping, blocklist downloads). Everyone else sees
-  only the tasks of their own mailboxes and calendars.
+  only the tasks of their own mailboxes, calendars and shares.
 - The page updates itself every 5 seconds (it asks `/jobs/list`, the list
   alone).
 - The list is kept in memory: it starts empty when the gateway starts, and a
@@ -1476,7 +1510,9 @@ picks the one to act on.
   encrypted SMB 3, to the address resolved once; a DFS referral to another
   server and a path that leaves the share's folder are refused. WebDAV shares
   follow the rule below, without redirects. See
-  [File shares (SMB and WebDAV)](#file-shares-smb-and-webdav).
+  [File shares (SMB and WebDAV)](#file-shares-smb-and-webdav). The index of
+  their files is a SQLCipher database on disk: nothing of the files in clear
+  ([File index](#file-index)).
 - In multi-user mode the gateway does not connect to loopback, private,
   link-local or shared addresses (IMAP, SMTP, CalDAV with every redirect hop,
   autoconfig), so a signed-in user cannot use it to reach what sits next to it.

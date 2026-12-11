@@ -879,7 +879,9 @@ def _share_rows(connection: dict[str, Any]) -> str:
     return "".join(
         _held_row("share", cid, share["account_id"], share["label"], share_badge(share["read_only"]),
                   [_server_chip("globe" if share.get("protocol") == "webdav" else "server",
-                                share["host"], share["address"])])
+                                share["host"], share["address"])]
+                  + ([_server_chip("database", tr("Indexed"), share["index"])]
+                     if share.get("index") else []))
         for share in connection.get("shares", [])
     )
 
@@ -2843,13 +2845,34 @@ def share_form_page(
         tr("The agent finds and reads files, and never saves one."),
         checked=_checked(values, "read_only", default=True),
     )
+    indexed = bool(_checked(values, "index"))
+    index = (
+        _switch("index", tr("Index this share"),
+                tr("The gateway keeps an encrypted copy of the names and text of every file, "
+                "so the agent searches the whole share at once. Turning this off deletes "
+                "the copy."),
+                checked=indexed)
+        + _switch("index_ocr", tr("OCR"),
+                  tr("PNG, JPEG and TIFF pictures from 20 KB, and the first 5 pages without "
+                  "text of a PDF, read in French and English on this server. Slow on an older "
+                  "processor. Changing this reads the share again."),
+                  checked=_checked(values, "index_ocr"), line_id="index_ocr_label",
+                  inactive=not indexed)
+        + _switch("index_semantic", tr("Natural-language search"),
+                  tr("The agent also finds files by what they are about, not only by their "
+                  "words. Computed on this server, newest files first. Nothing is sent "
+                  "elsewhere."),
+                  checked=_checked(values, "index_semantic"), line_id="index_semantic_label",
+                  inactive=not indexed)
+    )
     tiles = [
         _tile(server, title=tr("Share"), name="hard-drive", span="span-6", ident="f-server"),
         _tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account"),
-        _tile(rights, title=tr("Rights"), name="shield", span="span-12", ident="f-access"),
+        _tile(rights, title=tr("Rights"), name="shield", span="span-6", ident="f-access"),
+        _tile(index, title=tr("File indexing"), name="files", span="span-6", ident="f-index"),
     ]
     sections = [("f-server", tr("Share")), ("f-account", tr("Account")),
-                ("f-access", tr("Rights"))]
+                ("f-access", tr("Rights")), ("f-index", tr("File indexing"))]
     cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
               if editing else "")
     actions = (
@@ -3437,6 +3460,7 @@ ADMIN_SECTIONS = [
     ("users", N_("Users")),
     ("index", N_("Mail indexing")),
     ("calendars", N_("Calendar indexing")),
+    ("files", N_("File indexing")),
     ("log", N_("Activity log")),
     ("signup", N_("Sign-up")),
     ("system", N_("System")),
@@ -3532,6 +3556,7 @@ def admin_page(
         key in ("users", "signup")
         or (key == "index" and index.get("enabled"))
         or (key == "calendars" and (index.get("calendars") or {}).get("enabled"))
+        or (key == "files" and (index.get("file_index") or {}).get("enabled"))
         or (key in ("log", "system") and system)
     )]
     if section not in shown:
@@ -3545,9 +3570,9 @@ def admin_page(
         pane = (f'<div class="bento">'
                 f'{_tile(users_html, title=tr("Users"), name="users", ident="users", action=count_again)}'
                 f'{_tile(add_user, title=tr("Add a user"), name="user-plus", ident="add-user")}</div>')
-    elif section in ("index", "calendars"):
+    elif section in ("index", "calendars", "files"):
         pane = index_sections(index, now, busy=index_busy,
-                              only="mail" if section == "index" else "calendars")
+                              only={"index": "mail"}.get(section, section))
     elif section == "log":
         pane = f'<div class="bento">{_activity_log_section(system, now)}</div>'
     elif section == "system":
@@ -4053,6 +4078,77 @@ def _calendar_index_section(
                  span="span-12", ident="calendar-index", action=f"{live}{tip}{state}")
 
 
+def _file_index_section(
+    files: dict[str, Any], stopped: bool, now: float, live: str = ""
+) -> str:
+    """Where the index of the files stands, for each share."""
+    if not files.get("enabled"):
+        return ""
+    rows_data = files["shares"]
+    if not files["available"]:
+        state = _badge(tr("Unavailable"), "bad")
+    elif not rows_data:
+        state = _badge(tr("No share indexed"), "idle")
+    elif files["failing"]:
+        state = _badge(trn("{count} failing", "{count} failing", files["failing"]), "bad")
+    elif files["waiting"] or files["pending"] or files["meaning_left"]:
+        state = _badge(tr("Reading"), "attn")
+    else:
+        state = _badge(tr("Up to date"), "good")
+    owners = len({row["owner"] for row in rows_data}) > 1
+    rows = []
+    for row in rows_data:
+        status = row["status"]
+        left = status["pending"] if status else 0
+        if row["vectors"] and not stopped:
+            done, total = row["vectors"]
+            left += total - done
+        badge, note = _state_badge(status, bool(left))
+        if status is None:
+            note = tr("Waiting for its first round.")
+            counts = ""
+        else:
+            counts = (
+                f'<span class="mini" title="{tr("Files")}">{icon("files")}'
+                f'{esc(trn("{count} file", "{count} files", status["files"]))}</span>'
+                f'<span class="mini" title="{tr("Folders")}">{icon("folder")}'
+                f'{esc(trn("{count} folder", "{count} folders", status["folders"]))}</span>'
+            )
+        text = _reading_gauge(tr("Text"), row["text"])
+        by_meaning = _reading_gauge(tr("Natural language"), row["vectors"],
+                                    on=bool(row["semantic"]), stopped=stopped)
+        updated = (
+            f'<time class="row-age" title="{esc(_utc(status["synced_at"]))}">'
+            f'{esc(_short_age(status["synced_at"], now))}</time>'
+            if status and status["synced_at"] else ""
+        )
+        status_cell = updated if badge == _badge(tr("Up to date"), "good") else f"{badge}{updated}"
+        rows.append(
+            f"""<tr>
+  <td class="index-what"><span class="row-title">{esc(row["address"])}</span>
+  <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
+  <td class="index-gauge"><span class="label">{tr("Text")}</span>{text}</td>
+  <td class="index-gauge"><span class="label">{tr("Natural language")}</span>{by_meaning}</td>
+  <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
+</tr>"""
+        )
+    listing = (
+        f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
+        f'<th scope="col">{tr("Share")}</th><th scope="col">{tr("Text")}</th>'
+        f'<th scope="col">{tr("Natural language")}</th>'
+        f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
+        if rows
+        else _empty("files", tr("No share indexed. Turn it on in the settings of a share."))
+    )
+    problem = _notice(tr("The file index cannot run: {problem}.", problem=files["problem"]),
+                      "error") if not files["available"] else ""
+    tip = _tip(tr("Every folder is listed again every hour, and right after the agent changes "
+                  "a file. Only new and changed files are read."))
+    return _tile(f"{problem}{listing}", title=tr("File indexing"), name="files",
+                 span="span-12", ident="file-index", action=f"{live}{tip}{state}")
+
+
 def _naming_fact(naming: dict[str, Any], now: float) -> str:
     """The language model of the theme names: the batch it is naming, or
     the last one, or why it stopped."""
@@ -4096,13 +4192,17 @@ def index_sections(index: dict[str, Any], now: float, *, busy: bool, only: str =
         if busy
         else ""
     )
-    on_mail = bool(index.get("enabled")) and only != "calendars"
+    on_mail = bool(index.get("enabled")) and only in ("", "mail")
+    on_calendars = not on_mail and only in ("", "calendars")
     return (
         f'<div id="indexes" class="bento"{refresh}>'
-        + (_index_section(index, now, live if on_mail else "") if only != "calendars" else "")
+        + (_index_section(index, now, live if on_mail else "") if only in ("", "mail") else "")
         + (_calendar_index_section(
-            index.get("calendars") or {}, stopped, now, "" if on_mail else live
-        ) if only != "mail" else "")
+            index.get("calendars") or {}, stopped, now, live if on_calendars else ""
+        ) if only in ("", "calendars") else "")
+        + (_file_index_section(
+            index.get("file_index") or {}, stopped, now, live if only == "files" else ""
+        ) if only in ("", "files") else "")
         + "</div>"
     )
 
@@ -6003,6 +6103,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
     jobs.INDEX: (N_("Mail indexing"), "database"),
     jobs.MEANING: (N_("Natural-language search"), "brain"),
     jobs.CALENDAR_INDEX: (N_("Calendar indexing"), "calendar-days"),
+    jobs.FILE_INDEX: (N_("File indexing"), "files"),
     jobs.WATCH: (N_("Inbox watch"), "eye"),
     jobs.SCAN: (N_("Inbox scan"), "shield-check"),
     jobs.TRIAL: (N_("Rules trial"), "list-filter"),
@@ -6070,6 +6171,10 @@ def _job_figures(row: dict[str, Any]) -> str:
     elif kind == jobs.CALENDAR_INDEX and "read" in figures:
         said.append(trn("{count} event or task read", "{count} events or tasks read",
                         figures["read"]) if figures["read"] else tr("Up to date"))
+    elif kind == jobs.FILE_INDEX and "read" in figures:
+        said.append(trn("{count} file read", "{count} files read", figures["read"])
+                    if figures["read"] else tr("Up to date"))
+        said.append(trn("{count} file", "{count} files", figures.get("files", 0)))
     elif kind == jobs.COUNT and "messages" in figures:
         said.append(trn("{count} message", "{count} messages", figures["messages"]))
     elif kind == jobs.CALENDAR_COUNT and "calendars" in figures:

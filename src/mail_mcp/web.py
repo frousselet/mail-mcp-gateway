@@ -177,6 +177,8 @@ def _reindex() -> None:
         server.SEMANTIC.wake()
     if server.CAL_INDEXER is not None:
         server.CAL_INDEXER.wake()
+    if server.FILE_INDEXER is not None:
+        server.FILE_INDEXER.wake()
     if server.WATCHER is not None:
         server.WATCHER.reconcile()
 
@@ -249,6 +251,12 @@ def _meaning_view(account: MailAccount) -> str:
                      done=num(done))
 
 
+def _refile() -> None:
+    """A share changed: its index catches up now (or is dropped)."""
+    if server.FILE_INDEXER is not None:
+        server.FILE_INDEXER.wake()
+
+
 def _recalendar() -> None:
     """A calendar account changed: its index catches up now (or is dropped)."""
     if server.CAL_INDEXER is not None:
@@ -276,6 +284,40 @@ def _calendar_index_view(calendar: CalendarAccount) -> str:
     if calendar.index_semantic and server.SEMANTIC is not None:
         embedder = server.SEMANTIC.embedder
         done, total = index.vector_status(calendar.account_id)
+        if not embedder.available:
+            text += " " + tr("Natural-language search stopped: {problem}.",
+                             problem=embedder.problem or tr("no model"))
+        elif total and done >= total:
+            text += " " + tr("Natural-language search: all {count}.", count=num(total))
+        elif total:
+            text += " " + tr("Natural-language search: {done} of {count}.", done=num(done),
+                             count=num(total))
+    return text
+
+
+def _share_index_view(share: ShareAccount) -> str:
+    """Where the index of a share stands, in one or two sentences."""
+    index = server.FILE_INDEX
+    if not share.index or index is None:
+        return ""
+    if not index.available:
+        return tr("Index unavailable: {problem}.", problem=index.problem)
+    status = index.status(share.account_id)
+    if status is None:
+        return tr("Index: waiting for its first round.")
+    text = tr("Index: {files} in {folders}",
+              files=trn("{count} file", "{count} files", status["files"]),
+              folders=trn("{count} folder", "{count} folders", status["folders"]))
+    if status["pending"]:
+        text += ", " + tr("{count} still to read", count=num(status["pending"]))
+    if status["synced_at"]:
+        text += ", " + tr("read {age}", age=activity.humanise_age(status["synced_at"], time.time()))
+    if status["error"]:
+        text += ". " + tr("Last round failed: {error}", error=status["error"])
+    text += "."
+    if share.index_semantic and server.SEMANTIC is not None:
+        embedder = server.SEMANTIC.embedder
+        done, total = index.vector_status(share.account_id)
         if not embedder.available:
             text += " " + tr("Natural-language search stopped: {problem}.",
                              problem=embedder.problem or tr("no model"))
@@ -537,6 +579,7 @@ def _connection_view(
                 "host": share.host,
                 "read_only": share.read_only,
                 "protocol": share.protocol,
+                "index": _share_index_view(share),
             }
             for share in connection.shares
         ],
@@ -3284,6 +3327,9 @@ def _share_from_form(form: Any) -> ShareAccount:
         read_only=bool(form.get("read_only")),
         protocol=field("protocol") or "smb",
         url=field("url"),
+        index=bool(form.get("index")),
+        index_ocr=bool(form.get("index")) and bool(form.get("index_ocr")),
+        index_semantic=bool(form.get("index")) and bool(form.get("index_semantic")),
     )
 
 
@@ -3317,7 +3363,8 @@ def _share_values(share: ShareAccount) -> dict[str, Any]:
     return {
         "host": share.host, "share": share.share, "folder": share.folder,
         "username": share.username, "read_only": share.read_only, "label": share.label,
-        "protocol": share.protocol, "url": share.url,
+        "protocol": share.protocol, "url": share.url, "index": share.index,
+        "index_ocr": share.index_ocr, "index_semantic": share.index_semantic,
     }
 
 
@@ -3386,6 +3433,7 @@ async def share_add(request: Request) -> Response:
     if await store.add_share(connection_id, share, owner_id=uid) is None:
         return await _dashboard(request, error=tr("Could not attach that share."))
     logger.info("User %s attached share %s to %s", uid, share.address, connection_id)
+    _refile()
     return _redirect(_connector_path(connection_id), "share_added")
 
 
@@ -3440,6 +3488,7 @@ async def share_update(request: Request) -> Response:
         return await _dashboard(request, error=tr("That share is no longer there."))
     logger.info("User %s updated share %s", uid, share.address)
     HEALTH.forget(share.account_id)
+    _refile()
     return _redirect(_connector_path(connection.connection_id), "share_updated")
 
 
@@ -3486,6 +3535,7 @@ async def share_delete(request: Request) -> Response:
     if store and connection_id and share_id:
         await store.remove_share(connection_id, share_id, owner_id=uid)
         SHARE_COUNTER.forget([share_id])
+        _refile()
     return _redirect(_connector_path(connection_id), "share_removed")
 
 
@@ -4228,7 +4278,18 @@ def _admin_indexes_view(store, mailboxes: list[tuple[MailAccount, str]]) -> dict
     return admin.index_view(
         server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC,
         calendars=_every_calendar(store), calendar_index=server.CAL_INDEX, namer=server.NAMER,
+        shares=_every_share(store), file_index=server.FILE_INDEX,
     )
+
+
+def _every_share(store) -> list[tuple[Any, str]]:
+    """Every share on the gateway, with the address of its owner."""
+    emails = store.display_names()
+    return [
+        (share, emails.get(connection.owner_id, ""))
+        for connection in store.list_connections()
+        for share in connection.shares
+    ]
 
 
 @mcp.custom_route("/admin/indexes", methods=["GET"])
@@ -4242,7 +4303,7 @@ async def admin_indexes(request: Request) -> Response:
     only = request.query_params.get("only", "")
     return HTMLResponse(ui.admin_indexes_fragment(
         index, time.time(), busy=admin.index_busy(index),
-        only=only if only in ("mail", "calendars") else "",
+        only=only if only in ("mail", "calendars", "files") else "",
     ))
 
 
@@ -5089,6 +5150,8 @@ def _with_housekeeping(app) -> None:
                 await server.SEMANTIC.start()
             if server.CAL_INDEXER is not None:
                 await server.CAL_INDEXER.start()
+            if server.FILE_INDEXER is not None:
+                await server.FILE_INDEXER.start()
             if server.WATCHER is not None:
                 await server.WATCHER.start()
             await HEALTH.start(_every_service)
@@ -5112,6 +5175,9 @@ def _with_housekeeping(app) -> None:
                 await SHARE_COUNTER.stop()
                 if server.CAL_INDEXER is not None:
                     await server.CAL_INDEXER.stop()
+                if server.FILE_INDEXER is not None:
+                    # Nothing to write: the index is on disk already.
+                    await server.FILE_INDEXER.stop()
                 if server.WATCHER is not None:
                     await server.WATCHER.stop()
                 if server.BLOCKLISTS is not None:

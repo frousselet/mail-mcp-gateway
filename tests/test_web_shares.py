@@ -227,3 +227,33 @@ async def test_an_edited_share_is_tested_with_its_stored_password(client, file_s
     payload = {**_form(secret=""), "connection_id": connection_id, "share_id": share_id}
     result = (await client.post("/test-share", json=payload)).json()
     assert result["ok"] is True
+
+
+async def test_the_index_of_a_share_is_turned_on_in_its_form(client, file_server):
+    connection_id = await _new_connector(client, "Fichiers")
+    form = await client.get(f"/connections/{connection_id}/shares")
+    assert "File indexing" in form.text and 'name="index"' in form.text
+    assert 'id="index_ocr_label"' in form.text and 'id="index_semantic_label"' in form.text
+    # OCR without the index: not kept.
+    response = await client.post(
+        f"/connections/{connection_id}/shares", data=_form(index_ocr="on")
+    )
+    assert response.status_code == 303, response.text
+    share = server.STORE.get_connection(connection_id).shares[0]
+    assert (share.index, share.index_ocr, share.index_semantic) == (False, False, False)
+
+    response = await client.post(
+        "/shares/update",
+        data={**_form(secret="", index="on", index_ocr="on", index_semantic="on"),
+              "connection_id": connection_id, "share_id": share.account_id},
+    )
+    assert response.status_code == 303, response.text
+    share = server.STORE.get_connection(connection_id).shares[0]
+    assert (share.index, share.index_ocr, share.index_semantic) == (True, True, True)
+    record = server.STORE._data["connections"][connection_id]["shares"][share.account_id]
+    assert record["index"] is True
+    page = await client.get(
+        f"/shares/edit?connection_id={connection_id}&share_id={share.account_id}"
+    )
+    assert 'id="index" name="index"' in page.text or 'name="index" ' in page.text
+    assert page.text.count(" checked") >= 4  # read only, index, OCR, natural language

@@ -383,7 +383,7 @@ async def test_the_shares_are_listed_with_the_mailboxes(shares):
     assert "2 file share(s) on this connection" in out
     assert "**Docs** (default)" in out
     assert "Access: read-only" in out
-    assert "Access: read, and save new files" in out
+    assert "Access: read and change files" in out
 
 
 async def test_list_files_shows_folders_then_files(shares):
