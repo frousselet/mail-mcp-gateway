@@ -17,6 +17,12 @@ smbprotocol blocks: every call runs in a worker thread, one at a time for a
 given share, within the account's timeout. A server that stops answering
 loses its connection, and the next call opens a new one.
 
+Exclusions (:meth:`mail_mcp.shares.ShareAccount.excluded`): the client
+never lists, reads, writes, moves or deletes an excluded path, nor anything
+in a folder that holds a :data:`mail_mcp.shares.MARKER` file. Every tool and
+the index go through it, so none of them sees those files. Whether a folder
+holds the marker is asked of the server and kept :data:`MARKER_SECONDS`.
+
 The work itself is done by a *backend*, so that the tests can run the same
 client on a folder of the disk (:class:`LocalBackend`); the gateway always
 uses :class:`SmbBackend`.
@@ -40,7 +46,14 @@ from pathlib import Path
 from typing import Any
 
 from mail_mcp import netguard
-from mail_mcp.shares import WEBDAV, ShareAccount, SharePathError, clean_path, join
+from mail_mcp.shares import (
+    MARKER,
+    WEBDAV,
+    ShareAccount,
+    SharePathError,
+    clean_path,
+    join,
+)
 
 logger = logging.getLogger("mail-mcp.smb")
 
@@ -53,8 +66,15 @@ ATTR_REPARSE_POINT = 0x400
 FIND_SECONDS = 60.0
 
 
+# How long the answer "this folder holds the marker, or not" is kept.
+MARKER_SECONDS = 60.0
+# How many such answers a client keeps at most.
+MARKER_CACHE = 20_000
+
 # What a file or folder that is not there gives, whatever the protocol.
 NOT_FOUND = "There is no such file or folder in the share."
+# What a path through a file gives.
+NOT_A_FOLDER = "That is a file, not a folder."
 
 
 class SmbError(Exception):
@@ -70,9 +90,16 @@ class SmbError(Exception):
         return self.message
 
 
+class Excluded(SmbError):
+    """A path the share's exclusions hide: to the index, as if not there."""
+
+
 def missing(error: BaseException) -> bool:
-    """True when the error says the file or folder is not there."""
-    return isinstance(error, SmbError) and error.message == NOT_FOUND
+    """True when the error says the file or folder is not there, or is
+    excluded (the index then forgets it)."""
+    return isinstance(error, Excluded) or (
+        isinstance(error, SmbError) and error.message == NOT_FOUND
+    )
 
 
 @dataclass
@@ -92,6 +119,12 @@ def _fold(text: str) -> str:
     """Case and accents set aside, for matching names."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _pattern_matches(name: str, pattern: str) -> bool:
+    """``pattern`` (``*`` and ``?``) on a name, case set aside, as the
+    servers match it."""
+    return fnmatch.fnmatchcase(name.casefold(), pattern.casefold())
 
 
 class NameMatcher:
@@ -195,7 +228,7 @@ _STATUS_MESSAGES = {
     0xC0000225: NOT_FOUND,  # NOT_FOUND
     0xC0000035: "A file or folder of that name is already there.",  # OBJECT_NAME_COLLISION
     0xC00000BA: "That is a folder, not a file.",  # FILE_IS_A_DIRECTORY
-    0xC0000103: "That is a file, not a folder.",  # NOT_A_DIRECTORY
+    0xC0000103: NOT_A_FOLDER,  # NOT_A_DIRECTORY
     0xC0000043: "Another program holds that file open.",  # SHARING_VIOLATION
     0xC0000101: "That folder is not empty.",  # DIRECTORY_NOT_EMPTY
     0xC0000033: "The file server does not accept that name.",  # OBJECT_NAME_INVALID
@@ -628,7 +661,7 @@ class LocalBackend(Backend):
         if isinstance(error, IsADirectoryError):
             return SmbError("That is a folder, not a file.")
         if isinstance(error, NotADirectoryError):
-            return SmbError("That is a file, not a folder.")
+            return SmbError(NOT_A_FOLDER)
         if error.errno == errno.ENOTEMPTY:
             return SmbError("That folder is not empty.")
         return SmbError(f"Error: {error}")
@@ -724,12 +757,61 @@ class SmbClient:
         self._lock = asyncio.Lock()
         self._thread_lock = threading.Lock()
         self._last_used = 0.0
+        # Folder (names folded) -> (holds the marker, when that was asked).
+        self._markers: dict[tuple[str, ...], tuple[bool, float]] = {}
 
-    def _names(self, path: str | None) -> list[str]:
+    def _clean(self, path: str | None) -> list[str]:
         try:
             return clean_path(path)
         except SharePathError as e:
             raise SmbError(str(e)) from e
+
+    async def _names(self, path: str | None) -> list[str]:
+        """The names of ``path``, once it is known not to be excluded."""
+        names = self._clean(path)
+        await self._allow(names)
+        return names
+
+    def _refuse(self, names: list[str]) -> Excluded:
+        return Excluded(f"{join(names)} is excluded from the share in the gateway.")
+
+    async def _allow(self, names: list[str]) -> None:
+        """Raise :class:`Excluded` if a pattern excludes ``names``, or if the
+        share's folder or a folder on the way holds the marker."""
+        if self.account.excluded(names):
+            raise self._refuse(names)
+        for depth in range(len(names) + 1):
+            if await self._marked(names[:depth]):
+                raise self._refuse(names)
+
+    async def _marked(self, folder: list[str]) -> bool:
+        """Whether ``folder`` holds a :data:`MARKER` file (asked of the server
+        at most every :data:`MARKER_SECONDS`). A file, or a path not there,
+        holds none; any other failure is raised, so that nothing is shown
+        that the server could not be asked about."""
+        key = tuple(name.casefold() for name in folder)
+        now = time.monotonic()
+        known = self._markers.get(key)
+        if known is not None and now - known[1] < MARKER_SECONDS:
+            return known[0]
+        try:
+            await self._run(self._backend.stat, [*folder, MARKER])
+            marked = True
+        except SmbError as e:
+            if not (missing(e) or e.message == NOT_A_FOLDER):
+                raise
+            marked = False
+        self._remember(folder, marked)
+        return marked
+
+    def _remember(self, folder: list[str], marked: bool) -> None:
+        if len(self._markers) >= MARKER_CACHE:
+            self._markers.clear()
+        self._markers[tuple(name.casefold() for name in folder)] = (marked, time.monotonic())
+
+    def forget_markers(self) -> None:
+        """A marker was added or removed: ask the server again."""
+        self._markers.clear()
 
     async def _run(self, function, *args, timeout: float | None = None):
         async with self._lock:
@@ -758,11 +840,28 @@ class SmbClient:
         return await self._run(self._backend.space)
 
     async def list_dir(self, path: str | None = "", pattern: str = "*") -> list[FileInfo]:
-        names = self._names(path)
-        return await self._run(self._backend.list_dir, names, pattern or "*")
+        """The entries of a folder, without those excluded: a folder that
+        holds the marker is refused, and a subfolder holding it is left out."""
+        names = await self._names(path)
+        entries = await self._run(self._backend.list_dir, names, "*")
+        if any(entry.name.casefold() == MARKER for entry in entries if not entry.is_dir):
+            self._remember(names, True)
+            raise self._refuse(names)
+        self._remember(names, False)
+        kept = []
+        wanted = pattern or "*"
+        for entry in entries:
+            parts = [*names, entry.name]
+            if self.account.excluded(parts):
+                continue
+            if entry.is_dir and not entry.link and await self._marked(parts):
+                continue
+            if wanted == "*" or _pattern_matches(entry.name, wanted):
+                kept.append(entry)
+        return kept
 
     async def stat(self, path: str | None) -> FileInfo:
-        names = self._names(path)
+        names = await self._names(path)
         if not names:
             raise SmbError("Name a file inside the share.")
         return await self._run(self._backend.stat, names)
@@ -777,7 +876,7 @@ class SmbClient:
         if info.link:
             raise SmbError(
                 f"{info.path} is a link, and the gateway does not follow links.")
-        data = await self._run(self._backend.read, self._names(path), limit, timeout=max(
+        data = await self._run(self._backend.read, await self._names(path), limit, timeout=max(
             self.account.timeout, 60.0
         ))
         return info, data
@@ -788,16 +887,17 @@ class SmbClient:
                 f"The share {self.account.label} is connected read-only, so the agent "
                 "cannot change files there. Change that in the web UI if you meant to.")
 
-    def _named(self, path: str | None, what: str) -> list[str]:
-        names = self._names(path)
+    async def _named(self, path: str | None, what: str) -> list[str]:
+        names = self._clean(path)
         if not names:
             raise SmbError(f"Name the {what} inside the share.")
+        await self._allow(names)
         return names
 
     async def write_new(self, path: str | None, data: bytes) -> FileInfo:
         """Save a new file; a file already there is never replaced."""
         self._writable()
-        names = self._named(path, "file to save")
+        names = await self._named(path, "file to save")
         await self._run(self._backend.write_new, names, data, timeout=max(
             self.account.timeout, 60.0
         ))
@@ -811,7 +911,7 @@ class SmbClient:
         file as it was (and at worst the new one under a hidden name).
         """
         self._writable()
-        names = self._named(path, "file to replace")
+        names = await self._named(path, "file to replace")
         current = await self.stat(join(names))
         if current.is_dir:
             raise SmbError(f"{current.path} is a folder, not a file.")
@@ -831,7 +931,7 @@ class SmbClient:
     async def make_dir(self, path: str | None) -> FileInfo:
         """Create one folder, in a folder that is there."""
         self._writable()
-        names = self._named(path, "folder to create")
+        names = await self._named(path, "folder to create")
         await self._run(self._backend.make_dir, names)
         return await self.stat(join(names))
 
@@ -842,8 +942,8 @@ class SmbClient:
         folder that is there to put it in under its own name ("" for the top
         of the share's folder). Raises if anything is already at that place."""
         self._writable()
-        source = self._named(path, "file or folder to move")
-        target = self._names(to)
+        source = await self._named(path, "file or folder to move")
+        target = await self._names(to)
         item = await self.stat(join(source))
         if target:
             try:
@@ -854,6 +954,7 @@ class SmbClient:
                 target = [*target, source[-1]]
         else:
             target = [source[-1]]
+        await self._allow(target)
         if target == source:
             raise SmbError(f"{item.path} is already there.")
         if item.is_dir and target[: len(source)] == source:
@@ -883,7 +984,7 @@ class SmbClient:
         """Delete a file, or a folder that is empty. A link is deleted itself,
         never what it points to. Returns what was deleted."""
         self._writable()
-        names = self._named(path, "file or folder to delete")
+        names = await self._named(path, "file or folder to delete")
         item = await self.stat(join(names))
         # A link to a folder is a folder to SMB (removed as one, link only);
         # the disk folder of the tests marks links as files.
@@ -901,7 +1002,7 @@ class SmbClient:
         (it then says how far it got).
         """
         matcher = NameMatcher(query)
-        start = self._names(path)
+        start = await self._names(path)
         found: list[FileInfo] = []
         queue: list[list[str]] = [start]
         read = 0

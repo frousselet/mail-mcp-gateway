@@ -1442,5 +1442,7 @@
  "Reading your shares.": "Đang đọc các thư mục chia sẻ của bạn.",
  "Age": "Tuổi",
  "Types": "Loại",
- "Largest files": "Tệp lớn nhất"
+ "Largest files": "Tệp lớn nhất",
+ "Exclusions": "Loại trừ",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Mỗi dòng một mẫu, dùng * và ?. Không có /: tên tệp hoặc thư mục ở bất kỳ đâu trong thư mục chia sẻ. Có /: đường dẫn tính từ thư mục của thư mục chia sẻ. Thư mục chứa tệp tên {marker} cũng bị loại trừ. Không bao giờ được lập chỉ mục, không bao giờ hiển thị cho tác tử."
 }

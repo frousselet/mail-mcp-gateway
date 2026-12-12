@@ -62,6 +62,7 @@ def _share(**overrides) -> ShareAccount:
     values = {
         "host": "nas.test", "share": "docs", "username": "mmg", "secret": "pw",
         "account_id": "shr_1",
+        "exclude": [],  # the hidden entries of these tests are shown
     }
     values.update(overrides)
     return ShareAccount(**values)

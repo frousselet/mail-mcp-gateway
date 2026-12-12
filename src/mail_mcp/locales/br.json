@@ -1680,5 +1680,7 @@
  "Reading your shares.": "O lenn ho rannadennoù.",
  "Age": "Oad",
  "Types": "Rizhoù",
- "Largest files": "Restroù brasañ"
+ "Largest files": "Restroù brasañ",
+ "Exclusions": "Lezadennoù",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Ur patrom dre linenn, gant * ha ?. Hep /: anv ur restr pe un teuliad, e forzh peseurt lec'h er rannadenn. Gant /: un hent adalek teuliad ar rannadenn. Un teuliad ennañ ur restr anvet {marker} a vez lezet a-gostez ivez. Biskoazh ibilet, biskoazh diskouezet d'an ajant."
 }

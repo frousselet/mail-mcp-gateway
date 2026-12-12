@@ -258,3 +258,23 @@ async def test_the_index_of_a_share_is_turned_on_in_its_form(client, file_server
     # The edit form shows every switch as it was saved.
     for name in ("read_only", "index", "index_ocr", "index_semantic"):
         assert f'id="{name}" name="{name}" value="1" checked>' in page.text, name
+
+
+async def test_the_exclusions_are_set_in_the_form(client, file_server):
+    connection_id = await _new_connector(client, "Maison")
+    form = await client.get(f"/connections/{connection_id}/shares")
+    assert 'name="exclude"' in form.text and ".*\nid_rsa*" in form.text
+    _, share_id = await _attached(client, exclude=".*\n*.kdbx\nDocuments/Impôts")
+    connection_id = next(
+        c.connection_id for c in server.STORE.list_connections()
+        if any(s.account_id == share_id for s in c.shares)
+    )
+    share = server.STORE.get_connection(connection_id).shares[0]
+    assert share.exclude == [".*", "*.kdbx", "Documents/Impôts"]
+    edit = await client.get(f"/shares/edit?connection_id={connection_id}&share_id={share_id}")
+    assert ".*\n*.kdbx\nDocuments/Impôts</textarea>" in edit.text
+    # Without the field (an older form), a new share keeps the default list.
+    _, other = await _attached(client)
+    kept = next(s for c in server.STORE.list_connections() for s in c.shares
+                if s.account_id == other)
+    assert kept.exclude[:1] == [".*"]

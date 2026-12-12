@@ -113,7 +113,7 @@ from mail_mcp.sieve import (
     check_name,
     refused_actions,
 )
-from mail_mcp.smb_client import SmbClient, SmbError, missing
+from mail_mcp.smb_client import Excluded, SmbClient, SmbError, missing
 from mail_mcp.smtp_client import SmtpError
 
 logging.basicConfig(
@@ -5974,7 +5974,7 @@ async def _absent(client: SmbClient, path: str) -> bool:
     try:
         await client.stat(path)
     except SmbError as e:
-        if missing(e):
+        if missing(e) and not isinstance(e, Excluded):
             return True
         raise
     return False

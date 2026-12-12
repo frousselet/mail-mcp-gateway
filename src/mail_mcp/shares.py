@@ -21,11 +21,23 @@ name a stream of a file (``name:stream``) or hold a character SMB forbids. The
 folder is a boundary the gateway keeps, not the server: a link inside the
 share that the server follows can lead elsewhere in the share. For a hard
 boundary, give the gateway an account that can only open what it should.
+
+Exclusions: what the gateway never shows the agent nor indexes, whatever the
+tool. Each share has a list of patterns (:attr:`ShareAccount.exclude`, one a
+line, ``*`` and ``?``): without ``/``, a pattern is the name of a file or a
+folder anywhere in the share (``.*``, ``*.kdbx``); with ``/``, a path from
+the share's folder down (``Documents/Taxes``). A folder excluded takes
+everything under it. A new share starts with :data:`DEFAULT_EXCLUDE` (hidden
+files and folders, private keys, password vaults), and so does a share saved
+before the list existed. A folder holding a file named :data:`MARKER` is
+excluded too, with everything under it (see :class:`mail_mcp.smb_client.SmbClient`).
 """
 
 from __future__ import annotations
 
+import fnmatch
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -42,6 +54,44 @@ _SHARE_FORBIDDEN = re.compile(r'[\\/:*?"<>|+\[\];,=\x00-\x1f]')
 # What a file or folder name may not hold over SMB: the Windows set, ":" too
 # (it names a stream of a file), and control characters.
 _NAME_FORBIDDEN = re.compile(r'[\\:*?"<>|\x00-\x1f]')
+
+
+# A folder holding a file of this name is excluded, with everything under it.
+MARKER = ".nommg"
+
+# The exclusions of a new share: hidden files and folders (.ssh, .aws, .gnupg,
+# .env, shell histories...), private keys and certificates with their key,
+# password vaults.
+DEFAULT_EXCLUDE = (
+    ".*",
+    "id_rsa*",
+    "id_dsa*",
+    "id_ecdsa*",
+    "id_ed25519*",
+    "*.pem",
+    "*.p12",
+    "*.pfx",
+    "*.kdbx",
+)
+
+
+def _fold(text: str) -> str:
+    """Case and accents set aside, as names are matched elsewhere."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def exclude_lines(value: Any) -> list[str]:
+    """The patterns of a list or of a text (one a line), cleaned: ``\\``
+    read as ``/``, ``/`` at both ends dropped, empty lines and ``#`` notes
+    left out, each pattern once."""
+    lines = value.splitlines() if isinstance(value, str) else list(value or [])
+    patterns: list[str] = []
+    for line in lines:
+        pattern = re.sub(r"/+", "/", str(line).replace("\\", "/")).strip().strip("/").strip()
+        if pattern and not pattern.startswith("#") and pattern not in patterns:
+            patterns.append(pattern)
+    return patterns
 
 
 class ShareConfigError(ValueError):
@@ -107,6 +157,8 @@ class ShareAccount:
     index_ocr: bool = False
     # Search that index by meaning too: a vector per file.
     index_semantic: bool = False
+    # What the gateway never shows the agent nor indexes: patterns, one a line.
+    exclude: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDE))
 
     def __post_init__(self) -> None:
         self.protocol = (self.protocol or SMB).strip().lower()
@@ -124,6 +176,10 @@ class ShareAccount:
             self.folder = self.folder.strip()  # validate() says why
         self.label = self.label.strip() or self.address
         self.port = int(self.port or DEFAULT_PORT)
+        self.exclude = exclude_lines(self.exclude)
+        self._rules = [
+            [_fold(part) for part in pattern.split("/")] for pattern in self.exclude
+        ]
 
     @property
     def address(self) -> str:
@@ -166,6 +222,22 @@ class ShareAccount:
         if not 0 < self.port < 65536:
             raise ShareConfigError(tr("{name} port must be between 1 and 65535.", name="SMB"))
 
+    def excluded(self, names: list[str]) -> bool:
+        """Whether the path ``names`` (inside the share's folder) is excluded
+        by a pattern, or is a :data:`MARKER` file. Case and accents never count."""
+        folded = [_fold(name) for name in names]
+        if folded and folded[-1] == MARKER:
+            return True
+        for rule in self._rules:
+            if len(rule) == 1:
+                if any(fnmatch.fnmatchcase(name, rule[0]) for name in folded):
+                    return True
+            elif len(folded) >= len(rule) and all(
+                fnmatch.fnmatchcase(name, part) for name, part in zip(folded, rule, strict=False)
+            ):
+                return True
+        return False
+
     def matches(self, selector: str) -> bool:
         wanted = selector.strip().lower()
         return wanted in {
@@ -187,6 +259,8 @@ class ShareAccount:
         known = set(cls.__dataclass_fields__)
         kwargs = {k: v for k, v in record.items() if k in known}
         kwargs["secret"] = secret
+        # A share saved before the exclusions existed gets those of a new one.
+        kwargs.setdefault("exclude", list(DEFAULT_EXCLUDE))
         return cls(**kwargs)
 
 

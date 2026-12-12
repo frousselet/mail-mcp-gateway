@@ -37,6 +37,7 @@ def _share(**overrides) -> ShareAccount:
     values = {
         "host": "", "share": "", "protocol": "webdav", "url": URL + "/", "username": "mmg",
         "secret": "S3cret-pass", "account_id": "shr_dav", "read_only": False,
+        "exclude": [],  # the hidden entries of these tests are shown
     }
     values.update(overrides)
     return ShareAccount(**values)

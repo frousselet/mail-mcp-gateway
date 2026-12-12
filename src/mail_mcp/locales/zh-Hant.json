@@ -1442,5 +1442,7 @@
  "Reading your shares.": "正在讀取你的共用資料夾。",
  "Age": "時長",
  "Types": "類型",
- "Largest files": "最大的檔案"
+ "Largest files": "最大的檔案",
+ "Exclusions": "排除項目",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "每行一個模式,可使用 * 和 ?。不含 /:共用資料夾中任何位置的檔案或資料夾名稱。含 /:從共用的起始資料夾開始的路徑。包含名為 {marker} 的檔案的資料夾也會被排除。永不索引,永不向代理顯示。"
 }
