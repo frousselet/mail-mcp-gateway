@@ -1520,5 +1520,7 @@
  "Reading your shares.": "Leyendo tus recursos compartidos.",
  "Age": "Antigüedad",
  "Types": "Tipos",
- "Largest files": "Archivos más grandes"
+ "Largest files": "Archivos más grandes",
+ "Exclusions": "Exclusiones",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Un patrón por línea, con * y ?. Sin /: un nombre de archivo o carpeta en cualquier lugar del recurso compartido. Con /: una ruta desde la carpeta del recurso compartido. Una carpeta que contiene un archivo llamado {marker} también queda excluida. Nunca se indexa ni se muestra al agente."
 }

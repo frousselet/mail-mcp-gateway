@@ -31,6 +31,7 @@ from mail_mcp.assets import CSS_VERSION, FAVICON_VERSIONS, JS_VERSION
 from mail_mcp.i18n import N_, num, pct, tr, trn
 from mail_mcp.icons import ICONS
 from mail_mcp.responses import RESPONSE_CHARS
+from mail_mcp.shares import DEFAULT_EXCLUDE, MARKER
 from mail_mcp.store import NAME_MAX
 
 PRODUCT = "Mail MCP Gateway"
@@ -2844,6 +2845,16 @@ def share_form_page(
         "read_only", tr("Read only"),
         tr("The agent finds and reads files, and never saves one."),
         checked=_checked(values, "read_only", default=True),
+    )
+    excluded = (values or {}).get("exclude")
+    if excluded is None:
+        excluded = "\n".join(DEFAULT_EXCLUDE)
+    rights += (
+        f'<label class="field" for="exclude">'
+        f'{_named(tr("Exclusions"), tr("One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.", marker=MARKER))}'
+        f'<textarea id="exclude" class="short" name="exclude" rows="6" '
+        f'dir="ltr" spellcheck="false" autocomplete="off">'
+        f'{esc(str(excluded))}</textarea></label>'
     )
     indexed = _checked(values, "index")
     index = (

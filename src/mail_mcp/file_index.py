@@ -57,8 +57,16 @@ from typing import Any
 
 from mail_mcp import cipherdb, extract, jobs
 from mail_mcp.fulltext import QueryError, fts_query
-from mail_mcp.shares import WEBDAV, ShareAccount, clean_path, join
-from mail_mcp.smb_client import ADDED, FileInfo, SmbClient, SmbError, SmbWatch, missing
+from mail_mcp.shares import MARKER, WEBDAV, ShareAccount, clean_path, join
+from mail_mcp.smb_client import (
+    ADDED,
+    Excluded,
+    FileInfo,
+    SmbClient,
+    SmbError,
+    SmbWatch,
+    missing,
+)
 
 logger = logging.getLogger("mail-mcp.file-index")
 
@@ -935,7 +943,7 @@ class FileIndexer:
         key = hashlib.sha256(
             "|".join(
                 [share.protocol, share.address, share.username, share.secret,
-                 str(share.port), str(share.timeout)]
+                 str(share.port), str(share.timeout), "\n".join(share.exclude)]
             ).encode()
         ).hexdigest()
         known = self._clients.get(share.account_id)
@@ -966,6 +974,12 @@ class FileIndexer:
                 job.advance(folders, step=folder or "/")
                 try:
                     entries = await client.list_dir(folder)
+                except Excluded:
+                    if not names:
+                        # The whole folder of the share holds the marker.
+                        await asyncio.to_thread(self.index.sweep, account_id, number, 0)
+                        raise
+                    continue  # what the index holds of it goes with the sweep
                 except SmbError as e:
                     if not names:
                         raise
@@ -1108,6 +1122,16 @@ class FileIndexer:
             return
         try:
             client = await self._client(share)
+            changes = dict(changes)
+            for path in [p for p in changes if p.rsplit("/", 1)[-1].casefold() == MARKER]:
+                # A marker added or removed: its folder leaves the index, or
+                # comes back, whole.
+                client.forget_markers()
+                folder = path.rpartition("/")[0]
+                if not folder:
+                    self.poke(account_id)
+                    return
+                changes[folder] = ADDED
             files: list[FileInfo] = []
             gone: list[str] = []
             for path, action in sorted(changes.items()):
@@ -1141,7 +1165,11 @@ class FileIndexer:
         files: list[FileInfo] = []
         queue = [folder]
         while queue:
-            for entry in await client.list_dir(queue.pop(0)):
+            try:
+                entries = await client.list_dir(queue.pop(0))
+            except Excluded:
+                continue
+            for entry in entries:
                 if _skipped(entry):
                     continue
                 if entry.is_dir:

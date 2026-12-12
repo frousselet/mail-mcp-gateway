@@ -1832,5 +1832,7 @@
  "Reading your shares.": "جارٍ قراءة مجلداتك المشتركة.",
  "Age": "العمر",
  "Types": "الأنواع",
- "Largest files": "أكبر الملفات"
+ "Largest files": "أكبر الملفات",
+ "Exclusions": "الاستثناءات",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "نمط واحد في كل سطر، مع * و ?. بدون /: اسم ملف أو مجلد في أي مكان من المجلد المشترك. مع /: مسار يبدأ من مجلد المشاركة. يُستثنى أيضًا كل مجلد يحتوي على ملف باسم {marker}. لا يُفهرس أبدًا ولا يُعرض على الوكيل."
 }

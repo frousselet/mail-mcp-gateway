@@ -1520,5 +1520,7 @@
  "Reading your shares.": "Lettura delle tue condivisioni.",
  "Age": "Età",
  "Types": "Tipi",
- "Largest files": "File più grandi"
+ "Largest files": "File più grandi",
+ "Exclusions": "Esclusioni",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Un modello per riga, con * e ?. Senza /: un nome di file o cartella in qualsiasi punto della condivisione. Con /: un percorso dalla cartella della condivisione. Anche una cartella che contiene un file chiamato {marker} è esclusa. Mai indicizzato, mai mostrato all'agente."
 }

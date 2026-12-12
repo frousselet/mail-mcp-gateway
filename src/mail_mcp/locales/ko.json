@@ -1442,5 +1442,7 @@
  "Reading your shares.": "공유 폴더를 읽는 중입니다.",
  "Age": "경과 기간",
  "Types": "유형",
- "Largest files": "큰 파일"
+ "Largest files": "큰 파일",
+ "Exclusions": "제외",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "한 줄에 패턴 하나, * 와 ? 사용 가능. / 없이: 공유 폴더 어디에 있든 해당 이름의 파일이나 폴더. / 포함: 공유 폴더의 시작 폴더부터의 경로. {marker} 라는 파일이 있는 폴더도 제외됩니다. 색인되지 않고 에이전트에게 표시되지 않습니다."
 }

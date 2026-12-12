@@ -111,7 +111,7 @@ from mail_mcp.contacts import ContactsAccount, ContactsConfigError
 from mail_mcp.i18n import N_, num, tr, trn
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
-from mail_mcp.shares import ShareAccount, ShareConfigError
+from mail_mcp.shares import DEFAULT_EXCLUDE, ShareAccount, ShareConfigError
 from mail_mcp.sieve import (
     ACTION_MEANINGS,
     SieveClient,
@@ -3330,6 +3330,9 @@ def _share_from_form(form: Any) -> ShareAccount:
         index=bool(form.get("index")),
         index_ocr=bool(form.get("index")) and bool(form.get("index_ocr")),
         index_semantic=bool(form.get("index")) and bool(form.get("index_semantic")),
+        # A form without the field keeps the exclusions of a new share.
+        exclude=(str(form.get("exclude") or "") if form.get("exclude") is not None
+                 else list(DEFAULT_EXCLUDE)),
     )
 
 
@@ -3365,6 +3368,7 @@ def _share_values(share: ShareAccount) -> dict[str, Any]:
         "username": share.username, "read_only": share.read_only, "label": share.label,
         "protocol": share.protocol, "url": share.url, "index": share.index,
         "index_ocr": share.index_ocr, "index_semantic": share.index_semantic,
+        "exclude": "\n".join(share.exclude),
     }
 
 

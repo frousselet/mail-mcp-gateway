@@ -1520,5 +1520,7 @@
  "Reading your shares.": "आपके साझा फ़ोल्डर पढ़े जा रहे हैं।",
  "Age": "उम्र",
  "Types": "प्रकार",
- "Largest files": "सबसे बड़ी फ़ाइलें"
+ "Largest files": "सबसे बड़ी फ़ाइलें",
+ "Exclusions": "बहिष्करण",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "हर पंक्ति में एक पैटर्न, * और ? के साथ। / के बिना: साझा फ़ोल्डर में कहीं भी किसी फ़ाइल या फ़ोल्डर का नाम। / के साथ: साझा फ़ोल्डर के फ़ोल्डर से शुरू होने वाला पथ। जिस फ़ोल्डर में {marker} नाम की फ़ाइल हो, वह भी बाहर रहता है। कभी इंडेक्स नहीं होता, एजेंट को कभी नहीं दिखाया जाता।"
 }

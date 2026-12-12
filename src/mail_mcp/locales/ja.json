@@ -1442,5 +1442,7 @@
  "Reading your shares.": "共有フォルダを読み取っています。",
  "Age": "経過期間",
  "Types": "種類",
- "Largest files": "大きいファイル"
+ "Largest files": "大きいファイル",
+ "Exclusions": "除外",
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "1行に1パターン(* と ? が使えます)。/ なし:共有フォルダ内のどこにあるファイル名・フォルダ名にも一致。/ あり:共有フォルダの起点フォルダからのパス。{marker} という名前のファイルを含むフォルダも除外されます。インデックスされず、エージェントにも表示されません。"
 }

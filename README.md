@@ -405,6 +405,20 @@ Either way, a folder inside it if the agent should see only that folder. A share
 and reads files, and never saves one. Turned off, the agent may also save,
 replace, create folders, move and delete there.
 
+**Exclusions** (under **Rights**): what the gateway never indexes and never
+shows the agent, whatever the tool (listing, search, reading, attaching to a
+message, saving, moving, deleting). One pattern a line, with `*` and `?`,
+case and accents aside: without `/`, a file or folder name anywhere in the
+share (`.*`, `*.kdbx`); with `/`, a path from the share's folder
+(`Documents/Taxes`). A folder excluded takes everything under it. A new share
+starts with hidden files and folders (`.ssh`, `.aws`, `.env`, shell
+histories...), SSH private keys (`id_rsa*`, `id_ed25519*`...), `*.pem`,
+`*.p12`, `*.pfx` and `*.kdbx`; a share saved before the list existed gets
+the same. A folder that holds a file named `.nommg` (empty: `touch .nommg`)
+is excluded too, with everything under it, whatever the list says; the
+gateway checks for it at most every minute, and the index follows a marker
+that an SMB server reports within seconds, otherwise at its next round.
+
 SMB has no trash (Nextcloud keeps deleted files in its own), so the writing
 tools are careful: `save_attachment` and
 `move_file` never replace anything; `put_file` replaces a file only with
