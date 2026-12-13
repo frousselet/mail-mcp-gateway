@@ -73,11 +73,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # The confinement of the Compose files: the image starts and its checks
-      # pass within it (SETUID and SETGID for the reader that gives up root,
-      # KILL to stop one that runs out of time).
+      # pass within it, as nonroot and without any capability.
       HARDENED: >-
-        --security-opt no-new-privileges:true
-        --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL
+        --security-opt no-new-privileges:true --cap-drop ALL
         --read-only --tmpfs /tmp --memory 8g --pids-limit 512
     steps:
       - name: Check out
@@ -137,10 +135,11 @@ jobs:
       # that breaks the start-up (as cryptography 51 once did) stops here.
       - name: Start-up test
         run: |
-          # Root's folders, as Docker makes them: without DAC_OVERRIDE, root
-          # in the container writes in nobody else's.
+          # The folders belong to the image's user, nonroot (65532), as the
+          # Compose files ask; nothing runs as root.
           mkdir -p "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
-          sudo chown 0:0 "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
+          sudo chown 65532:65532 "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
+          test "$(docker image inspect --format '{{.Config.User}}' mail-mcp-gateway:test)" = 65532:65532
           docker run -d --name start-up -p 127.0.0.1:8000:8000 $HARDENED \
             -e MAIL_PUBLIC_URL=http://localhost:8000 \
             -e MAIL_SECRET_KEY_FILE=/run/mail-mcp-key/secret.key \
@@ -213,13 +212,17 @@ jobs:
           docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.cipherdb --check
 
-      # The reader of attachments, in the image and its confinement: nobody,
-      # no socket of any kind, no new process, no other program; threads still.
+      # The reader of attachments, in the image and its confinement: nonroot,
+      # no socket of any kind, no new process, no other program, no signal, no
+      # file but those of Python and the system (a file of the gateway's,
+      # written before, is out of reach); threads still. No shell either.
       - name: Attachment reader shut in
         run: |
           docker run --rm -i $HARDENED --entrypoint python mail-mcp-gateway:test -I - <<'EOF'
           import os, socket, subprocess, threading
           from mail_mcp.extract import _confine
+          with open("/tmp/data.json", "w") as kept:
+              kept.write("secret")
           _confine()
           seen = {"uid": os.getuid()}
           def attempt(name, call):
@@ -233,14 +236,19 @@ jobs:
           attempt("netlink", lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW))
           attempt("fork", lambda: os.fork() or None)
           attempt("program", lambda: subprocess.run(["/bin/true"], check=False))
+          attempt("signal", lambda: os.kill(os.getpid(), 0))
+          attempt("data", lambda: open("/tmp/data.json").read())
+          attempt("write", lambda: open("/tmp/written", "w"))
+          seen["shell"] = os.path.exists("/bin/sh")
           ran = []
           thread = threading.Thread(target=lambda: ran.append(1))
           thread.start()
           thread.join()
           seen["thread"] = ran
           print(seen)
-          expected = {"uid": 65534, "inet": 1, "unix": 1, "netlink": 1, "fork": 1,
-                      "program": 1, "thread": [1]}
+          expected = {"uid": 65532, "inet": 1, "unix": 1, "netlink": 1, "fork": 1,
+                      "program": 1, "signal": 1, "data": 13, "write": 13,
+                      "shell": False, "thread": [1]}
           raise SystemExit(0 if seen == expected else 1)
           EOF
 

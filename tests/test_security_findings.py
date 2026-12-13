@@ -315,8 +315,8 @@ def test_the_compose_web_service_is_confined(name):
     service = yaml.safe_load((root / name).read_text())["services"]["mail-mcp"]
     assert service["security_opt"] == ["no-new-privileges:true"]
     assert service["cap_drop"] == ["ALL"]
-    # The readers give up root (SETUID, SETGID); the gateway stops them (KILL).
-    assert sorted(service["cap_add"]) == ["KILL", "SETGID", "SETUID"]
+    # No capability at all: the image runs as nonroot, its readers too.
+    assert "cap_add" not in service and "user" not in service
     assert service["read_only"] is True and service["tmpfs"] == ["/tmp"]
     assert service["mem_limit"] and service["pids_limit"] > 0
 

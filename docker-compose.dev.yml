@@ -8,6 +8,8 @@
 # below keeps its data volume apart from the one docker-compose.yml uses, and
 # the key lives in ./secrets-dev, so a development run never touches
 # production data.
+# The gateway runs as the user 65532: before the first run,
+#   mkdir secrets-dev && sudo chown 65532:65532 secrets-dev
 
 name: mail-mcp-gateway-dev
 
@@ -44,21 +46,16 @@ services:
       - mail-data:/data
       # A key of its own, apart from the one in ./secrets.
       - ./secrets-dev:/run/mail-mcp-key
-    # Confinement. No new privileges; no capability but three: SETUID and
-    # SETGID, for the reader of each attachment, which gives up root for
-    # nobody, and KILL, to stop a reader that runs out of time. The system is
-    # read-only (the gateway writes in /data and in its key folder only).
-    # Without DAC_OVERRIDE, root in the container writes only in folders that
-    # belong to root: Docker makes them so; a folder made by hand needs
-    #   sudo chown -R root:root <folder>
+    # Confinement. The image runs as the user nonroot (65532), never root;
+    # no new privileges, no capability; the system is read-only (the gateway
+    # writes in /data and in its key folder only). Both folders must belong to
+    # 65532: Docker makes a new volume so; a folder made by hand, or left by an
+    # image older than December 2026 (which ran as root), needs, on the host:
+    #   sudo chown -R 65532:65532 <folder>
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - SETUID
-      - SETGID
-      - KILL
     read_only: true
     tmpfs:
       - /tmp
@@ -66,7 +63,7 @@ services:
     pids_limit: 512
     restart: unless-stopped
     healthcheck:
-      # No curl in the slim image; the venv's python is on PATH.
+      # No shell nor curl in the image; the venv's python is on PATH.
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/.well-known/oauth-protected-resource')"]
       interval: 30s

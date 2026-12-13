@@ -1,6 +1,12 @@
+# The image runs on a distroless base (gcr.io/distroless/cc-debian13): no
+# shell, no package manager, no other program than Python, as the user nonroot
+# (65532), never root. Python 3.12 itself comes from the official image (the
+# version the tests run on), with the system libraries it, Tesseract and the
+# dependencies need that the base lacks (docker/runtime_files.py).
+#
 # The layers of the image, from the one that changes least to the one that
-# changes most: the two models, Tesseract, the dependencies, then the code of
-# the gateway (a few MB). An update of the code alone then downloads only the
+# changes most: the two models, Python and Tesseract, the dependencies, then
+# the code of the gateway (a few MB). An update of the code alone then downloads only the
 # code. Each copy from another stage is a whole tree whose dates are set to
 # 1970 (touch -d @0), copied with --link: the same files make the same layer,
 # byte for byte, whatever was rebuilt around it, the weekly rebuild without
@@ -102,27 +108,50 @@ COPY docker/fetch_model.py docker/fetch_namer.py /tmp/
 RUN python /tmp/fetch_namer.py /out/opt/mail-mcp/namer \
  && find /out -exec touch -h -d @0 {} +
 
-FROM python:3.12-slim AS runtime
+# Python, Tesseract and the system libraries they and the dependencies need,
+# as a tree for the distroless base: the libraries it already has are left
+# out. Tesseract, for the OCR of pictures and scanned PDF pages
+# (mail_mcp.ocr): the library and its French and English models from Debian,
+# not the tesseract program, whose own dependencies would more than double
+# what this adds. The base's libgomp serves the OpenMP threads of llama.cpp
+# (mail_mcp.namer). pip and ensurepip are left out (nothing is installed at
+# run time), and Tk, which the official image has no library for. /data
+# belongs to nonroot, so that a new volume does.
+FROM python:3.12-slim AS system
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libtesseract5 tesseract-ocr-fra tesseract-ocr-eng \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=gcr.io/distroless/cc-debian13:nonroot / /base/
+COPY --from=builder /out/app/.venv /app/.venv
+COPY docker/runtime_files.py /tmp/runtime_files.py
+RUN cd /usr/local/lib/python3.12 \
+ && rm -rf site-packages/* ensurepip tkinter idlelib turtledemo lib-dynload/_tkinter.* \
+ && python /tmp/runtime_files.py /base /out \
+      /usr/local/bin/python3.12 /usr/local/lib/python3.12 \
+      "$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR") + "/" + sysconfig.get_config_var("INSTSONAME"))')" \
+      /usr/share/tesseract-ocr \
+      $(dpkg -L libtesseract5 | grep '/libtesseract\.so\.') \
+      --scan /app/.venv \
+ && mkdir -p /owned/data \
+ && find /out /owned -exec touch -h -d @0 {} +
+
+FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
 
 COPY --link --from=model /out/ /
 COPY --link --from=namer /out/ /
-
-# Tesseract, for the OCR of pictures and scanned PDF pages (mail_mcp.ocr): the
-# library and its French and English models from Debian, not the tesseract
-# program, whose own dependencies would more than double what this adds.
-# libgomp1: the OpenMP threads of llama.cpp (mail_mcp.namer).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      libtesseract5 tesseract-ocr-fra tesseract-ocr-eng libgomp1 \
- && rm -rf /var/lib/apt/lists/*
-
+COPY --link --from=system /out/ /
+COPY --link --from=system --chown=65532:65532 /owned/ /
 COPY --link --from=builder /out/ /
 COPY --link --from=project /project/ /
 
 WORKDIR /app
+USER 65532:65532
 
 ENV PATH="/app/.venv/bin:$PATH"
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 LANG=C.UTF-8
 
 EXPOSE 8000
 

@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import secrets
+import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -78,6 +79,40 @@ _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**15, 8, 1
 
 class StoreKeyError(RuntimeError):
     """The encryption key cannot be found or used; starting would lose secrets."""
+
+
+class StoreAccessError(RuntimeError):
+    """The gateway may not read and write its own files: it stops before it
+    touches any (a store it cannot read would otherwise start empty)."""
+
+
+def _check_access(*paths: Path) -> None:
+    """Stop at once when a file of the gateway, or its folder, is not its own.
+
+    The image runs as the user nonroot (65532) since December 2026; before, as
+    root: the folders it left belong to root until they are given away.
+    """
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    for path in paths:
+        for item in (path.parent, path):
+            try:
+                status = item.stat()
+            except FileNotFoundError:
+                continue
+            except PermissionError:
+                status = None
+            folder_here = status is not None and stat.S_ISDIR(status.st_mode)
+            wanted = os.R_OK | os.W_OK | (os.X_OK if folder_here else 0)
+            if status is not None and os.access(item, wanted):
+                continue
+            owner = status.st_uid if status is not None else None
+            folder = item if folder_here else item.parent
+            whose = f"user {owner}" if owner is not None else "another user"
+            raise StoreAccessError(
+                f"{item} belongs to {whose}, and the gateway (user {uid}) cannot "
+                f"read and write it. Give the folder to the gateway once, on the "
+                f"host: sudo chown -R {uid}:{uid} <the folder mounted at {folder}>."
+            )
 
 
 @dataclass(frozen=True)
@@ -225,6 +260,10 @@ class ConnectionStore:
         self._data: dict[str, Any] = {}
         # Called after each write, the lock still held: it must not write.
         self.on_saved: Callable[[], None] | None = None
+        key_file = os.environ.get(KEY_FILE_ENV, "").strip()
+        if os.environ.get("MAIL_SECRET_KEY", "").strip():
+            key_file = ""  # the key comes from the environment
+        _check_access(self._path, *([Path(key_file)] if key_file else []))
         self._load()
         for key in (
             "connections", "users", "credentials", "codes", "tokens", "refresh",

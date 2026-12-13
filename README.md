@@ -1242,8 +1242,17 @@ added later is covered without touching it.
 ```bash
 mkdir mail-mcp-gateway && cd mail-mcp-gateway
 curl -fsSLO https://raw.githubusercontent.com/frousselet/mail-mcp-gateway/main/docker-compose.yml
+mkdir secrets && sudo chown 65532:65532 secrets
 MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
 ```
+
+The image runs as the user nonroot (65532), never root, on a distroless base
+(no shell, no package manager): the key folder, and any data folder made by
+hand, must belong to that user. An image older than December 2026 ran as
+root: once, before updating, give its folders away
+(`sudo chown -R 65532:65532 secrets`, and the same for the data volume,
+under `docker volume inspect --format '{{.Mountpoint}}' <volume>`); the
+gateway otherwise stops at start-up and names the folder.
 
 The compose file runs the web service alone (add as many mailboxes as you like
 in its web UI) from the published image,
@@ -1516,12 +1525,18 @@ picks the one to act on.
 - Attached PDF and office files, and pictures with OCR, are parsed in a child
   process started for each file (`python -I -m mail_mcp.extract`), which caps
   its own CPU time (20 s, 90 s with OCR), memory (1 GiB) and file writes (none),
-  drops root for `nobody` before reading the file, then shuts itself in with a
-  seccomp filter: no socket of any kind (so no network, and no way to the
-  gateway's own port), no other program, no new process (threads only), no
-  look into another process, no new namespace, no io_uring, and no way back to
-  more privileges (`no_new_privs`). A reader that cannot install the filter
-  reads nothing, and the gateway says so once in its log. Each reader runs in
+  fences itself in with Landlock before reading the file (it may read the
+  files of Python, its packages and the system, nothing else, and writes
+  none: not the gateway's data nor its key, although they belong to the same
+  user), then shuts itself in with a seccomp filter: no socket of any kind (so
+  no network, and no way to the gateway's own port), no other program, no new
+  process (threads only), no signal, no look into another process, no new
+  namespace, no io_uring, and no way back to more privileges (`no_new_privs`).
+  A reader that cannot set both reads nothing, and the gateway says so once in
+  its log (a gateway run as root without Landlock still has its readers drop
+  root for `nobody`, as before). Landlock needs Linux 5.13 or later with it on
+  (Ubuntu turns it on since 22.04) and, in Docker, a seccomp profile that
+  allows it (Docker's default one since Docker 23). Each reader runs in
   a process group of its own, killed whole after 30 seconds (120 with OCR):
   a file built to hang or exhaust the
   parser costs that child, not the gateway. These limits apply to each file;
@@ -1529,11 +1544,13 @@ picks the one to act on.
   once. Office XML is read by pattern, never
   by an XML parser, so entities are never expanded, and archive members are
   read through a 32 MB cap. Nothing attached is ever run.
-- The Compose files confine the container itself: `no-new-privileges`, every
-  capability dropped but SETUID and SETGID (for the readers above) and KILL
-  (to stop one out of time), a read-only system with `/tmp` in memory, and
-  limits of 8 GB of memory and 512 processes. The data folder and the key
-  folder must belong to root, as Docker makes them. The image's checks run in
+- The image runs as nonroot (65532) on `gcr.io/distroless/cc-debian13`: no
+  shell, no package manager, no program but Python 3.12 (from the official
+  image) and the libraries it, Tesseract and the Python packages need. The
+  Compose files confine the container itself: `no-new-privileges`, every
+  capability dropped, a read-only system with `/tmp` in memory, and limits of
+  8 GB of memory and 512 processes. The data folder and the key folder must
+  belong to 65532 (Docker makes a new volume so). The image's checks run in
   that confinement before it is published.
 - Mail and invitations are written by other people, sometimes to steer the
   agent. Bodies and event descriptions come back fenced between

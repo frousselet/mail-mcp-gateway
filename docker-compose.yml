@@ -9,7 +9,9 @@
 # ); it refuses to start without it.
 #   - The encryption key is generated on first run in ./secrets/secret.key on
 #     the host, OFF the data volume, so a copy of the volume is useless without
-#     it. A key left on the volume by an earlier release is moved there.
+#     it. A key left on the volume by an earlier release is moved there. The
+#     gateway runs as the user 65532: make the folder its own before the first
+#     run (mkdir secrets && sudo chown 65532:65532 secrets).
 #   - The first visitor creates the owner account with a passkey at
 #     ${MAIL_PUBLIC_URL}/register; sign-up then closes (MAIL_OPEN_REGISTRATION=1
 #     reopens it to others).
@@ -58,21 +60,16 @@ services:
       # Keep ./secrets out of the backups of the data volume, and keep a copy
       # of the key somewhere safe: without it the stored passwords are lost.
       - ./secrets:/run/mail-mcp-key
-    # Confinement. No new privileges; no capability but three: SETUID and
-    # SETGID, for the reader of each attachment, which gives up root for
-    # nobody, and KILL, to stop a reader that runs out of time. The system is
-    # read-only (the gateway writes in /data and in its key folder only).
-    # Without DAC_OVERRIDE, root in the container writes only in folders that
-    # belong to root: Docker makes them so; a folder made by hand needs
-    #   sudo chown -R root:root <folder>
+    # Confinement. The image runs as the user nonroot (65532), never root;
+    # no new privileges, no capability; the system is read-only (the gateway
+    # writes in /data and in its key folder only). Both folders must belong to
+    # 65532: Docker makes a new volume so; a folder made by hand, or left by an
+    # image older than December 2026 (which ran as root), needs, on the host:
+    #   sudo chown -R 65532:65532 <folder>
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - SETUID
-      - SETGID
-      - KILL
     read_only: true
     tmpfs:
       - /tmp
@@ -80,7 +77,7 @@ services:
     pids_limit: 512
     restart: unless-stopped
     healthcheck:
-      # No curl in the slim image; the venv's python is on PATH.
+      # No shell nor curl in the image; the venv's python is on PATH.
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/.well-known/oauth-protected-resource')"]
       interval: 30s
