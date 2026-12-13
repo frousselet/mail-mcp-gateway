@@ -13,12 +13,15 @@ OpenDocument, PGP and S/MIME payloads) are skipped rather than opened.
 
 How: text files are decoded here. PDF, office files and pictures are parsed
 in a child process (``python -I -m mail_mcp.extract``) started for each file,
-which sets its own CPU, memory, file-size and core limits, gives up root, and
-then shuts itself in with a seccomp filter (:func:`_lock_in`): no network, no
-other program, no new process, no look into another process. It runs in a
+which sets its own CPU, memory, file-size and core limits, gives up root if
+it has it, fences itself in with Landlock (:func:`_fence`: no file but those
+of Python, its libraries and the system, read-only, so not the gateway's data
+nor its key, which belong to the same user), and then shuts itself in with a
+seccomp filter (:func:`_lock_in`): no network, no other program, no new
+process, no signal, no look into another process. It runs in a
 process group of its own, killed whole after :data:`TIMEOUT` seconds
 (:data:`OCR_TIMEOUT` with OCR). A child that cannot install the filter reads
-nothing.
+nothing; so does one without Landlock, unless it gave up root for nobody.
 :func:`read_many` runs as many of them at once as the administrator allows
 (``MAIL_INDEX_WORKERS``, one by default). A file crafted to hang or exhaust a
 parser costs that child, never the gateway.
@@ -306,11 +309,13 @@ def _kill_group(process: subprocess.Popen) -> None:
     except ProcessLookupError:
         pass
     except PermissionError:
+        # A gateway run as root without the KILL capability, which a reader
+        # that gave up root for nobody needs.
         if process.poll() is None and not _warned_not_killed:
             _warned_not_killed = True
             logger.warning(
-                "Could not stop an attachment reader out of time: the container "
-                "needs the KILL capability (cap_add: KILL). Its CPU limit ends it."
+                "Could not stop an attachment reader out of time: a gateway run as "
+                "root needs the KILL capability (cap_add: KILL). Its CPU limit ends it."
             )
 
 
@@ -347,8 +352,8 @@ def _sandboxed(kind: str, data: bytes, max_chars: int, *, ocr: bool = False) -> 
         if not _warned_not_locked_in:
             _warned_not_locked_in = True
             logger.warning(
-                "The attachment reader could not shut itself off from the network "
-                "(seccomp): attachments are not read. %s",
+                "The attachment reader could not shut itself in (seccomp, Landlock): "
+                "attachments are not read. %s",
                 stderr.decode("utf-8", errors="replace")[-300:].strip(),
             )
         return Reading(failed=True)
@@ -581,7 +586,8 @@ def _office(kind: str, data: bytes) -> str:
 
 
 def _confine(cpu_seconds: int = CPU_SECONDS) -> None:
-    """Limits for this process, then no more root: set before reading the file."""
+    """Limits for this process, no more root, the fence, then the filter: set
+    before reading the file."""
     import resource
 
     def limit(which: int, value: int) -> None:
@@ -597,22 +603,118 @@ def _confine(cpu_seconds: int = CPU_SECONDS) -> None:
     limit(resource.RLIMIT_AS, MEMORY_BYTES)
     limit(resource.RLIMIT_FSIZE, 0)  # no file written, whatever happens
     limit(resource.RLIMIT_CORE, 0)
+    nobody = False
     if hasattr(os, "getuid") and os.getuid() == 0:
         try:
             os.setgroups([])
             os.setgid(65534)
             os.setuid(65534)  # nobody: the gateway's data and key are out of reach
+            nobody = True
         except OSError:
             pass
+    _fence(required=not nobody)
     _lock_in()
+
+
+# Landlock (Linux 5.13 and later): the rights on files a reader keeps, beneath
+# the folders of :func:`_readable`, out of all those the kernel knows
+# (LANDLOCK_ACCESS_FS_*, by ABI version). The system calls have the same
+# numbers on x86_64 and aarch64.
+_LANDLOCK_CREATE_RULESET, _LANDLOCK_ADD_RULE, _LANDLOCK_RESTRICT_SELF = 444, 445, 446
+_FS_EXECUTE, _FS_READ_FILE, _FS_READ_DIR = 1 << 0, 1 << 2, 1 << 3
+_FS_RIGHTS_BY_ABI = {1: (1 << 13) - 1, 2: (1 << 14) - 1, 3: (1 << 15) - 1, 5: (1 << 16) - 1}
+# Landlock ABI 6 and later: no signal to, nor abstract socket of, a process
+# outside the fence (LANDLOCK_SCOPE_*).
+_SCOPE_ABSTRACT_SOCKETS, _SCOPE_SIGNALS = 1 << 0, 1 << 1
+
+
+def _readable() -> list[str]:
+    """The folders a reader may read beneath: Python, its packages (this one
+    included) and the system's libraries and data (Tesseract's models among
+    them). Not /data, nor the key's folder, nor /proc, /tmp or /dev."""
+    folders = {"/usr", "/lib", "/lib64", "/etc", sys.prefix, sys.base_prefix,
+               sys.exec_prefix, sys.base_exec_prefix}
+    folders.update(entry for entry in sys.path if entry)
+    return sorted(folder for folder in folders if os.path.isdir(folder))
+
+
+def _fence(*, required: bool = True) -> None:
+    """Fence this process in with Landlock, for good: read-only, beneath the
+    folders of :func:`_readable` only, and nothing written anywhere.
+
+    The fence holds for the calling thread and the threads it starts, so it is
+    set while the reader has no other. A reader that cannot set it exits with
+    :data:`NOT_LOCKED_IN`, unless ``required`` is false (it gave up root for
+    nobody, which reaches neither the data nor the key).
+    """
+    import ctypes
+
+    try:
+        if not sys.platform.startswith("linux"):
+            raise OSError("Landlock is for Linux")
+        threads = len(os.listdir("/proc/self/task"))
+        if threads != 1:
+            raise OSError(f"{threads} threads: the fence would hold for one only")
+        libc = ctypes.CDLL(None, use_errno=True)
+        syscall = libc.syscall
+        syscall.restype = ctypes.c_long
+        abi = syscall(ctypes.c_long(_LANDLOCK_CREATE_RULESET), ctypes.c_void_p(None),
+                      ctypes.c_size_t(0), ctypes.c_uint32(1))  # ..._VERSION
+        if abi < 1:
+            raise OSError(ctypes.get_errno(), "Landlock is off in this kernel")
+        libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong,
+                               ctypes.c_ulong, ctypes.c_ulong]
+        libc.prctl.restype = ctypes.c_int
+        if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS, which Landlock needs
+            raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
+        handled = _FS_RIGHTS_BY_ABI[max(level for level in _FS_RIGHTS_BY_ABI if level <= abi)]
+
+        class RulesetAttr(ctypes.Structure):
+            _fields_ = [("handled_access_fs", ctypes.c_uint64),
+                        ("handled_access_net", ctypes.c_uint64),
+                        ("scoped", ctypes.c_uint64)]
+
+        class PathBeneathAttr(ctypes.Structure):
+            _pack_ = 1
+            _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+        scoped = _SCOPE_ABSTRACT_SOCKETS | _SCOPE_SIGNALS if abi >= 6 else 0
+        attr = RulesetAttr(handled, 0, scoped)
+        size = ctypes.sizeof(RulesetAttr) if abi >= 6 else 8
+        ruleset = syscall(ctypes.c_long(_LANDLOCK_CREATE_RULESET), ctypes.byref(attr),
+                          ctypes.c_size_t(size), ctypes.c_uint32(0))
+        if ruleset < 0:
+            raise OSError(ctypes.get_errno(), "landlock_create_ruleset")
+        try:
+            for folder in _readable():
+                fd = os.open(folder, os.O_PATH | os.O_CLOEXEC)
+                try:
+                    rule = PathBeneathAttr(_FS_EXECUTE | _FS_READ_FILE | _FS_READ_DIR, fd)
+                    if syscall(ctypes.c_long(_LANDLOCK_ADD_RULE), ctypes.c_int(ruleset),
+                               ctypes.c_int(1), ctypes.byref(rule), ctypes.c_uint32(0)) != 0:
+                        raise OSError(ctypes.get_errno(), f"landlock_add_rule {folder}")
+                finally:
+                    os.close(fd)
+            if syscall(ctypes.c_long(_LANDLOCK_RESTRICT_SELF), ctypes.c_int(ruleset),
+                       ctypes.c_uint32(0)) != 0:
+                raise OSError(ctypes.get_errno(), "landlock_restrict_self")
+        finally:
+            os.close(ruleset)
+    except (OSError, AttributeError) as e:
+        if not required:
+            return
+        print(f"mail-mcp-extract: cannot fence the reader in: {e}", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(NOT_LOCKED_IN)
 
 
 # The system calls a reader may not make once it holds the file, by the
 # architecture seccomp reports (AUDIT_ARCH_*): the network (socket and what
 # serves one), other programs (execve), other processes (fork, vfork, and
-# clone unless it makes a thread), another process's memory (ptrace,
-# process_vm_*), new namespaces, and io_uring, which can open sockets by
-# itself. clone3 answers "not implemented", so that the C library falls back
+# clone unless it makes a thread), another process's memory or files (ptrace,
+# process_vm_*, process_madvise, pidfd_getfd), signals (kill and the like: the
+# gateway runs as the same user), new namespaces, and io_uring, which can open
+# sockets by itself. clone3 answers "not implemented", so that the C library falls back
 # to clone, whose flags the filter can read.
 _DENIED_CALLS: dict[str, tuple[int, frozenset[int], int, int, int]] = {
     # machine: (AUDIT_ARCH, denied calls, clone, clone3, seccomp)
@@ -621,6 +723,9 @@ _DENIED_CALLS: dict[str, tuple[int, frozenset[int], int, int, int]] = {
         frozenset({41, 42, 43, 49, 50, 53, 288,  # socket .. accept4
                    57, 58, 59, 322,  # fork, vfork, execve, execveat
                    101, 310, 311,  # ptrace, process_vm_readv/writev
+                   440, 438,  # process_madvise, pidfd_getfd
+                   62, 200, 234,  # kill, tkill, tgkill
+                   129, 297, 424,  # rt_sigqueueinfo, rt_tgsigqueueinfo, pidfd_send_signal
                    272, 308,  # unshare, setns
                    425, 426, 427}),  # io_uring
         56, 435, 317,
@@ -630,6 +735,8 @@ _DENIED_CALLS: dict[str, tuple[int, frozenset[int], int, int, int]] = {
         frozenset({198, 199, 200, 201, 202, 203, 242,
                    221, 281,
                    117, 270, 271,
+                   440, 438,
+                   129, 130, 131, 138, 240, 424,
                    97, 268,
                    425, 426, 427}),
         220, 435, 277,

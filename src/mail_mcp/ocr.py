@@ -41,7 +41,11 @@ class OcrError(Exception):
 
 
 def _load(names: tuple[str, ...], short: str) -> ctypes.CDLL:
-    for name in (*names, ctypes.util.find_library(short) or ""):
+    try:
+        found = ctypes.util.find_library(short) or ""
+    except OSError:  # a fenced reader may not make the temporary file it uses
+        found = ""
+    for name in (*names, found):
         if not name:
             continue
         try:

@@ -245,6 +245,59 @@ def test_the_reader_gives_up_root_and_cannot_write_files(tmp_path):
     assert not target.exists()
 
 
+fenced_here = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="Landlock is for Linux"
+)
+
+
+@fenced_here
+def test_a_fenced_reader_reads_code_but_no_data_and_writes_nothing(tmp_path):
+    data = tmp_path / "data.json"
+    data.write_text("secret")
+    data.chmod(0o644)  # readable by anyone: the fence alone keeps it out
+    probe = (
+        "import os, sys\n"
+        "from mail_mcp.extract import _fence\n"
+        "_fence()\n"
+        "def attempt(name, call):\n"
+        "    try:\n"
+        "        call(); print(name, 'done')\n"
+        "    except OSError as e:\n"
+        "        print(name, e.errno)\n"
+        f"attempt('data', lambda: open({str(data)!r}).read())\n"
+        f"attempt('listing', lambda: os.listdir({str(tmp_path)!r}))\n"
+        f"attempt('write', lambda: open({str(tmp_path / 'new')!r}, 'w'))\n"
+        "attempt('code', lambda: open(os.__file__).read(1))\n"
+        "import mail_mcp.ocr\n"
+        "print('import done')\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", probe], capture_output=True, timeout=30, check=False
+    )
+    assert done.returncode == 0, done.stderr.decode()
+    assert done.stdout.decode().splitlines() == [
+        "data 13", "listing 13", "write 13", "code done", "import done",
+    ]
+    assert not (tmp_path / "new").exists()
+
+
+@fenced_here
+def test_a_reader_with_another_thread_is_not_fenced_and_reads_nothing():
+    probe = (
+        "import threading, time\n"
+        "from mail_mcp.extract import _fence\n"
+        "threading.Thread(target=time.sleep, args=(5,), daemon=True).start()\n"
+        "_fence()\n"
+        "print('fenced')\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", probe], capture_output=True, timeout=30, check=False
+    )
+    assert done.returncode == extract.NOT_LOCKED_IN
+    assert b"threads" in done.stderr
+    assert b"fenced" not in done.stdout
+
+
 def _machine() -> str:
     machine = platform.machine().lower()
     return {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
@@ -723,6 +776,6 @@ def test_a_reader_that_cannot_be_stopped_is_reported_once(monkeypatch, caplog):
         extract._kill_group(Running())
         extract._kill_group(Running())
     assert [r.getMessage() for r in caplog.records if "KILL" in r.getMessage()] == [
-        "Could not stop an attachment reader out of time: the container needs the "
-        "KILL capability (cap_add: KILL). Its CPU limit ends it."
+        "Could not stop an attachment reader out of time: a gateway run as root "
+        "needs the KILL capability (cap_add: KILL). Its CPU limit ends it."
     ]

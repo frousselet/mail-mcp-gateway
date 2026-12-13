@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
 import pytest
 
 from mail_mcp.accounts import MailAccount
-from mail_mcp.store import ConnectionStore, OAuthCode, OAuthTokenRecord
+from mail_mcp.store import ConnectionStore, OAuthCode, OAuthTokenRecord, StoreAccessError
 
 
 def _account(address: str = "ada@example.test") -> MailAccount:
@@ -223,3 +224,24 @@ async def test_an_unreadable_store_is_kept_rather_than_overwritten(tmp_path):
     await store.create_connection(owner_id="usr_1", label="New")
     assert path.exists()
     assert kept[0].read_text() == "{ this is not json"
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root writes anywhere")
+@pytest.mark.parametrize("locked", ["folder", "file"])
+def test_files_the_gateway_cannot_write_stop_it_untouched(tmp_path, monkeypatch, locked):
+    data = tmp_path / "data"
+    data.mkdir()
+    store_file = data / "mail_connections.json"
+    store_file.write_text('{"users": {"usr_1": {}}}')
+    monkeypatch.setenv("MAIL_SECRET_KEY_FILE", str(tmp_path / "key" / "secret.key"))
+    monkeypatch.delenv("MAIL_SECRET_KEY", raising=False)
+    (data if locked == "folder" else store_file).chmod(0o500 if locked == "folder" else 0o200)
+    try:
+        with pytest.raises(StoreAccessError, match="chown -R"):
+            ConnectionStore(str(store_file))
+    finally:
+        data.chmod(0o700)
+        store_file.chmod(0o600)
+    assert store_file.read_text() == '{"users": {"usr_1": {}}}'
+    assert sorted(p.name for p in data.iterdir()) == ["mail_connections.json"]
+    assert not (tmp_path / "key").exists()  # no key made either
