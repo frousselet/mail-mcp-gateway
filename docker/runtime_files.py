@@ -10,8 +10,9 @@ is copied into OUT as it is; those after --scan are not (the image gets them
 from another stage). Every ELF file in them all (programs, libraries, Python
 extensions) is passed to ldd: each shared library it needs from the system
 (/usr/lib or /lib) and that the base lacks is copied too, with the copyright
-file of its Debian package. A library that ldd cannot find stops
-the build: the image would fail at run time instead.
+file of its Debian package. A library that ldd cannot find stops the build
+(the image would fail at run time instead), unless a file of that name is
+among those PATHs: the package that ships it loads it itself.
 
 The distroless base has no ld.so.cache: the loader looks in its default
 folders only, /usr/lib/<multiarch> among them, where the libraries copied
@@ -103,9 +104,14 @@ def main() -> None:
             if is_elf(source.resolve()):
                 elves.append(source.resolve())
 
+    # A package may load its own libraries itself, in order, by path (as
+    # llama-cpp-python does): a name ldd misses is fine if one of them has it.
+    own = {p.name for given in copied_as_is + scanned if Path(given).is_dir()
+           for p in Path(given).rglob("*")}
     wanted: set[str] = set()
     for elf in elves:
         found, missing = needs(elf)
+        missing -= own
         if missing:
             sys.exit(f"{elf}: {', '.join(sorted(missing))} not found")
         wanted |= {lib for lib in found
