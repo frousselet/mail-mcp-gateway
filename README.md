@@ -1,4 +1,4 @@
-# Mail MCP Gateway
+# Multi MCP Gateway
 
 An [MCP](https://modelcontextprotocol.io) gateway that connects **any mailbox,
 any calendar and any address book** to an AI agent. Point it at an IMAP/SMTP
@@ -1240,8 +1240,8 @@ added later is covered without touching it.
 ## Quick start
 
 ```bash
-mkdir mail-mcp-gateway && cd mail-mcp-gateway
-curl -fsSLO https://raw.githubusercontent.com/frousselet/mail-mcp-gateway/main/docker-compose.yml
+mkdir multi-mcp-gateway && cd multi-mcp-gateway
+curl -fsSLO https://raw.githubusercontent.com/frousselet/multi-mcp-gateway/main/docker-compose.yml
 mkdir secrets && sudo chown 65532:65532 secrets
 MAIL_PUBLIC_URL=http://localhost:8000 docker compose up -d
 ```
@@ -1256,7 +1256,7 @@ gateway otherwise stops at start-up and names the folder.
 
 The compose file runs the web service alone (add as many mailboxes as you like
 in its web UI) from the published image,
-`ghcr.io/frousselet/mail-mcp-gateway:latest`, which GitHub Actions rebuilds at
+`ghcr.io/frousselet/multi-mcp-gateway:latest`, which GitHub Actions rebuilds at
 every push to `main` (a `vX.Y.Z` tag also publishes `X.Y.Z` and `X.Y`), and
 every Monday from a freshly pulled base image, so system security fixes arrive
 even without a commit; the Python packages stay those of `uv.lock`. Update
@@ -1268,8 +1268,8 @@ instead, build from a checkout with the development compose file, which keeps
 its data volume and its key (`./secrets-dev`) apart:
 
 ```bash
-git clone https://github.com/frousselet/mail-mcp-gateway
-cd mail-mcp-gateway
+git clone https://github.com/frousselet/multi-mcp-gateway
+cd multi-mcp-gateway
 MAIL_PUBLIC_URL=http://localhost:8000 docker compose -f docker-compose.dev.yml up -d --build
 ```
 

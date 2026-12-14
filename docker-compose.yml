@@ -1,5 +1,5 @@
-# Mail MCP Gateway, from the published image
-# ghcr.io/frousselet/mail-mcp-gateway (built by .github/workflows/docker-image.yml
+# Multi MCP Gateway, from the published image
+# ghcr.io/frousselet/multi-mcp-gateway (built by .github/workflows/docker-image.yml
 # at every push to main). To build from the sources instead, use
 # docker-compose.dev.yml.
 #
@@ -27,7 +27,7 @@
 services:
   # Multi-user onboarding UI + OAuth-protected MCP endpoint (default).
   mail-mcp:
-    image: ghcr.io/frousselet/mail-mcp-gateway:latest
+    image: ghcr.io/frousselet/multi-mcp-gateway:latest
     entrypoint: ["mail-mcp-web"]
     environment:
       # Required: the origin the gateway is reached at, with no path.
@@ -36,7 +36,7 @@ services:
       MAIL_SECRET_KEY_FILE: /run/mail-mcp-key/secret.key
       # Optional: the key itself, which takes precedence over the file.
       MAIL_SECRET_KEY: ${MAIL_SECRET_KEY:-}
-      MAIL_RP_NAME: ${MAIL_RP_NAME:-Mail MCP Gateway}
+      MAIL_RP_NAME: ${MAIL_RP_NAME:-Multi MCP Gateway}
       MAIL_ONBOARD_CODE: ${MAIL_ONBOARD_CODE:-}
       MAIL_OPEN_REGISTRATION: ${MAIL_OPEN_REGISTRATION:-}
       MAIL_OAUTH_REDIRECT_URIS: ${MAIL_OAUTH_REDIRECT_URIS:-}

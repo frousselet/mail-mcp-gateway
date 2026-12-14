@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 import recurring_ical_events
 from icalendar import Calendar, Event, vCalAddress, vText
 
-PRODID = "-//mail-mcp-gateway//CalDAV//EN"
+PRODID = "-//multi-mcp-gateway//CalDAV//EN"
 
 _RELATIVE_RE = re.compile(r"^([+-]?\d+)\s*([hdwm])$", re.IGNORECASE)
 _DATE_FORMATS = (
@@ -596,7 +596,7 @@ def build_event(
         raise EventError("The event ends before it starts.")
 
     component = Event()
-    event_uid = uid or f"{uuid.uuid4()}@mail-mcp-gateway"
+    event_uid = uid or f"{uuid.uuid4()}@multi-mcp-gateway"
     component.add("uid", event_uid)
     component.add("dtstamp", datetime.now(UTC))
     component.add("summary", summary.strip())

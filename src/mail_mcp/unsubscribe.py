@@ -239,7 +239,7 @@ async def one_click(url: str, *, transport: Any = None) -> ClickResult:
             transport=transport or netguard.pinned_transport(verify=True, always=True),
             timeout=TIMEOUT,
             follow_redirects=False,
-            headers={"User-Agent": "mail-mcp-gateway/0.1 unsubscribe"},
+            headers={"User-Agent": "multi-mcp-gateway/0.1 unsubscribe"},
         ) as client:
             response = await client.post(
                 url,
