@@ -1522,5 +1522,17 @@
  "Types": "प्रकार",
  "Largest files": "सबसे बड़ी फ़ाइलें",
  "Exclusions": "बहिष्करण",
- "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "हर पंक्ति में एक पैटर्न, * और ? के साथ। / के बिना: साझा फ़ोल्डर में कहीं भी किसी फ़ाइल या फ़ोल्डर का नाम। / के साथ: साझा फ़ोल्डर के फ़ोल्डर से शुरू होने वाला पथ। जिस फ़ोल्डर में {marker} नाम की फ़ाइल हो, वह भी बाहर रहता है। कभी इंडेक्स नहीं होता, एजेंट को कभी नहीं दिखाया जाता।"
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "हर पंक्ति में एक पैटर्न, * और ? के साथ। / के बिना: साझा फ़ोल्डर में कहीं भी किसी फ़ाइल या फ़ोल्डर का नाम। / के साथ: साझा फ़ोल्डर के फ़ोल्डर से शुरू होने वाला पथ। जिस फ़ोल्डर में {marker} नाम की फ़ाइल हो, वह भी बाहर रहता है। कभी इंडेक्स नहीं होता, एजेंट को कभी नहीं दिखाया जाता।",
+ "Enter the address of FreshRSS, starting with https://.": "FreshRSS का पता डालें, https:// से शुरू करते हुए।",
+ "Add FreshRSS": "FreshRSS जोड़ें",
+ "The agent reads the articles and never marks them.": "एजेंट लेख पढ़ता है और उन्हें कभी चिह्नित नहीं करता।",
+ "Can mark articles": "लेख चिह्नित कर सकता है",
+ "API password": "API पासवर्ड",
+ "FreshRSS added.": "FreshRSS जोड़ा गया।",
+ "FreshRSS saved.": "FreshRSS सहेजा गया।",
+ "FreshRSS removed.": "FreshRSS हटाया गया।",
+ "Connected. Feeds: {count}.": "जुड़ गया। फ़ीड: {count}।",
+ "Remove FreshRSS": "FreshRSS हटाएँ",
+ "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "एजेंट अब ये फ़ीड नहीं पढ़ सकता। FreshRSS में कुछ नहीं बदलता।",
+ "That FreshRSS account is no longer there.": "वह FreshRSS खाता अब वहाँ नहीं है।"
 }

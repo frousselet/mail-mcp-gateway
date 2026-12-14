@@ -395,10 +395,11 @@ def _crumbs(trail: list[tuple[str, str]], here: str) -> str:
 _CURRENT = ' aria-current="page"'
 # What a connector holds, by kind: its icon, and where it opens.
 _KIND_ICONS = {"mail": "mail", "calendar": "calendar", "contacts": "book-user",
-               "share": "hard-drive"}
+               "share": "hard-drive", "feed": "rss"}
 # Where each kind opens, and the name of its id in the address.
 _KIND_PAGES = {"mail": ("/mailboxes", "account_id"), "calendar": ("/calendars", "calendar_id"),
-               "contacts": ("/contacts", "contacts_id"), "share": ("/shares", "share_id")}
+               "contacts": ("/contacts", "contacts_id"), "share": ("/shares", "share_id"),
+               "feed": ("/feeds", "feed_id")}
 
 
 def _object_href(kind: str, connection_id: str, object_id: str, page: str = "") -> str:
@@ -407,7 +408,7 @@ def _object_href(kind: str, connection_id: str, object_id: str, page: str = "") 
     picks a tab."""
     base, key = _KIND_PAGES[kind]
     if not page:
-        page = "edit" if kind in ("contacts", "share") else "stats"
+        page = "edit" if kind in ("contacts", "share", "feed") else "stats"
     return f"{base}/{page}?{urlencode({'connection_id': connection_id, key: object_id})}"
 
 
@@ -480,7 +481,8 @@ def _object_tabs(kind: str, connection_id: str, object_id: str) -> list[tuple[st
     def tab(key: str, label: str, page: str) -> tuple[str, str, str]:
         return key, label, _object_href(kind, connection_id, object_id, page)
 
-    tabs = [] if kind in ("contacts", "share") else [tab("summary", tr("Summary"), "stats")]
+    tabs = ([] if kind in ("contacts", "share", "feed")
+            else [tab("summary", tr("Summary"), "stats")])
     if kind == "mail":
         tabs.append(tab("filters", tr("Filters"), "filters"))
     tabs += [tab("setup", tr("Setup"), "edit"), tab("calls", tr("Calls"), "calls")]
@@ -887,6 +889,21 @@ def _share_rows(connection: dict[str, Any]) -> str:
     )
 
 
+def feed_badge(read_only: bool) -> str:
+    """What the agent may do with a FreshRSS account, in words."""
+    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can mark articles"), "write")
+
+
+def _feed_rows(connection: dict[str, Any]) -> str:
+    cid = connection["connection_id"]
+    return "".join(
+        _held_row("feed", cid, feed["account_id"], feed["label"], feed_badge(feed["read_only"]),
+                  [_server_chip("globe", re.sub(r"^https?://", "", feed["url"]).split("/")[0],
+                                f"FreshRSS {feed['url']}")])
+        for feed in connection.get("feeds", [])
+    )
+
+
 def _connector_pane(connection: dict[str, Any]) -> str:
     """One connector: what it holds, whether its agent uses it, and what can
     be done with it."""
@@ -901,9 +918,10 @@ def _connector_pane(connection: dict[str, Any]) -> str:
          tr("Address book")),
     )
     adds += ((f"/connections/{connection_id}/shares", "hard-drive", tr("Add a share"),
-              tr("Share")),)
+              tr("Share")),
+             (f"/connections/{connection_id}/feeds", "rss", tr("Add FreshRSS"), "FreshRSS"))
     rows = (_mailbox_rows(connection) + _calendar_rows(connection) + _contacts_rows(connection)
-            + _share_rows(connection))
+            + _share_rows(connection) + _feed_rows(connection))
     if rows:
         add_menu = _pop(
             f'{icon("plus")}{tr("Add")}{icon("chevron-down")}', "btn small secondary",
@@ -1109,7 +1127,7 @@ def connector_health(connection: dict[str, Any]) -> tuple[str, str, str]:
     activity = connection.get("activity") or {}
     attached = (
         connection.get("accounts") or connection.get("calendars") or connection.get("contacts")
-        or connection.get("shares")
+        or connection.get("shares") or connection.get("feeds")
     )
     if not attached:
         return (tr("Not finished"), "attn",
@@ -1229,6 +1247,7 @@ SERVICE_KINDS = {
     "caldav": (N_("Calendar"), "calendar"),
     "carddav": (N_("Contacts"), "book-user"),
     "smb": (N_("Share"), "hard-drive"),
+    "freshrss": ("FreshRSS", "rss"),
 }
 
 
@@ -2032,7 +2051,7 @@ def credentials_page(
     )
     attached = (
         connection.get("accounts") or connection.get("calendars") or connection.get("contacts")
-        or connection.get("shares")
+        or connection.get("shares") or connection.get("feeds")
     )
     if fresh:
         head = f"""{_stepper(3)}
@@ -2901,6 +2920,94 @@ def share_form_page(
         )
         inside = _section_form(sections, "".join(tiles), actions)
         layout = "tiles-form section-form"
+    else:
+        head = _object_head(cid, connection["label"], title)
+        inside = f'<div class="bento">{"".join(tiles)}</div>{_form_side([], actions)}'
+        layout = "tiles-form side-form"
+    body = f"""
+{head}
+{_notice(error, "error")}{lost_password}
+<form method="post" action="{esc(action)}" class="{layout}"{" data-sections" if editing else ""}>
+  {ids}
+  {inside}
+</form>
+"""
+    return page(_workspace(body, editing or cid), title=title, email=connection.get("email", ""),
+                wide=True, current="connectors")
+
+
+def feed_form_page(
+    connection: dict[str, Any],
+    error: str = "",
+    values: dict[str, Any] | None = None,
+    *,
+    editing: str = "",
+) -> str:
+    """Attach a FreshRSS account, or change one (``editing`` is its id).
+
+    Everything typed survives a failed attempt but the password, and when
+    editing an empty password field keeps the stored one.
+    """
+    title = tr("Add FreshRSS")
+    cid = connection["connection_id"]
+    ids = f'<input type="hidden" id="connection_id" name="connection_id" value="{esc(cid)}">'
+    if editing:
+        action = "/feeds/update"
+        ids += f'<input type="hidden" id="feed_id" name="feed_id" value="{esc(editing)}">'
+        secret_hint = f'<span class="hint">{tr("Leave empty to keep the current one.")}</span>'
+        secret_required = ""
+        submit = tr("Save changes")
+        lost_password = ""
+    else:
+        action = f"/connections/{cid}/feeds"
+        secret_hint = ""
+        secret_required = " required"
+        submit = tr("Add FreshRSS")
+        lost_password = (
+            _notice(tr("Your password was not kept, so type it again. Everything else is "
+                    "as you left it."), "info")
+            if error and values else ""
+        )
+    server = f"""
+    <label class="field" for="url">{_named(tr("Address"))}<input id="url" name="url"
+      type="url" inputmode="url" required autocomplete="off" spellcheck="false" dir="ltr"
+      placeholder="https://rss.example.com" value="{_value(values, 'url')}"></label>"""
+    account = f"""
+    <label class="field" for="username">{_named(tr("Username"))}<input id="username" name="username"
+      required autocomplete="off" value="{_value(values, 'username')}"></label>
+    <label class="field" for="secret" id="secret_label">{_named(tr("API password"))}{secret_hint}<input id="secret" name="secret"
+      type="password"{secret_required} autocomplete="off"></label>
+    <p id="probe" class="status" role="status" aria-live="polite"></p>"""
+    rights = _switch(
+        "read_only", tr("Read only"),
+        tr("The agent reads the articles and never marks them."),
+        checked=_checked(values, "read_only", default=True),
+    )
+    tiles = [
+        _tile(server, title="FreshRSS", name="rss", span="span-6", ident="f-server"),
+        _tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account"),
+        _tile(rights, title=tr("Rights"), name="shield", span="span-12", ident="f-access"),
+    ]
+    sections = [("f-server", "FreshRSS"), ("f-account", tr("Account")),
+                ("f-access", tr("Rights"))]
+    cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
+              if editing else "")
+    actions = (
+        f'<button type="submit" data-busy="{tr("Checking and saving")}">{submit}</button>'
+        f'<button type="button" class="secondary" data-action="test-feed">{icon("zap")}'
+        f'{tr("Test connection")}</button>{cancel}'
+    )
+    if editing:
+        label = str((values or {}).get("label") or "FreshRSS")
+        head = _object_head(
+            cid, connection["label"], label,
+            chips=feed_badge(bool(_checked(values, "read_only"))),
+            tabs=_object_tabs("feed", cid, editing), current="setup",
+            aside=_object_menu("feed", cid, editing),
+        )
+        inside = _section_form(sections, "".join(tiles), actions)
+        layout = "tiles-form section-form"
+        title = label
     else:
         head = _object_head(cid, connection["label"], title)
         inside = f'<div class="bento">{"".join(tiles)}</div>{_form_side([], actions)}'

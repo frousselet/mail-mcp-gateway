@@ -42,6 +42,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from mail_mcp.accounts import AUTH_PASSWORD, AccountSet, MailAccount
 from mail_mcp.calendars import CalendarAccount, CalendarSet
 from mail_mcp.contacts import ContactsAccount, ContactsSet
+from mail_mcp.feeds import FeedAccount, FeedSet
 from mail_mcp.shares import ShareAccount, ShareSet
 from mail_mcp.toolsets import record_kinds
 
@@ -198,6 +199,7 @@ class Connection:
     default_calendar_id: str = ""
     address_books: list[ContactsAccount] = field(default_factory=list)
     shares: list[ShareAccount] = field(default_factory=list)
+    feeds: list[FeedAccount] = field(default_factory=list)
     created_at: int = 0
     revision: int = 0
     # Whether the agent may send mail through this connector at all. New
@@ -223,6 +225,9 @@ class Connection:
 
     def share_set(self) -> ShareSet:
         return ShareSet(accounts=list(self.shares))
+
+    def feed_set(self) -> FeedSet:
+        return FeedSet(accounts=list(self.feeds))
 
 
 @dataclass
@@ -461,6 +466,8 @@ class ConnectionStore:
                 yield book, "secret_enc"
             for share in connection.get("shares", {}).values():
                 yield share, "secret_enc"
+            for feed in connection.get("feeds", {}).values():
+                yield feed, "secret_enc"
 
     def _has_sealed_secrets(self) -> bool:
         return any(record.get(name) for record, name in self._sealed_fields())
@@ -579,6 +586,7 @@ class ConnectionStore:
                 "calendars": {},
                 "contacts": {},
                 "shares": {},
+                "feeds": {},
                 "default_calendar_id": "",
                 "created_at": int(time.time()),
                 "revision": 0,
@@ -627,6 +635,11 @@ class ConnectionStore:
             for share in record.get("shares", {}).values()
         ]
         shares.sort(key=lambda s: s.created_at)
+        feeds = [
+            FeedAccount.from_record(feed, secret=self._dec(feed.get("secret_enc", "")))
+            for feed in record.get("feeds", {}).values()
+        ]
+        feeds.sort(key=lambda f: f.created_at)
         return Connection(
             connection_id=record["connection_id"],
             client_id=record["client_id"],
@@ -639,6 +652,7 @@ class ConnectionStore:
             default_calendar_id=record.get("default_calendar_id", ""),
             address_books=books,
             shares=shares,
+            feeds=feeds,
             created_at=record.get("created_at", 0),
             revision=record.get("revision", 0),
             can_send=bool(record.get("can_send", True)),
@@ -1177,6 +1191,57 @@ class ConnectionStore:
             await self._save()
             return True
 
+    # --- FreshRSS accounts inside a connection ---
+
+    async def add_feed(
+        self, connection_id: str, feed: FeedAccount, owner_id: str | None = None
+    ) -> FeedAccount | None:
+        async with self._lock:
+            record = self._owned_record(connection_id, owner_id)
+            if record is None:
+                return None
+            feed.account_id = feed.account_id or "rss_" + secrets.token_hex(6)
+            feed.created_at = feed.created_at or int(time.time())
+            stored = feed.to_record()
+            stored["secret_enc"] = self._enc(feed.secret)
+            record.setdefault("feeds", {})[feed.account_id] = stored
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return feed
+
+    async def update_feed(
+        self, connection_id: str, feed: FeedAccount, owner_id: str | None = None
+    ) -> FeedAccount | None:
+        """Replace the settings of a FreshRSS account; an empty password keeps
+        the stored one."""
+        async with self._lock:
+            record = self._owned_record(connection_id, owner_id)
+            if record is None:
+                return None
+            current = record.get("feeds", {}).get(feed.account_id)
+            if current is None:
+                return None
+            feed.created_at = current.get("created_at") or feed.created_at
+            stored = feed.to_record()
+            stored["secret_enc"] = (
+                self._enc(feed.secret) if feed.secret else current.get("secret_enc", "")
+            )
+            record["feeds"][feed.account_id] = stored
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return feed
+
+    async def remove_feed(
+        self, connection_id: str, feed_id: str, owner_id: str | None = None
+    ) -> bool:
+        async with self._lock:
+            record = self._owned_record(connection_id, owner_id)
+            if record is None or record.get("feeds", {}).pop(feed_id, None) is None:
+                return False
+            record["revision"] = record.get("revision", 0) + 1
+            await self._save()
+            return True
+
     async def remove_calendar(
         self, connection_id: str, calendar_id: str, owner_id: str | None = None
     ) -> bool:
@@ -1710,6 +1775,7 @@ class _RegistryEntry:
     calendars: CalendarSet
     contacts: ContactsSet
     shares: ShareSet = field(default_factory=ShareSet)
+    feeds: FeedSet = field(default_factory=FeedSet)
     clients: dict[str, Any] = field(default_factory=dict)
 
 
@@ -1788,19 +1854,20 @@ class MailboxRegistry:
             calendars=connection.calendar_set(),
             contacts=connection.contacts_set(),
             shares=connection.share_set(),
+            feeds=connection.feed_set(),
         )
         self._entries[client_id] = entry
         return entry
 
     def sets_for_client_id(
         self, client_id: str
-    ) -> tuple[AccountSet, CalendarSet, ContactsSet, ShareSet] | None:
-        """A connection's mailboxes, calendar accounts, address books and file
-        shares, at once."""
+    ) -> tuple[AccountSet, CalendarSet, ContactsSet, ShareSet, FeedSet] | None:
+        """A connection's mailboxes, calendar accounts, address books, file
+        shares and FreshRSS accounts, at once."""
         entry = self._entry(client_id)
         if entry is None:
             return None
-        return entry.accounts, entry.calendars, entry.contacts, entry.shares
+        return entry.accounts, entry.calendars, entry.contacts, entry.shares, entry.feeds
 
     def account_set_for_client_id(self, client_id: str) -> AccountSet | None:
         entry = self._entry(client_id)
@@ -1817,6 +1884,10 @@ class MailboxRegistry:
     def share_set_for_client_id(self, client_id: str) -> ShareSet | None:
         entry = self._entry(client_id)
         return entry.shares if entry is not None else None
+
+    def feed_set_for_client_id(self, client_id: str) -> FeedSet | None:
+        entry = self._entry(client_id)
+        return entry.feeds if entry is not None else None
 
     def imap_for(self, client_id: str, account: MailAccount):
         from mail_mcp.imap_client import ImapClient
@@ -1852,6 +1923,18 @@ class MailboxRegistry:
         if client is None:
             client = CardDavClient(book)
             entry.clients[book.account_id] = client
+        return client
+
+    def freshrss_for(self, client_id: str, feed: FeedAccount):
+        from mail_mcp.freshrss_client import FreshRssClient
+
+        entry = self._entries.get(client_id)
+        if entry is None:
+            return FreshRssClient(feed)
+        client = entry.clients.get(feed.account_id)
+        if client is None:
+            client = FreshRssClient(feed)
+            entry.clients[feed.account_id] = client
         return client
 
     def smb_for(self, client_id: str, share: ShareAccount):

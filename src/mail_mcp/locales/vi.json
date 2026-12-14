@@ -1444,5 +1444,17 @@
  "Types": "Loại",
  "Largest files": "Tệp lớn nhất",
  "Exclusions": "Loại trừ",
- "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Mỗi dòng một mẫu, dùng * và ?. Không có /: tên tệp hoặc thư mục ở bất kỳ đâu trong thư mục chia sẻ. Có /: đường dẫn tính từ thư mục của thư mục chia sẻ. Thư mục chứa tệp tên {marker} cũng bị loại trừ. Không bao giờ được lập chỉ mục, không bao giờ hiển thị cho tác tử."
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Mỗi dòng một mẫu, dùng * và ?. Không có /: tên tệp hoặc thư mục ở bất kỳ đâu trong thư mục chia sẻ. Có /: đường dẫn tính từ thư mục của thư mục chia sẻ. Thư mục chứa tệp tên {marker} cũng bị loại trừ. Không bao giờ được lập chỉ mục, không bao giờ hiển thị cho tác tử.",
+ "Enter the address of FreshRSS, starting with https://.": "Nhập địa chỉ của FreshRSS, bắt đầu bằng https://.",
+ "Add FreshRSS": "Thêm FreshRSS",
+ "The agent reads the articles and never marks them.": "Tác nhân đọc bài viết và không bao giờ đánh dấu chúng.",
+ "Can mark articles": "Có thể đánh dấu bài viết",
+ "API password": "Mật khẩu API",
+ "FreshRSS added.": "Đã thêm FreshRSS.",
+ "FreshRSS saved.": "Đã lưu FreshRSS.",
+ "FreshRSS removed.": "Đã gỡ FreshRSS.",
+ "Connected. Feeds: {count}.": "Đã kết nối. Nguồn tin: {count}.",
+ "Remove FreshRSS": "Gỡ FreshRSS",
+ "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "Tác nhân không thể đọc các nguồn tin này nữa. Không có gì thay đổi trong FreshRSS.",
+ "That FreshRSS account is no longer there.": "Tài khoản FreshRSS đó không còn nữa."
 }

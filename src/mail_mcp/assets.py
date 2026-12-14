@@ -2491,6 +2491,22 @@ async function testShare(button) {
   }
 }
 
+// --- FreshRSS form ---------------------------------------------------------
+const FEED_FIELDS = ['url', 'username', 'secret', 'connection_id', 'feed_id'];
+
+async function testFeed(button) {
+  const restore = busy(button, T('Testing'));
+  setStatus('probe', T('Testing'), 'busy');
+  try {
+    const result = await postJSON('/test-feed', fields(FEED_FIELDS));
+    setStatus('probe', result.message, result.ok ? 'ok' : 'error');
+  } catch (error) {
+    setStatus('probe', error.message, 'error');
+  } finally {
+    restore();
+  }
+}
+
 // --- copy ------------------------------------------------------------------
 async function copyValue(button) {
   const source = $(button.dataset.copy);
@@ -3035,6 +3051,7 @@ const ACTIONS = {
   'test-calendar': testCalendar,
   'test-contacts': testContacts,
   'test-share': testShare,
+  'test-feed': testFeed,
   copy: copyValue,
   'reveal-secret': revealSecret,
 };

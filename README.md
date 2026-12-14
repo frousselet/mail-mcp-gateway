@@ -257,6 +257,7 @@ tools, one with a calendar account alone the 16 calendar and task tools.
 | a calendar account                  | the 10 event tools and the 6 task tools           |
 | an address book                     | `search_contacts`, `get_contact`                  |
 | a file share                        | `list_files`, `find_files`, `search_files`, `get_file`, `save_attachment`, `put_file`, `make_folder`, `move_file`, `delete_file` |
+| a FreshRSS account                  | `list_feeds`, `list_articles`, `search_articles`, `get_article`, `mark_articles`, `mark_all_read` |
 | a mailbox or a calendar account     | the `today` prompt                                |
 
 A call to a tool the connector does not show answers `Unknown tool`, with what
@@ -374,6 +375,34 @@ and a phone number matches whatever its format (the last nine digits are
 compared). Photos are not kept. The agent can find and read contacts, never
 change them; a card's note is shown as untrusted text, since shared and
 imported cards are written by others.
+
+### News feeds (FreshRSS)
+
+| Tool              | Description                                                         |
+| ----------------- | ------------------------------------------------------------------- |
+| `list_feeds`      | The feeds, by category, with their unread counts                    |
+| `list_articles`   | Articles of everything, one feed or one category: unread (default), all, read or starred, newest first, page by page |
+| `search_articles` | Words in the title, text, feed, author or labels of the newest articles |
+| `get_article`     | One article in full, as text, with its link                         |
+| `mark_articles`   | Read or unread, starred or not (not on a read-only account)         |
+| `mark_all_read`   | A feed, a category or everything, with `dry_run` (not on a read-only account) |
+
+Attach a FreshRSS account with **Add FreshRSS**: the address of FreshRSS (the
+API path is added), the username and the **API password**, set in FreshRSS
+under Settings, Profile, API management, once an administrator has allowed API
+access (Settings, Authentication). The gateway speaks FreshRSS's [Google Reader
+compatible API](https://freshrss.github.io/FreshRSS/en/developers/06_GoogleReader_API.html)
+(`/api/greader.php`): the API password is exchanged for a token once, and the
+token signs every request. Redirects are not followed, so a sign-in page in
+front of FreshRSS (a reverse proxy with its own sign-in) must leave
+`/api/greader.php` open. The account is read-only by default: the agent lists
+and reads articles; marking them takes the switch turned off. The API has no
+search, so `search_articles` reads the newest articles (1000 by default, 5000
+at most) and keeps those holding every word, case and accents ignored. Reading
+an article does not mark it read. Its text is shown as untrusted text: feeds
+are written by others. FreshRSS follows the network rule of the mail and
+calendar servers (no private address in multi-user mode unless
+`MAIL_ALLOW_PRIVATE_TARGETS=1`).
 
 ### File shares (SMB and WebDAV)
 
@@ -1410,6 +1439,8 @@ picks the one to act on.
 | `caldav_client.py`  | CalDAV discovery, queries and conditional writes           |
 | `carddav_client.py` | CardDAV discovery and reading, with cards cached by ETag   |
 | `contacts.py`       | Address book accounts, the vCard reader, contact search    |
+| `feeds.py`          | FreshRSS accounts, feeds and articles                      |
+| `freshrss_client.py`| FreshRSS's Google Reader compatible API                    |
 | `events.py`         | iCalendar parsing and building, and time parsing           |
 | `smtp_client.py`    | SMTP submission                                            |
 | `sieve.py`          | ManageSieve client, and what a filter script may do        |
