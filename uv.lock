@@ -576,7 +576,7 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/llama_cpp_python-0.3.38.tar.gz", hash = "sha256:0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f", size = 79441646, upload-time = "2026-11-23T09:23:00.326Z" }
 
 [[package]]
-name = "mail-mcp-gateway"
+name = "multi-mcp-gateway"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

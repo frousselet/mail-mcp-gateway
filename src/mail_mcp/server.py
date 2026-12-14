@@ -1,4 +1,4 @@
-"""Mail MCP Gateway: exposes any IMAP/SMTP mailbox as MCP tools.
+"""Multi MCP Gateway: exposes any IMAP/SMTP mailbox as MCP tools.
 
 Two deployment modes share the same tool set:
 
@@ -6429,7 +6429,7 @@ def main() -> None:
     """Run the MCP server standalone (stdio by default)."""
     import argparse
 
-    parser = argparse.ArgumentParser(description="Mail MCP Gateway server")
+    parser = argparse.ArgumentParser(description="Multi MCP Gateway server")
     parser.add_argument(
         "--transport",
         choices=["stdio", "sse", "streamable-http"],

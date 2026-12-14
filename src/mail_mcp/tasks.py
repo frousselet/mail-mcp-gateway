@@ -348,7 +348,7 @@ def build_task(
         raise TaskError("A repeating task needs a due date or a start date to repeat from.")
 
     component = Todo()
-    task_uid = uid or f"{uuid.uuid4()}@mail-mcp-gateway"
+    task_uid = uid or f"{uuid.uuid4()}@multi-mcp-gateway"
     now = datetime.now(UTC)
     component.add("uid", task_uid)
     component.add("dtstamp", now)

@@ -60,7 +60,7 @@ COPY src/ ./src/
 RUN uv sync --frozen --no-dev --no-editable --extra namer --python /usr/local/bin/python3.12 \
  && cd /app/.venv/lib/python3.12/site-packages \
  && $COMPILE mail_mcp \
- && { cut -d, -f1 mail_mcp_gateway-*.dist-info/RECORD; find mail_mcp -name '*.pyc'; } \
+ && { cut -d, -f1 multi_mcp_gateway-*.dist-info/RECORD; find mail_mcp -name '*.pyc'; } \
     | xargs realpath -m --relative-to=/ > /tmp/files \
  && mkdir /project \
  && cd / && xargs -a /tmp/files cp -a --parents -t /project \
