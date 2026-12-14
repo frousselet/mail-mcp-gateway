@@ -1456,5 +1456,21 @@
  "Connected. Feeds: {count}.": "接続しました。フィード：{count}。",
  "Remove FreshRSS": "FreshRSS を外す",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "エージェントはこれらのフィードを読めなくなります。FreshRSS 側は何も変わりません。",
- "That FreshRSS account is no longer there.": "その FreshRSS アカウントはもうありません。"
+ "That FreshRSS account is no longer there.": "その FreshRSS アカウントはもうありません。",
+ "Article indexing": "記事のインデックス作成",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "新しい記事と変更された記事を 15 分ごとに、状態をエージェントが記事をマークした直後に読み込みます。",
+ "Index the articles": "記事をインデックス",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "ゲートウェイは FreshRSS が保持する各記事を暗号化して保持するので、エージェントはすべてを一度に検索できます。オフにするとコピーを削除します。",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "エージェントは言葉だけでなく、内容からも記事を探せます。このサーバー上で、新しい記事から順に計算します。外部には何も送りません。",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "インデックス対象の FreshRSS アカウントはありません。FreshRSS アカウントの設定でオンにしてください。",
+ "The article index cannot run: {problem}.": "記事のインデックスを実行できません：{problem}。",
+ "No FreshRSS indexed": "インデックス対象の FreshRSS なし",
+ "Articles": "記事",
+ "{count} article": {
+  "other": "{count} 件の記事"
+ },
+ "{count} article read": {
+  "other": "記事 {count} 件を読み込み"
+ },
+ "Index: {articles}": "インデックス：{articles}"
 }

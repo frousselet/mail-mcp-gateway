@@ -181,6 +181,8 @@ def _reindex() -> None:
         server.CAL_INDEXER.wake()
     if server.FILE_INDEXER is not None:
         server.FILE_INDEXER.wake()
+    if server.FEED_INDEXER is not None:
+        server.FEED_INDEXER.wake()
     if server.WATCHER is not None:
         server.WATCHER.reconcile()
 
@@ -259,6 +261,12 @@ def _refile() -> None:
         server.FILE_INDEXER.wake()
 
 
+def _refeed() -> None:
+    """A FreshRSS account changed: its index catches up now (or is dropped)."""
+    if server.FEED_INDEXER is not None:
+        server.FEED_INDEXER.wake()
+
+
 def _recalendar() -> None:
     """A calendar account changed: its index catches up now (or is dropped)."""
     if server.CAL_INDEXER is not None:
@@ -320,6 +328,37 @@ def _share_index_view(share: ShareAccount) -> str:
     if share.index_semantic and server.SEMANTIC is not None:
         embedder = server.SEMANTIC.embedder
         done, total = index.vector_status(share.account_id)
+        if not embedder.available:
+            text += " " + tr("Natural-language search stopped: {problem}.",
+                             problem=embedder.problem or tr("no model"))
+        elif total and done >= total:
+            text += " " + tr("Natural-language search: all {count}.", count=num(total))
+        elif total:
+            text += " " + tr("Natural-language search: {done} of {count}.", done=num(done),
+                             count=num(total))
+    return text
+
+
+def _feed_index_view(feed: FeedAccount) -> str:
+    """Where the index of a FreshRSS account stands, in one or two sentences."""
+    index = server.FEED_INDEX
+    if not feed.index or index is None:
+        return ""
+    if not index.available:
+        return tr("Index unavailable: {problem}.", problem=index.problem)
+    status = index.status(feed.account_id)
+    if status is None:
+        return tr("Index: waiting for its first round.")
+    text = tr("Index: {articles}", articles=trn("{count} article", "{count} articles",
+                                                  status["articles"]))
+    if status["synced_at"]:
+        text += ", " + tr("read {age}", age=activity.humanise_age(status["synced_at"], time.time()))
+    if status["error"]:
+        text += ". " + tr("Last round failed: {error}", error=status["error"])
+    text += "."
+    if feed.index_semantic and server.SEMANTIC is not None:
+        embedder = server.SEMANTIC.embedder
+        done, total = index.vector_status(feed.account_id)
         if not embedder.available:
             text += " " + tr("Natural-language search stopped: {problem}.",
                              problem=embedder.problem or tr("no model"))
@@ -593,6 +632,7 @@ def _connection_view(
                 "label": feed.label,
                 "url": feed.url,
                 "read_only": feed.read_only,
+                "index": _feed_index_view(feed),
             }
             for feed in connection.feeds
         ],
@@ -3601,12 +3641,16 @@ def _feed_from_form(form: Any) -> FeedAccount:
     def field(name: str) -> str:
         return str(form.get(name, "") or "").strip()
 
-    read_only = form.get("read_only")
+    def on(name: str) -> bool:
+        return form.get(name) not in (None, "", False, "0", "off")
+
     return FeedAccount(
         url=field("url"),
         username=field("username"),
         secret=str(form.get("secret", "") or ""),
-        read_only=read_only not in (None, "", False, "0", "off"),
+        read_only=on("read_only"),
+        index=on("index"),
+        index_semantic=on("index") and on("index_semantic"),
     )
 
 
@@ -3640,7 +3684,7 @@ def _owned_feed(uid: str, connection_id: str, feed_id: str):
 def _feed_values(feed: FeedAccount) -> dict[str, Any]:
     """A stored FreshRSS account as the form shows it (never its password)."""
     return {"url": feed.url, "username": feed.username, "read_only": feed.read_only,
-            "label": feed.label}
+            "index": feed.index, "index_semantic": feed.index_semantic, "label": feed.label}
 
 
 def _keep_feed_settings(feed: FeedAccount, current: FeedAccount) -> None:
@@ -3691,7 +3735,8 @@ async def feed_add(request: Request) -> Response:
         return _expired()
     view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
     typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
-    typed.setdefault("read_only", "")
+    for name in ("read_only", "index", "index_semantic"):
+        typed.setdefault(name, "")
     feed = _feed_from_form(form)
     problem = await _checked_feed(feed)
     if problem:
@@ -3699,6 +3744,7 @@ async def feed_add(request: Request) -> Response:
     if await store.add_feed(connection_id, feed, owner_id=uid) is None:
         return await _dashboard(request, error=tr("That connector no longer exists."))
     logger.info("User %s attached FreshRSS %s to %s", uid, feed.address, connection_id)
+    _refeed()
     return _redirect(_connector_path(connection_id), "feed_added")
 
 
@@ -3737,7 +3783,8 @@ async def feed_update(request: Request) -> Response:
         return await _dashboard(request, error=tr("That FreshRSS account is no longer there."))
     view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
     typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
-    typed.setdefault("read_only", "")
+    for name in ("read_only", "index", "index_semantic"):
+        typed.setdefault(name, "")
     typed["label"] = current.label
     feed = _feed_from_form(form)
     feed.account_id = current.account_id
@@ -3753,6 +3800,7 @@ async def feed_update(request: Request) -> Response:
         return await _dashboard(request, error=tr("That FreshRSS account is no longer there."))
     logger.info("User %s updated FreshRSS %s", uid, feed.address)
     HEALTH.forget(feed.account_id)
+    _refeed()
     return _redirect(_connector_path(connection.connection_id), "feed_updated")
 
 
@@ -3798,6 +3846,7 @@ async def feed_delete(request: Request) -> Response:
     if store and connection_id and feed_id:
         await store.remove_feed(connection_id, feed_id, owner_id=uid)
         HEALTH.forget(feed_id)
+        _refeed()
     return _redirect(_connector_path(connection_id), "feed_removed")
 
 
@@ -4543,7 +4592,18 @@ def _admin_indexes_view(store, mailboxes: list[tuple[MailAccount, str]]) -> dict
         server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC,
         calendars=_every_calendar(store), calendar_index=server.CAL_INDEX, namer=server.NAMER,
         shares=_every_share(store), file_index=server.FILE_INDEX,
+        feeds=_every_feed(store), feed_index=server.FEED_INDEX,
     )
+
+
+def _every_feed(store) -> list[tuple[Any, str]]:
+    """Every FreshRSS account on the gateway, with the address of its owner."""
+    emails = store.display_names()
+    return [
+        (feed, emails.get(connection.owner_id, ""))
+        for connection in store.list_connections()
+        for feed in connection.feeds
+    ]
 
 
 def _every_share(store) -> list[tuple[Any, str]]:
@@ -4567,7 +4627,7 @@ async def admin_indexes(request: Request) -> Response:
     only = request.query_params.get("only", "")
     return HTMLResponse(ui.admin_indexes_fragment(
         index, time.time(), busy=admin.index_busy(index),
-        only=only if only in ("mail", "calendars", "files") else "",
+        only=only if only in ("mail", "calendars", "files", "articles") else "",
     ))
 
 
@@ -5416,6 +5476,8 @@ def _with_housekeeping(app) -> None:
                 await server.CAL_INDEXER.start()
             if server.FILE_INDEXER is not None:
                 await server.FILE_INDEXER.start()
+            if server.FEED_INDEXER is not None:
+                await server.FEED_INDEXER.start()
             if server.WATCHER is not None:
                 await server.WATCHER.start()
             await HEALTH.start(_every_service)
@@ -5442,6 +5504,8 @@ def _with_housekeeping(app) -> None:
                 if server.FILE_INDEXER is not None:
                     # Nothing to write: the index is on disk already.
                     await server.FILE_INDEXER.stop()
+                if server.FEED_INDEXER is not None:
+                    await server.FEED_INDEXER.stop()
                 if server.WATCHER is not None:
                     await server.WATCHER.stop()
                 if server.BLOCKLISTS is not None:

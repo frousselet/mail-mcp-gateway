@@ -899,7 +899,9 @@ def _feed_rows(connection: dict[str, Any]) -> str:
     return "".join(
         _held_row("feed", cid, feed["account_id"], feed["label"], feed_badge(feed["read_only"]),
                   [_server_chip("globe", re.sub(r"^https?://", "", feed["url"]).split("/")[0],
-                                f"FreshRSS {feed['url']}")])
+                                f"FreshRSS {feed['url']}")]
+                  + ([_server_chip("database", tr("Indexed"), feed["index"])]
+                     if feed.get("index") else []))
         for feed in connection.get("feeds", [])
     )
 
@@ -2983,13 +2985,28 @@ def feed_form_page(
         tr("The agent reads the articles and never marks them."),
         checked=_checked(values, "read_only", default=True),
     )
+    indexed = _checked(values, "index")
+    index = (
+        _switch("index", tr("Index the articles"),
+                tr("The gateway keeps an encrypted copy of every article FreshRSS keeps, so "
+                   "the agent searches all of them at once. Turning this off deletes the copy."),
+                checked=indexed)
+        + _switch("index_semantic", tr("Natural-language search"),
+                  tr("The agent also finds articles by what they are about, not only by their "
+                     "words. Computed on this server, newest articles first. Nothing is sent "
+                     "elsewhere."),
+                  checked=_checked(values, "index_semantic"), line_id="index_semantic_label",
+                  inactive=not indexed)
+    )
     tiles = [
         _tile(server, title="FreshRSS", name="rss", span="span-6", ident="f-server"),
         _tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account"),
-        _tile(rights, title=tr("Rights"), name="shield", span="span-12", ident="f-access"),
+        _tile(rights, title=tr("Rights"), name="shield", span="span-6", ident="f-access"),
+        _tile(index, title=tr("Article indexing"), name="newspaper", span="span-6",
+              ident="f-index"),
     ]
     sections = [("f-server", "FreshRSS"), ("f-account", tr("Account")),
-                ("f-access", tr("Rights"))]
+                ("f-access", tr("Rights")), ("f-index", tr("Article indexing"))]
     cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
               if editing else "")
     actions = (
@@ -3579,6 +3596,7 @@ ADMIN_SECTIONS = [
     ("index", N_("Mail indexing")),
     ("calendars", N_("Calendar indexing")),
     ("files", N_("File indexing")),
+    ("articles", N_("Article indexing")),
     ("log", N_("Activity log")),
     ("signup", N_("Sign-up")),
     ("system", N_("System")),
@@ -3675,6 +3693,7 @@ def admin_page(
         or (key == "index" and index.get("enabled"))
         or (key == "calendars" and (index.get("calendars") or {}).get("enabled"))
         or (key == "files" and (index.get("file_index") or {}).get("enabled"))
+        or (key == "articles" and (index.get("feed_index") or {}).get("enabled"))
         or (key in ("log", "system") and system)
     )]
     if section not in shown:
@@ -3688,7 +3707,7 @@ def admin_page(
         pane = (f'<div class="bento">'
                 f'{_tile(users_html, title=tr("Users"), name="users", ident="users", action=count_again)}'
                 f'{_tile(add_user, title=tr("Add a user"), name="user-plus", ident="add-user")}</div>')
-    elif section in ("index", "calendars", "files"):
+    elif section in ("index", "calendars", "files", "articles"):
         pane = index_sections(index, now, busy=index_busy,
                               only={"index": "mail"}.get(section, section))
     elif section == "log":
@@ -4196,6 +4215,76 @@ def _calendar_index_section(
                  span="span-12", ident="calendar-index", action=f"{live}{tip}{state}")
 
 
+def _article_index_section(
+    articles: dict[str, Any], stopped: bool, now: float, live: str = ""
+) -> str:
+    """Where the index of the articles stands, for each FreshRSS account."""
+    if not articles.get("enabled"):
+        return ""
+    rows_data = articles["accounts"]
+    if not articles["available"]:
+        state = _badge(tr("Unavailable"), "bad")
+    elif not rows_data:
+        state = _badge(tr("No FreshRSS indexed"), "idle")
+    elif articles["failing"]:
+        state = _badge(trn("{count} failing", "{count} failing", articles["failing"]), "bad")
+    elif articles["waiting"] or articles["meaning_left"]:
+        state = _badge(tr("Reading"), "attn")
+    else:
+        state = _badge(tr("Up to date"), "good")
+    owners = len({row["owner"] for row in rows_data}) > 1
+    rows = []
+    for row in rows_data:
+        status = row["status"]
+        left = 0
+        if row["vectors"] and not stopped:
+            done, total = row["vectors"]
+            left = total - done
+        badge, note = _state_badge(status, bool(left))
+        if status is None:
+            note = tr("Waiting for its first round.")
+            counts = ""
+        else:
+            counts = (
+                f'<span class="mini" title="{tr("Articles")}">{icon("newspaper")}'
+                f'{esc(trn("{count} article", "{count} articles", status["articles"]))}</span>'
+                f'<span class="mini" title="{tr("Unread")}">{icon("circle-dot")}'
+                f'{esc(trn("{count} unread", "{count} unread", status["unread"]))}</span>'
+            )
+        by_meaning = _reading_gauge(tr("Natural language"), row["vectors"],
+                                    on=bool(row["semantic"]), stopped=stopped)
+        updated = (
+            f'<time class="row-age" title="{esc(_utc(status["synced_at"]))}">'
+            f'{esc(_short_age(status["synced_at"], now))}</time>'
+            if status and status["synced_at"] else ""
+        )
+        status_cell = updated if badge == _badge(tr("Up to date"), "good") else f"{badge}{updated}"
+        rows.append(
+            f"""<tr>
+  <td class="index-what"><span class="row-title">{esc(row["address"])}</span>
+  <span class="row-sub minis">{f'<span class="mini">{icon("user")}{esc(row["owner"])}</span>' if owners else ""}{counts}</span>{f'<span class="row-note">{esc(note)}</span>' if note else ""}</td>
+  <td class="index-gauge"><span class="label">{tr("Natural language")}</span>{by_meaning}</td>
+  <td class="index-state"><span class="label">{tr("Status")}</span>{status_cell}</td>
+</tr>"""
+        )
+    listing = (
+        f'<div class="table-wrap"><table class="index-table stack"><thead><tr>'
+        f'<th scope="col">{tr("Account")}</th><th scope="col">{tr("Natural language")}</th>'
+        f'<th scope="col" class="num">{tr("Status")}</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
+        if rows
+        else _empty("newspaper",
+                    tr("No FreshRSS account indexed. Turn it on in the settings of a FreshRSS "
+                       "account."))
+    )
+    problem = _notice(tr("The article index cannot run: {problem}.", problem=articles["problem"]),
+                      "error") if not articles["available"] else ""
+    tip = _tip(tr("New and changed articles are read every 15 minutes, and the states right "
+                  "after the agent marks articles."))
+    return _tile(f"{problem}{listing}", title=tr("Article indexing"), name="newspaper",
+                 span="span-12", ident="article-index", action=f"{live}{tip}{state}")
+
+
 def _file_index_section(
     files: dict[str, Any], stopped: bool, now: float, live: str = ""
 ) -> str:
@@ -4321,6 +4410,9 @@ def index_sections(index: dict[str, Any], now: float, *, busy: bool, only: str =
         + (_file_index_section(
             index.get("file_index") or {}, stopped, now, live if only == "files" else ""
         ) if only in ("", "files") else "")
+        + (_article_index_section(
+            index.get("feed_index") or {}, stopped, now, live if only == "articles" else ""
+        ) if only in ("", "articles") else "")
         + "</div>"
     )
 
@@ -6222,6 +6314,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
     jobs.MEANING: (N_("Natural-language search"), "brain"),
     jobs.CALENDAR_INDEX: (N_("Calendar indexing"), "calendar-days"),
     jobs.FILE_INDEX: (N_("File indexing"), "files"),
+    jobs.FEED_INDEX: (N_("Article indexing"), "newspaper"),
     jobs.WATCH: (N_("Inbox watch"), "eye"),
     jobs.SCAN: (N_("Inbox scan"), "shield-check"),
     jobs.TRIAL: (N_("Rules trial"), "list-filter"),
@@ -6293,6 +6386,10 @@ def _job_figures(row: dict[str, Any]) -> str:
         said.append(trn("{count} file read", "{count} files read", figures["read"])
                     if figures["read"] else tr("Up to date"))
         said.append(trn("{count} file", "{count} files", figures.get("files", 0)))
+    elif kind == jobs.FEED_INDEX and "read" in figures:
+        said.append(trn("{count} article read", "{count} articles read", figures["read"])
+                    if figures["read"] else tr("Up to date"))
+        said.append(trn("{count} article", "{count} articles", figures.get("articles", 0)))
     elif kind == jobs.COUNT and "messages" in figures:
         said.append(trn("{count} message", "{count} messages", figures["messages"]))
     elif kind == jobs.CALENDAR_COUNT and "calendars" in figures:

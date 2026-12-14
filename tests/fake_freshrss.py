@@ -2,7 +2,7 @@
 
 It answers the Google Reader compatible API as FreshRSS's ``p/api/greader.php``
 does (edge of 2026-12): ClientLogin, token, subscription/list, unread-count,
-stream/contents, stream/items/contents, edit-tag and mark-all-as-read, with
+stream/contents, stream/items/ids, stream/items/contents, edit-tag and mark-all-as-read, with
 the same ids (``tag:google.com,2005:reader/item/`` and 16 hexadecimal digits)
 and the same parameters (n, c, r, xt, it, ot). Mounted as an ASGI app in the
 tests, so no socket.
@@ -52,6 +52,9 @@ class FakeFreshRSS:
                           content, **kwargs)
         self.entries.append(entry)
         return entry
+
+    def purge(self, short: str) -> None:
+        self.entries = [e for e in self.entries if e.id != int(short, 16)]
 
     def entry(self, short: str) -> FakeEntry:
         return next(e for e in self.entries if e.id == int(short, 16))
@@ -166,6 +169,28 @@ def build_app(state: FakeFreshRSS) -> Starlette:
             out = {"id": "user/-/state/com.google/reading-list",
                    "items": [_item(state, e) for e in page]}
             if len(chosen) > count:
+                out["continuation"] = str(page[-1].id)
+            return JSONResponse(out)
+        if path == "/reader/api/0/stream/items/ids":
+            stream = query.get("s", "")
+            chosen = list(state.entries)
+            if stream == "user/-/state/com.google/starred":
+                chosen = [e for e in chosen if e.starred]
+            elif stream.startswith("feed/"):
+                chosen = [e for e in chosen if e.feed == int(stream.removeprefix("feed/"))]
+            if query.get("xt") == "user/-/state/com.google/read":
+                chosen = [e for e in chosen if not e.read]
+            if query.get("it") == "user/-/state/com.google/read":
+                chosen = [e for e in chosen if e.read]
+            if query.get("it") == "user/-/state/com.google/starred":
+                chosen = [e for e in chosen if e.starred]
+            chosen.sort(key=lambda e: e.id, reverse=query.get("r") != "o")
+            if query.get("c"):
+                chosen = [e for e in chosen if e.id < int(query["c"])]
+            count = int(query.get("n", 20))
+            page = chosen[:count]
+            out = {"itemRefs": [{"id": str(e.id)} for e in page]}
+            if len(chosen) >= count and page:
                 out["continuation"] = str(page[-1].id)
             return JSONResponse(out)
         if path == "/reader/api/0/stream/items/contents":

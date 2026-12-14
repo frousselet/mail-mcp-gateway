@@ -1456,5 +1456,21 @@
  "Connected. Feeds: {count}.": "연결되었습니다. 피드: {count}.",
  "Remove FreshRSS": "FreshRSS 제거",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "에이전트는 더 이상 이 피드를 읽을 수 없습니다. FreshRSS에서는 아무것도 바뀌지 않습니다.",
- "That FreshRSS account is no longer there.": "그 FreshRSS 계정은 더 이상 없습니다."
+ "That FreshRSS account is no longer there.": "그 FreshRSS 계정은 더 이상 없습니다.",
+ "Article indexing": "기사 색인",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "새 기사와 변경된 기사는 15분마다, 상태는 에이전트가 기사를 표시한 직후에 읽습니다.",
+ "Index the articles": "기사 색인",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "게이트웨이는 FreshRSS가 보관하는 모든 기사의 암호화된 사본을 보관하므로 에이전트가 전체를 한 번에 검색합니다. 끄면 사본이 삭제됩니다.",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "에이전트가 단어뿐 아니라 내용으로도 기사를 찾습니다. 이 서버에서 최신 기사부터 계산하며, 외부로 아무것도 보내지 않습니다.",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "색인된 FreshRSS 계정이 없습니다. FreshRSS 계정 설정에서 켜세요.",
+ "The article index cannot run: {problem}.": "기사 색인을 실행할 수 없습니다: {problem}.",
+ "No FreshRSS indexed": "색인된 FreshRSS 없음",
+ "Articles": "기사",
+ "{count} article": {
+  "other": "기사 {count}개"
+ },
+ "{count} article read": {
+  "other": "기사 {count}개 읽음"
+ },
+ "Index: {articles}": "색인: {articles}"
 }
