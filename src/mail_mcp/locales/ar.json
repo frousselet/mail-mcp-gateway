@@ -1846,5 +1846,31 @@
  "Connected. Feeds: {count}.": "متصل. الخلاصات: {count}.",
  "Remove FreshRSS": "إزالة FreshRSS",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "لم يعد بإمكان الوكيل قراءة هذه الخلاصات. لا يتغير شيء في FreshRSS.",
- "That FreshRSS account is no longer there.": "لم يعد حساب FreshRSS ذلك موجودًا."
+ "That FreshRSS account is no longer there.": "لم يعد حساب FreshRSS ذلك موجودًا.",
+ "Article indexing": "فهرسة المقالات",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "تُقرأ المقالات الجديدة والمعدّلة كل 15 دقيقة، وتُقرأ الحالات فور تعليم الوكيل لمقالات.",
+ "Index the articles": "فهرسة المقالات",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "تحتفظ البوابة بنسخة مشفّرة من كل مقالة يحتفظ بها FreshRSS، فيبحث الوكيل فيها كلها دفعة واحدة. إيقاف هذا يحذف النسخة.",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "يجد الوكيل المقالات أيضًا حسب موضوعها، لا حسب كلماتها فقط. يُحسب على هذا الخادم، بدءًا بأحدث المقالات. لا يُرسل شيء إلى أي مكان آخر.",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "لا يوجد حساب FreshRSS مفهرس. فعّل الفهرسة في إعدادات حساب FreshRSS.",
+ "The article index cannot run: {problem}.": "لا يمكن تشغيل فهرس المقالات: {problem}.",
+ "No FreshRSS indexed": "لا يوجد FreshRSS مفهرس",
+ "Articles": "المقالات",
+ "{count} article": {
+  "zero": "{count} مقالة",
+  "one": "مقالة واحدة",
+  "two": "مقالتان",
+  "few": "{count} مقالات",
+  "many": "{count} مقالة",
+  "other": "{count} مقالة"
+ },
+ "{count} article read": {
+  "zero": "لم تُقرأ أي مقالة",
+  "one": "قُرئت مقالة واحدة",
+  "two": "قُرئت مقالتان",
+  "few": "قُرئت {count} مقالات",
+  "many": "قُرئت {count} مقالة",
+  "other": "قُرئت {count} مقالة"
+ },
+ "Index: {articles}": "الفهرس: {articles}"
 }

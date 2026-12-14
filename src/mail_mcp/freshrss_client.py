@@ -12,6 +12,9 @@ The requests (FreshRSS ``p/api/greader.php``, edge of 2026-12):
   (``r=o``: oldest first), ``n`` at a time, ``c`` the continuation of the
   previous page, ``xt``/``it`` to leave out or keep a state (read, starred),
   ``ot`` the oldest date.
+- ``GET reader/api/0/stream/items/ids?s=<stream>``: the ids alone, in decimal,
+  with the same ``n``, ``c``, ``xt``, ``it`` and ``ot`` (what the article
+  index compares with what it holds).
 - ``POST reader/api/0/stream/items/contents`` with ``i`` (repeated): articles by id.
 - ``GET reader/api/0/token``, then ``POST reader/api/0/edit-tag`` (``i``,
   ``a``, ``r``, ``T``) and ``POST reader/api/0/mark-all-as-read`` (``s``,
@@ -46,6 +49,7 @@ from mail_mcp.feeds import (
 logger = logging.getLogger("mail-mcp.freshrss")
 
 PAGE = 200  # articles asked at once when reading many
+IDS_PAGE = 10_000  # ids asked at once
 FEEDS_SECONDS = 60  # the list of feeds is kept this long
 
 
@@ -291,6 +295,42 @@ class FreshRssClient:
                 yield article
             if not page or not continuation:
                 return
+
+    async def item_ids(
+        self, stream: str = READING_LIST, *, state: str = "", limit: int = 0,
+    ) -> list[str]:
+        """The ids of a stream's articles, in the short form (16 hexadecimal
+        digits), newest first; every one unless ``limit``.
+
+        ``state``: "unread", "read", "starred" or "" for all.
+        """
+        found: list[str] = []
+        continuation = ""
+        while not limit or len(found) < limit:
+            params: dict[str, Any] = {"s": stream, "output": "json",
+                                      "n": IDS_PAGE if not limit else min(IDS_PAGE, limit)}
+            if continuation:
+                params["c"] = continuation
+            if state == "unread":
+                params["xt"] = READ
+            elif state == "read":
+                params["it"] = READ
+            elif state == "starred":
+                params["it"] = STARRED
+            data = await self._json(
+                "/reader/api/0/stream/items/ids", what="list of articles", params=params
+            )
+            page = []
+            for ref in data.get("itemRefs") or []:
+                value = str(ref.get("id", "")) if isinstance(ref, dict) else ""
+                if value.isdigit() and int(value) > 0:
+                    page.append(format(int(value), "016x"))
+            found += page
+            following = str(data.get("continuation") or "")
+            if not page or not following or following == continuation:
+                break
+            continuation = following
+        return found[:limit] if limit else found
 
     async def by_ids(self, ids: list[str]) -> list[Article]:
         """Articles by their long ids (``tag:google.com,2005:reader/item/...``)."""

@@ -1694,5 +1694,27 @@
  "Connected. Feeds: {count}.": "Kevreet. Lanvioù: {count}.",
  "Remove FreshRSS": "Lemel FreshRSS",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "An ajant ne c'hall ket lenn al lanvioù-se ken. Netra ne cheñch e FreshRSS.",
- "That FreshRSS account is no longer there.": "N'emañ ket ar gont FreshRSS-se eno ken."
+ "That FreshRSS account is no longer there.": "N'emañ ket ar gont FreshRSS-se eno ken.",
+ "Article indexing": "Ibiliañ ar pennadoù",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "Ar pennadoù nevez ha kemmet a vez lennet bep 15 munut, hag ar stadoù kerkent ha ma verk an ajant pennadoù.",
+ "Index the articles": "Ibiliañ ar pennadoù",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "Ur c'hopiad enrineget eus pep pennad miret gant FreshRSS a vez miret gant ar gateway, evit ma klasko an ajant en holl anezho war un dro. Lazhañ an dra-se a zilam ar c'hopiad.",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "An ajant a gav ar pennadoù hervez o zanvez ivez, ha neket hervez o gerioù hepken. Jedet war ar servijer-mañ, ar pennadoù nevesañ da gentañ. Netra ne vez kaset e lec'h all.",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "Kont FreshRSS ibiliet ebet. Gweredekait an dra-se en arventennoù ur gont FreshRSS.",
+ "The article index cannot run: {problem}.": "N'hall ket ibil ar pennadoù mont en-dro: {problem}.",
+ "No FreshRSS indexed": "FreshRSS ibiliet ebet",
+ "Articles": "Pennadoù",
+ "{count} article": {
+  "one": "{count} pennad",
+  "two": "{count} pennad",
+  "few": "{count} pennad",
+  "other": "{count} pennad"
+ },
+ "{count} article read": {
+  "one": "{count} pennad lennet",
+  "two": "{count} pennad lennet",
+  "few": "{count} pennad lennet",
+  "other": "{count} pennad lennet"
+ },
+ "Index: {articles}": "Ibil: {articles}"
 }

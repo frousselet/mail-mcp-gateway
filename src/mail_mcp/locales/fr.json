@@ -1534,5 +1534,23 @@
  "Connected. Feeds: {count}.": "Connecté. Flux : {count}.",
  "Remove FreshRSS": "Retirer FreshRSS",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "L'agent ne peut plus lire ces flux. Rien ne change dans FreshRSS.",
- "That FreshRSS account is no longer there.": "Ce compte FreshRSS n'existe plus."
+ "That FreshRSS account is no longer there.": "Ce compte FreshRSS n'existe plus.",
+ "Article indexing": "Indexation des articles",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "Les articles nouveaux et modifiés sont lus toutes les 15 minutes, et les états juste après que l'agent a marqué des articles.",
+ "Index the articles": "Indexer les articles",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "La passerelle garde une copie chiffrée de chaque article gardé par FreshRSS, pour que l'agent cherche dans tous d'un coup. Désactiver supprime la copie.",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "L'agent trouve aussi les articles par leur sujet, pas seulement par leurs mots. Calculé sur ce serveur, articles les plus récents d'abord. Rien n'est envoyé ailleurs.",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "Aucun compte FreshRSS indexé. Activez l'index dans les réglages d'un compte FreshRSS.",
+ "The article index cannot run: {problem}.": "L'index des articles ne peut pas fonctionner : {problem}.",
+ "No FreshRSS indexed": "Aucun FreshRSS indexé",
+ "Articles": "Articles",
+ "{count} article": {
+  "one": "{count} article",
+  "other": "{count} articles"
+ },
+ "{count} article read": {
+  "one": "{count} article lu",
+  "other": "{count} articles lus"
+ },
+ "Index: {articles}": "Index : {articles}"
 }

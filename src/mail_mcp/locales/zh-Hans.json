@@ -1456,5 +1456,21 @@
  "Connected. Feeds: {count}.": "已连接。订阅源：{count}。",
  "Remove FreshRSS": "移除 FreshRSS",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "代理将无法再阅读这些订阅源。FreshRSS 中不会有任何变化。",
- "That FreshRSS account is no longer there.": "该 FreshRSS 账户已不存在。"
+ "That FreshRSS account is no longer there.": "该 FreshRSS 账户已不存在。",
+ "Article indexing": "文章索引",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "新的和已修改的文章每 15 分钟读取一次，代理标记文章后会立即重新读取状态。",
+ "Index the articles": "索引文章",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "网关会保存 FreshRSS 中每篇文章的加密副本，让代理一次搜索全部文章。关闭此项会删除该副本。",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "代理还能按内容主题查找文章，而不仅仅是按字词。在此服务器上计算，最新的文章优先。不会向其他地方发送任何内容。",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "没有已索引的 FreshRSS 账户。请在 FreshRSS 账户设置中开启。",
+ "The article index cannot run: {problem}.": "文章索引无法运行：{problem}。",
+ "No FreshRSS indexed": "没有已索引的 FreshRSS",
+ "Articles": "文章",
+ "{count} article": {
+  "other": "{count} 篇文章"
+ },
+ "{count} article read": {
+  "other": "读取了 {count} 篇文章"
+ },
+ "Index: {articles}": "索引：{articles}"
 }

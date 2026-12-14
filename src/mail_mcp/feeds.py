@@ -12,7 +12,9 @@ the API password is exchanged for a token once (``accounts/ClientLogin``), and
 the token goes with every request.
 
 Read only by default: the agent lists and reads articles. Marking them read,
-unread or starred needs the account to allow it.
+unread or starred needs the account to allow it. Where the owner turns it on,
+the gateway keeps an index of the articles (:mod:`mail_mcp.feed_index`), so
+``search_articles`` searches all of them at once.
 """
 
 from __future__ import annotations
@@ -66,9 +68,14 @@ class FeedAccount:
     verify_ssl: bool = True
     timeout: float = 30.0
     created_at: int = 0
+    # The gateway keeps its own index of the articles (mail_mcp.feed_index),
+    # and their vectors for the search in natural language too.
+    index: bool = False
+    index_semantic: bool = False
 
     def __post_init__(self) -> None:
         self.url = base_url(self.url)
+        self.index_semantic = bool(self.index and self.index_semantic)
         self.username = self.username.strip()
         self.label = self.label.strip() or self.address
 

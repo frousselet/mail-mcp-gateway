@@ -382,7 +382,7 @@ imported cards are written by others.
 | ----------------- | ------------------------------------------------------------------- |
 | `list_feeds`      | The feeds, by category, with their unread counts                    |
 | `list_articles`   | Articles of everything, one feed or one category: unread (default), all, read or starred, newest first, page by page |
-| `search_articles` | Words in the title, text, feed, author or labels of the newest articles |
+| `search_articles` | Words in the title, text, feed, author or labels: every article from the gateway's index (by meaning too where it is on), else the newest articles |
 | `get_article`     | One article in full, as text, with its link                         |
 | `mark_articles`   | Read or unread, starred or not (not on a read-only account)         |
 | `mark_all_read`   | A feed, a category or everything, with `dry_run` (not on a read-only account) |
@@ -398,11 +398,29 @@ front of FreshRSS (a reverse proxy with its own sign-in) must leave
 `/api/greader.php` open. The account is read-only by default: the agent lists
 and reads articles; marking them takes the switch turned off. The API has no
 search, so `search_articles` reads the newest articles (1000 by default, 5000
-at most) and keeps those holding every word, case and accents ignored. Reading
-an article does not mark it read. Its text is shown as untrusted text: feeds
+at most) and keeps those holding every word, case and accents ignored, unless
+the account is indexed (below). Reading an article does not mark it read. Its text is shown as untrusted text: feeds
 are written by others. FreshRSS follows the network rule of the mail and
 calendar servers (no private address in multi-user mode unless
 `MAIL_ALLOW_PRIVATE_TARGETS=1`).
+
+**Article indexing.** With **Index the articles** on, the gateway keeps its own
+index of every article FreshRSS keeps (title, feed, author, labels, link,
+date, read and starred, and the text, 100,000 characters at most), and
+`search_articles` answers from it, best first, whatever the age of the
+article. It lives in a SQLite FTS5 database on disk, `feed_index.db` next to
+the store, encrypted page by page by SQLCipher under a key derived from the
+store's key, like the other indexes. The first round reads every article; then,
+every `MAIL_INDEX_INTERVAL` (15 minutes by default) and right after the agent
+marks articles, a round reads the articles FreshRSS added or changed since the
+last one (`ot`), drops those FreshRSS purged (the ids of
+`stream/items/ids` compared with those of the index) and reads the states again
+(the ids of the unread and starred articles). An article read again unchanged
+keeps its vector. **Natural-language search** adds the vectors of the model of
+the mail (computed on the server, newest articles first), and the search by
+meaning fused with the words. Turning the index off deletes the account's
+articles from the file. The state of the index is on the account's row
+(**Indexed**), in **Administration, Article indexing** and on the tasks page.
 
 ### File shares (SMB and WebDAV)
 
@@ -1441,6 +1459,7 @@ picks the one to act on.
 | `contacts.py`       | Address book accounts, the vCard reader, contact search    |
 | `feeds.py`          | FreshRSS accounts, feeds and articles                      |
 | `freshrss_client.py`| FreshRSS's Google Reader compatible API                    |
+| `feed_index.py`     | The index of the FreshRSS articles (SQLCipher FTS5)        |
 | `events.py`         | iCalendar parsing and building, and time parsing           |
 | `smtp_client.py`    | SMTP submission                                            |
 | `sieve.py`          | ManageSieve client, and what a filter script may do        |

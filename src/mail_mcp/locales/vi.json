@@ -1456,5 +1456,21 @@
  "Connected. Feeds: {count}.": "Đã kết nối. Nguồn tin: {count}.",
  "Remove FreshRSS": "Gỡ FreshRSS",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "Tác nhân không thể đọc các nguồn tin này nữa. Không có gì thay đổi trong FreshRSS.",
- "That FreshRSS account is no longer there.": "Tài khoản FreshRSS đó không còn nữa."
+ "That FreshRSS account is no longer there.": "Tài khoản FreshRSS đó không còn nữa.",
+ "Article indexing": "Lập chỉ mục bài viết",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "Bài viết mới và đã thay đổi được đọc mỗi 15 phút, còn trạng thái được đọc ngay sau khi tác nhân đánh dấu bài viết.",
+ "Index the articles": "Lập chỉ mục bài viết",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "Cổng giữ một bản sao mã hóa của mỗi bài viết mà FreshRSS lưu giữ, để tác nhân tìm trong tất cả cùng lúc. Tắt mục này sẽ xóa bản sao.",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "Tác nhân tìm được bài viết theo nội dung, không chỉ theo từ ngữ. Được tính trên máy chủ này, bài viết mới nhất trước. Không gửi gì ra ngoài.",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "Chưa có tài khoản FreshRSS nào được lập chỉ mục. Hãy bật trong cài đặt của tài khoản FreshRSS.",
+ "The article index cannot run: {problem}.": "Chỉ mục bài viết không chạy được: {problem}.",
+ "No FreshRSS indexed": "Không có FreshRSS nào được lập chỉ mục",
+ "Articles": "Bài viết",
+ "{count} article": {
+  "other": "{count} bài viết"
+ },
+ "{count} article read": {
+  "other": "Đã đọc {count} bài viết"
+ },
+ "Index: {articles}": "Chỉ mục: {articles}"
 }

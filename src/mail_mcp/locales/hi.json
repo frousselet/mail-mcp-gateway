@@ -1534,5 +1534,23 @@
  "Connected. Feeds: {count}.": "जुड़ गया। फ़ीड: {count}।",
  "Remove FreshRSS": "FreshRSS हटाएँ",
  "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "एजेंट अब ये फ़ीड नहीं पढ़ सकता। FreshRSS में कुछ नहीं बदलता।",
- "That FreshRSS account is no longer there.": "वह FreshRSS खाता अब वहाँ नहीं है।"
+ "That FreshRSS account is no longer there.": "वह FreshRSS खाता अब वहाँ नहीं है।",
+ "Article indexing": "लेख इंडेक्सिंग",
+ "New and changed articles are read every 15 minutes, and the states right after the agent marks articles.": "नए और बदले हुए लेख हर 15 मिनट में पढ़े जाते हैं, और स्थितियाँ एजेंट के लेख चिह्नित करते ही।",
+ "Index the articles": "लेख इंडेक्स करें",
+ "The gateway keeps an encrypted copy of every article FreshRSS keeps, so the agent searches all of them at once. Turning this off deletes the copy.": "गेटवे FreshRSS में रखे हर लेख की एन्क्रिप्टेड कॉपी रखता है, ताकि एजेंट सभी को एक साथ खोज सके। इसे बंद करने से कॉपी हट जाती है।",
+ "The agent also finds articles by what they are about, not only by their words. Computed on this server, newest articles first. Nothing is sent elsewhere.": "एजेंट लेखों को सिर्फ़ शब्दों से नहीं, उनके विषय से भी ढूँढता है। इसी सर्वर पर गणना होती है, सबसे नए लेख पहले। कुछ भी बाहर नहीं भेजा जाता।",
+ "No FreshRSS account indexed. Turn it on in the settings of a FreshRSS account.": "कोई FreshRSS खाता इंडेक्स नहीं है। इसे किसी FreshRSS खाते की सेटिंग में चालू करें।",
+ "The article index cannot run: {problem}.": "लेख इंडेक्स नहीं चल सकता: {problem}।",
+ "No FreshRSS indexed": "कोई FreshRSS इंडेक्स नहीं",
+ "Articles": "लेख",
+ "{count} article": {
+  "one": "{count} लेख",
+  "other": "{count} लेख"
+ },
+ "{count} article read": {
+  "one": "{count} लेख पढ़ा गया",
+  "other": "{count} लेख पढ़े गए"
+ },
+ "Index: {articles}": "इंडेक्स: {articles}"
 }

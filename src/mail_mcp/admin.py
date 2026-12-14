@@ -707,6 +707,8 @@ def index_view(
     namer: Any = None,
     shares: list[tuple[Any, str]] | None = None,
     file_index: Any = None,
+    feeds: list[tuple[Any, str]] | None = None,
+    feed_index: Any = None,
 ) -> dict[str, Any]:
     """Where the full-text index stands, overall and for each indexed mailbox,
     and the index of the calendars.
@@ -777,6 +779,7 @@ def index_view(
         ),
         "calendars": calendar_index_view(calendar_index, calendars or [], semantic),
         "file_index": file_index_view(file_index, shares or [], semantic),
+        "feed_index": feed_index_view(feed_index, feeds or [], semantic),
         "naming": naming_view(namer),
         "files": {
             "mailboxes": len(counted),
@@ -884,6 +887,50 @@ def file_index_view(
     }
 
 
+def feed_index_view(
+    index: Any, feeds: list[tuple[Any, str]], semantic: Any = None
+) -> dict[str, Any]:
+    """Where the index of the articles stands, for each indexed FreshRSS account."""
+    if index is None:
+        return {"enabled": False}
+    embedder = getattr(semantic, "embedder", None)
+    # A stopped model leaves vectors to compute that nothing computes: not "reading".
+    computing = semantic is not None and (embedder is None or embedder.available)
+    rows = []
+    for feed, owner in feeds:
+        if not feed.index:
+            continue
+        status = index.status(feed.account_id) if index.available else None
+        by_meaning = semantic is not None and feed.index_semantic
+        rows.append(
+            {
+                "account_id": feed.account_id,
+                "address": feed.address,
+                "owner": owner,
+                "semantic": by_meaning,
+                "vectors": (
+                    index.vector_status(feed.account_id)
+                    if by_meaning and status is not None
+                    else None
+                ),
+                "status": status,
+            }
+        )
+    return {
+        "enabled": True,
+        "available": index.available,
+        "problem": index.problem,
+        "disk_bytes": index.disk_bytes() if index.available else 0,
+        "accounts": rows,
+        "articles": sum(row["status"]["articles"] for row in rows if row["status"]),
+        "waiting": sum(1 for row in rows if row["status"] is None),
+        "failing": sum(1 for row in rows if row["status"] and row["status"]["error"]),
+        "meaning_left": sum(
+            total - done for row in rows if row["vectors"] for done, total in [row["vectors"]]
+        ) if computing else 0,
+    }
+
+
 def index_busy(view: dict[str, Any]) -> bool:
     """True while an index still has something to read, or the themes are
     being named: the admin page then updates its index sections by itself."""
@@ -891,11 +938,13 @@ def index_busy(view: dict[str, Any]) -> bool:
         return False
     calendars = view.get("calendars") or {}
     files = view.get("file_index") or {}
+    articles = view.get("feed_index") or {}
     return bool(
         view["backlog"] or view["waiting"] or view["meaning_left"]
         or (calendars.get("enabled") and (calendars["waiting"] or calendars["meaning_left"]))
         or (files.get("enabled") and (
             files["waiting"] or files["pending"] or files["meaning_left"]))
+        or (articles.get("enabled") and (articles["waiting"] or articles["meaning_left"]))
         or (view.get("naming") or {}).get("running")
     )
 
