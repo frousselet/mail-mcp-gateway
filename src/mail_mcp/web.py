@@ -108,6 +108,8 @@ from mail_mcp.calendars import CalendarAccount, CalendarConfigError
 from mail_mcp.carddav_client import CardDavClient, CardDavError
 from mail_mcp.config import public_url
 from mail_mcp.contacts import ContactsAccount, ContactsConfigError
+from mail_mcp.feeds import FeedAccount, FeedConfigError
+from mail_mcp.freshrss_client import FreshRssClient, FreshRssError
 from mail_mcp.i18n import N_, num, tr, trn
 from mail_mcp.imap_client import ImapClient, ImapError
 from mail_mcp.oauth import SCOPE, _redirect_uris
@@ -497,7 +499,8 @@ def _tree_of(uid: str) -> list[dict[str, Any]]:
             for calendar in calendars
         ] + [("contacts", book.account_id, book.address, None)
              for book in connection.address_books
-        ] + [("share", share.account_id, share.label, None) for share in connection.shares]
+        ] + [("share", share.account_id, share.label, None) for share in connection.shares
+        ] + [("feed", feed.account_id, feed.label, None) for feed in connection.feeds]
         tree.append({"connection_id": connection.connection_id, "label": connection.label,
                      "items": items})
     return tree
@@ -583,6 +586,16 @@ def _connection_view(
             }
             for share in connection.shares
         ],
+        "feeds": [
+            {
+                "account_id": feed.account_id,
+                "address": feed.address,
+                "label": feed.label,
+                "url": feed.url,
+                "read_only": feed.read_only,
+            }
+            for feed in connection.feeds
+        ],
         # The servers shares may come from; none: shares are not offered.
         "smb_hosts": netguard.smb_hosts(),
     }
@@ -599,6 +612,9 @@ NOTICES = {
     "share_added": N_("Share added. The agent can use it right away."),
     "share_updated": N_("Share settings saved."),
     "share_removed": N_("Share removed from that connector."),
+    "feed_added": N_("FreshRSS added."),
+    "feed_updated": N_("FreshRSS saved."),
+    "feed_removed": N_("FreshRSS removed."),
     "connector_deleted": N_("Connector deleted. Any agent using it has lost access."),
     "connector_renamed": N_("Connector renamed. The agent keeps its access."),
     "default_changed": N_("Default account changed."),
@@ -1868,6 +1884,9 @@ async def _object_calls(request: Request, kind: str) -> Response:
     elif kind == "share":
         connection, held = _owned_share(uid, connection_id, params.get("share_id", ""))
         gone = tr("That share is no longer there.")
+    elif kind == "feed":
+        connection, held = _owned_feed(uid, connection_id, params.get("feed_id", ""))
+        gone = tr("That FreshRSS account is no longer there.")
     else:
         connection, held = _owned_contacts(uid, connection_id, params.get("contacts_id", ""))
         gone = tr("That address book is no longer there.")
@@ -3572,6 +3591,243 @@ async def test_share(request: Request) -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
+# News feeds (FreshRSS)
+# ---------------------------------------------------------------------------
+
+
+def _feed_from_form(form: Any) -> FeedAccount:
+    """Build a FeedAccount from the FreshRSS form (without validating)."""
+
+    def field(name: str) -> str:
+        return str(form.get(name, "") or "").strip()
+
+    read_only = form.get("read_only")
+    return FeedAccount(
+        url=field("url"),
+        username=field("username"),
+        secret=str(form.get("secret", "") or ""),
+        read_only=read_only not in (None, "", False, "0", "off"),
+    )
+
+
+async def _probe_feed(account: FeedAccount) -> dict[str, Any]:
+    """Sign in to FreshRSS with these settings and count its feeds; never raises."""
+    client = FreshRssClient(account)
+    try:
+        report = await client.check()
+    except FreshRssError as e:
+        # The answer of the server goes to the log, never the browser.
+        logger.info("FreshRSS probe for %s failed: %s %s", account.address, e.message, e.detail)
+        message = e.message
+        if e.detail and e.status in (401, 403):
+            message += " " + e.detail
+        return {"ok": False, "message": message}
+    finally:
+        await client.close()
+    return {"ok": True, "message": tr("Connected. Feeds: {count}.", count=num(report["feeds"]))}
+
+
+def _owned_feed(uid: str, connection_id: str, feed_id: str):
+    """``(connection, FreshRSS account)`` when both exist and belong to this user."""
+    store = _store()
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return None, None
+    feed = next((f for f in connection.feeds if f.account_id == feed_id), None)
+    return connection, feed
+
+
+def _feed_values(feed: FeedAccount) -> dict[str, Any]:
+    """A stored FreshRSS account as the form shows it (never its password)."""
+    return {"url": feed.url, "username": feed.username, "read_only": feed.read_only,
+            "label": feed.label}
+
+
+def _keep_feed_settings(feed: FeedAccount, current: FeedAccount) -> None:
+    """What the form does not show stays as stored; an empty password too."""
+    if not feed.secret:
+        feed.secret = current.secret
+    feed.verify_ssl = current.verify_ssl
+    feed.timeout = current.timeout
+    if current.label != current.address:
+        feed.label = current.label
+
+
+async def _checked_feed(feed: FeedAccount) -> str:
+    """Why these settings cannot be saved, or "" once FreshRSS answered."""
+    try:
+        feed.validate()
+    except FeedConfigError as e:
+        return str(e)
+    probe = await _probe_feed(feed)
+    return "" if probe["ok"] else probe["message"]
+
+
+@mcp.custom_route("/connections/{connection_id}/feeds", methods=["GET"])
+async def feed_form(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    connection = store.get_connection(request.path_params["connection_id"]) if store else None
+    if connection is None or connection.owner_id != uid:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    return HTMLResponse(ui.feed_form_page(view))
+
+
+@mcp.custom_route("/connections/{connection_id}/feeds", methods=["POST"])
+async def feed_add(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    connection_id = request.path_params["connection_id"]
+    connection = store.get_connection(connection_id) if store else None
+    if connection is None or connection.owner_id != uid:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
+    typed.setdefault("read_only", "")
+    feed = _feed_from_form(form)
+    problem = await _checked_feed(feed)
+    if problem:
+        return HTMLResponse(ui.feed_form_page(view, error=problem, values=typed), status_code=400)
+    if await store.add_feed(connection_id, feed, owner_id=uid) is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    logger.info("User %s attached FreshRSS %s to %s", uid, feed.address, connection_id)
+    return _redirect(_connector_path(connection_id), "feed_added")
+
+
+@mcp.custom_route("/feeds/edit", methods=["GET"])
+async def feed_edit(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection, feed = _owned_feed(
+        uid, request.query_params.get("connection_id", ""), request.query_params.get("feed_id", "")
+    )
+    if connection is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    if feed is None:
+        return await _dashboard(request, error=tr("That FreshRSS account is no longer there."))
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    return HTMLResponse(
+        ui.feed_form_page(view, values=_feed_values(feed), editing=feed.account_id)
+    )
+
+
+@mcp.custom_route("/feeds/update", methods=["POST"])
+async def feed_update(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    connection, current = _owned_feed(
+        uid, str(form.get("connection_id", "")), str(form.get("feed_id", ""))
+    )
+    if connection is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    if current is None:
+        return await _dashboard(request, error=tr("That FreshRSS account is no longer there."))
+    view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
+    typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
+    typed.setdefault("read_only", "")
+    typed["label"] = current.label
+    feed = _feed_from_form(form)
+    feed.account_id = current.account_id
+    _keep_feed_settings(feed, current)
+    problem = await _checked_feed(feed)
+    if problem:
+        return HTMLResponse(
+            ui.feed_form_page(view, error=problem, values=typed, editing=current.account_id),
+            status_code=400,
+        )
+    saved = await _store().update_feed(connection.connection_id, feed, owner_id=uid)
+    if saved is None:
+        return await _dashboard(request, error=tr("That FreshRSS account is no longer there."))
+    logger.info("User %s updated FreshRSS %s", uid, feed.address)
+    HEALTH.forget(feed.account_id)
+    return _redirect(_connector_path(connection.connection_id), "feed_updated")
+
+
+@mcp.custom_route("/feeds/remove", methods=["GET"])
+async def feed_remove_confirm(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    connection_id = request.query_params.get("connection_id", "")
+    feed_id = request.query_params.get("feed_id", "")
+    connection, feed = _owned_feed(uid, connection_id, feed_id)
+    if connection is None:
+        return await _dashboard(request, error=tr("That connector no longer exists."))
+    if feed is None:
+        return await _dashboard(request, error=tr("That FreshRSS account is no longer there."))
+    return HTMLResponse(
+        ui.confirm_page(
+            title=tr("Remove FreshRSS"),
+            question=tr("Remove {address} from {name}?", address=feed.label,
+                        name=repr(connection.label)),
+            detail=tr("The agent can no longer read these feeds. Nothing changes in FreshRSS."),
+            action="/feeds/delete",
+            fields={"connection_id": connection_id, "feed_id": feed_id},
+            confirm_label=tr("Remove FreshRSS"),
+            email=request.session.get("email", ""),
+        )
+    )
+
+
+@mcp.custom_route("/feeds/delete", methods=["POST"])
+async def feed_delete(request: Request) -> Response:
+    uid = _uid(request)
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+    store = _store()
+    form = await _form(request)
+    if form is None:
+        return _expired()
+    if str(form.get("confirm", "")) != "yes":
+        return await _dashboard(request, error=tr("That removal was not confirmed."))
+    connection_id = str(form.get("connection_id", ""))
+    feed_id = str(form.get("feed_id", ""))
+    if store and connection_id and feed_id:
+        await store.remove_feed(connection_id, feed_id, owner_id=uid)
+        HEALTH.forget(feed_id)
+    return _redirect(_connector_path(connection_id), "feed_removed")
+
+
+@mcp.custom_route("/feeds/calls", methods=["GET"])
+async def feed_calls(request: Request) -> Response:
+    return await _object_calls(request, "feed")
+
+
+@mcp.custom_route("/test-feed", methods=["POST"])
+async def test_feed(request: Request) -> JSONResponse:
+    uid = _uid(request)
+    if not uid:
+        return JSONResponse({"error": tr("sign in first")}, status_code=401)
+    if not _probe_allowed(uid):
+        return _slow_down()
+    payload = await request.json()
+    feed = _feed_from_form(payload)
+    _connection, current = _owned_feed(
+        uid, str(payload.get("connection_id", "")), str(payload.get("feed_id", ""))
+    )
+    if current is not None:
+        _keep_feed_settings(feed, current)
+    try:
+        feed.validate()
+    except FeedConfigError as e:
+        return JSONResponse({"ok": False, "message": str(e)})
+    return JSONResponse(await _probe_feed(feed))
+
+
+# ---------------------------------------------------------------------------
 # Activity log
 # ---------------------------------------------------------------------------
 
@@ -3994,6 +4250,9 @@ def _services(connections) -> list[health.Service]:
             url = book.entry_point()
             found.append(service(connection, book, "carddav", health.url_host(url),
                                  _dav_probe(CardDavClient, book), url, book.username))
+        for feed in connection.feeds:
+            found.append(service(connection, feed, "freshrss", feed.host,
+                                 _dav_probe(FreshRssClient, feed), feed.url, feed.username))
         for share in connection.shares:
             found.append(service(connection, share, "smb", f"{share.host}:{share.port}",
                                  _dav_probe(SmbClient, share), share.share, share.folder,
@@ -4024,6 +4283,7 @@ def _health_view(uid: str) -> dict[str, Any]:
         "caldav": "/calendars/edit?connection_id={c}&calendar_id={a}",
         "carddav": "/contacts/edit?connection_id={c}&contacts_id={a}",
         "smb": "/shares/edit?connection_id={c}&share_id={a}",
+        "freshrss": "/feeds/edit?connection_id={c}&feed_id={a}",
     }
     rows = []
     for service, state in HEALTH.report(services):
@@ -4195,7 +4455,7 @@ def _jobs_view(uid: str, chosen: str = "") -> dict[str, Any]:
     accounts: dict[str, tuple[str, str, str]] = {}
     for connection in connections:
         for account in [*connection.accounts, *connection.calendars, *connection.address_books,
-                        *connection.shares]:
+                        *connection.shares, *connection.feeds]:
             accounts[account.account_id] = (
                 connection.owner_id, connection.connection_id, account.address
             )

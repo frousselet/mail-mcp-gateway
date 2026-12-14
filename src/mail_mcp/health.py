@@ -38,6 +38,7 @@ KINDS = {
     "caldav": ("Calendar", "calendar"),
     "carddav": ("Contacts", "book-user"),
     "smb": ("Share", "hard-drive"),
+    "freshrss": ("FreshRSS", "rss"),
 }
 
 

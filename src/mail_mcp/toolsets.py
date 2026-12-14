@@ -21,6 +21,7 @@ FILTERS = "filters"  # Sieve on the mail server, for the mailboxes with the opti
 CALENDARS = "calendars"  # events and tasks
 CONTACTS = "contacts"
 SHARES = "shares"  # file shares (SMB)
+FEEDS = "feeds"  # news feeds (FreshRSS)
 
 TOOLS: dict[str, str] = {
     "list_accounts": ACCOUNTS,
@@ -90,6 +91,13 @@ TOOLS: dict[str, str] = {
     "make_folder": SHARES,
     "move_file": SHARES,
     "delete_file": SHARES,
+    # News feeds
+    "list_feeds": FEEDS,
+    "list_articles": FEEDS,
+    "search_articles": FEEDS,
+    "get_article": FEEDS,
+    "mark_articles": FEEDS,
+    "mark_all_read": FEEDS,
 }
 
 # A prompt is shown when the connector holds one of its kinds.
@@ -112,12 +120,13 @@ MISSING: dict[str, str] = {
     CALENDARS: "calendar account",
     CONTACTS: "address book",
     SHARES: "file share",
+    FEEDS: "FreshRSS account",
 }
 
 
 def kinds(
     mailboxes: Iterable[Any], calendars: Iterable[Any], address_books: Iterable[Any],
-    shares: Iterable[Any] = (),
+    shares: Iterable[Any] = (), feeds: Iterable[Any] = (),
 ) -> frozenset[str]:
     """The kinds of a connector, from its accounts (objects or stored records)."""
     boxes = list(mailboxes)
@@ -132,6 +141,8 @@ def kinds(
         held.add(CONTACTS)
     if any(True for _ in shares):
         held.add(SHARES)
+    if any(True for _ in feeds):
+        held.add(FEEDS)
     return frozenset(held)
 
 
@@ -142,6 +153,7 @@ def record_kinds(record: dict[str, Any]) -> frozenset[str]:
         record.get("calendars", {}).values(),
         record.get("contacts", {}).values(),
         record.get("shares", {}).values(),
+        record.get("feeds", {}).values(),
     )
 
 

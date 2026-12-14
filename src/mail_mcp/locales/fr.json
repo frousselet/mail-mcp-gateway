@@ -1522,5 +1522,17 @@
  "Types": "Types",
  "Largest files": "Plus gros fichiers",
  "Exclusions": "Exclusions",
- "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Un motif par ligne, avec * et ?. Sans / : un nom de fichier ou de dossier, où qu'il soit dans le partage. Avec / : un chemin depuis le dossier du partage. Un dossier qui contient un fichier nommé {marker} est exclu aussi. Jamais indexé, jamais montré à l'agent."
+ "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Un motif par ligne, avec * et ?. Sans / : un nom de fichier ou de dossier, où qu'il soit dans le partage. Avec / : un chemin depuis le dossier du partage. Un dossier qui contient un fichier nommé {marker} est exclu aussi. Jamais indexé, jamais montré à l'agent.",
+ "Enter the address of FreshRSS, starting with https://.": "Saisissez l'adresse de FreshRSS, commençant par https://.",
+ "Add FreshRSS": "Ajouter FreshRSS",
+ "The agent reads the articles and never marks them.": "L'agent lit les articles et ne les marque jamais.",
+ "Can mark articles": "Peut marquer les articles",
+ "API password": "Mot de passe d'API",
+ "FreshRSS added.": "FreshRSS ajouté.",
+ "FreshRSS saved.": "FreshRSS enregistré.",
+ "FreshRSS removed.": "FreshRSS retiré.",
+ "Connected. Feeds: {count}.": "Connecté. Flux : {count}.",
+ "Remove FreshRSS": "Retirer FreshRSS",
+ "The agent can no longer read these feeds. Nothing changes in FreshRSS.": "L'agent ne peut plus lire ces flux. Rien ne change dans FreshRSS.",
+ "That FreshRSS account is no longer there.": "Ce compte FreshRSS n'existe plus."
 }
