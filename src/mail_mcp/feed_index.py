@@ -223,6 +223,24 @@ class ArticleIndex:
     def close(self) -> None:
         cipherdb.close(self.db)
 
+    async def reading(self, read: Any, /, *args: Any) -> Any:
+        """``read(db, *args)`` in a worker thread, on a second connection that
+        only reads (the write-ahead log lets it read beside the indexer), so a
+        long read leaves the event loop free. ``read`` must only read. Without
+        a file (the tests), it runs here, on the database itself."""
+        if not self.available or self.path is None or not self._keys:
+            return read(self.db, *args)
+        path, key = self.path, self._keys[0]
+
+        def run() -> Any:
+            db = cipherdb.reader(path, key)
+            try:
+                return read(db, *args)
+            finally:
+                db.close()
+
+        return await asyncio.to_thread(run)
+
     def disk_bytes(self) -> int:
         if self.path is None or not self._keys:
             return 0

@@ -970,10 +970,20 @@ agents been doing? It has three views, as tabs at the top.
   in the last 30 days; the articles day by day over a year and by month (Age);
   the busiest feeds of the last 30 days, the feeds with the most unread, the
   articles by category, the feeds that brought nothing in 30 days (Inactive
-  feeds), and the FreshRSS tools the agents called. FreshRSS's API gives the
+  feeds), the Read rate of each feed (its articles of the last 30 days already
+  read, the least read first), its Trend (articles by week over 13 weeks, and
+  the last 4 weeks against the 4 before), the Unread age (less than a day, a
+  week, a month, older), the articles the agents read with `get_article`, by
+  feed (Read by the agent, as far back as the activity log keeps calls), and
+  the FreshRSS tools the agents called. FreshRSS's API gives the
   feeds, their unread counts and the ids of the articles of each feed
   (`stream/items/ids`): an id is the moment FreshRSS added the article, so no
-  article is read. The figures are kept for an hour, sealed in
+  article is read. Where the account is indexed (Article indexing), the index
+  adds Publication times (weekday by hour, the last 12 months), Authors,
+  Themes (the words of the titles) and Excerpts (the share of each feed's
+  articles whose feed text is cut, judged as for Full articles), over the last
+  90 days, read in a worker thread on a second connection to the index. The
+  figures are kept for an hour, sealed in
   `feed_stats.enc` next to the store, and the count is on the Tasks page
   (Article count).
 

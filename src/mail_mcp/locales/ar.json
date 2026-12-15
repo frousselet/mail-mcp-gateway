@@ -1899,5 +1899,19 @@
  "Article count": "إحصاء المقالات",
  "Favorites": "المفضلة",
  "Full articles": "المقالات كاملة",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "عندما يقدّم الموجز مقتطفًا فقط، تقرأ البوابة صفحة المقال."
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "عندما يقدّم الموجز مقتطفًا فقط، تقرأ البوابة صفحة المقال.",
+ "Read rate": "معدل القراءة",
+ "Trend": "الاتجاه",
+ "Unread age": "عمر غير المقروءة",
+ "Less than a day": "أقل من يوم",
+ "Less than a week": "أقل من أسبوع",
+ "Less than a month": "أقل من شهر",
+ "Older": "أقدم",
+ "Last 13 weeks": "آخر 13 أسبوعًا",
+ "Publication times": "أوقات النشر",
+ "Last 12 months, hours in {zone}": "آخر 12 شهرًا، الساعات بتوقيت {zone}",
+ "Authors": "المؤلفون",
+ "Excerpts": "المقتطفات",
+ "Read by the agent": "قرأها الوكيل",
+ "No excerpt": "لا مقتطفات"
 }

@@ -1489,5 +1489,19 @@
  "Article count": "기사 집계",
  "Favorites": "즐겨찾기",
  "Full articles": "기사 전문",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "피드가 발췌문만 제공하면 게이트웨이가 기사 페이지를 읽습니다."
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "피드가 발췌문만 제공하면 게이트웨이가 기사 페이지를 읽습니다.",
+ "Read rate": "읽은 비율",
+ "Trend": "추세",
+ "Unread age": "읽지 않은 기사의 경과 기간",
+ "Less than a day": "1일 미만",
+ "Less than a week": "1주 미만",
+ "Less than a month": "1개월 미만",
+ "Older": "그 이전",
+ "Last 13 weeks": "최근 13주",
+ "Publication times": "게시 시각",
+ "Last 12 months, hours in {zone}": "최근 12개월, {zone} 기준 시각",
+ "Authors": "작성자",
+ "Excerpts": "발췌",
+ "Read by the agent": "에이전트가 읽은 기사",
+ "No excerpt": "발췌 없음"
 }

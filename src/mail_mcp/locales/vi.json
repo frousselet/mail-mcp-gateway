@@ -1489,5 +1489,19 @@
  "Article count": "Đếm bài viết",
  "Favorites": "Yêu thích",
  "Full articles": "Bài viết đầy đủ",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "Khi nguồn tin chỉ có đoạn trích, cổng sẽ đọc trang của bài viết."
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Khi nguồn tin chỉ có đoạn trích, cổng sẽ đọc trang của bài viết.",
+ "Read rate": "Tỷ lệ đọc",
+ "Trend": "Xu hướng",
+ "Unread age": "Thời gian chưa đọc",
+ "Less than a day": "Dưới một ngày",
+ "Less than a week": "Dưới một tuần",
+ "Less than a month": "Dưới một tháng",
+ "Older": "Cũ hơn",
+ "Last 13 weeks": "13 tuần qua",
+ "Publication times": "Giờ đăng",
+ "Last 12 months, hours in {zone}": "12 tháng qua, giờ theo {zone}",
+ "Authors": "Tác giả",
+ "Excerpts": "Đoạn trích",
+ "Read by the agent": "Tác nhân đã đọc",
+ "No excerpt": "Không có đoạn trích"
 }

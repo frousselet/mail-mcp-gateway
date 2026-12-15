@@ -5963,6 +5963,7 @@ async def get_article(
         if not found:
             raise ToolError(f"No article has the id {id!r}. It may have been purged.")
         article, source, error = found[0], "", ""
+        activity.note_feed(article.feed_title or article.feed_id)
         if feed_account.full_text:
             outcome = await ARTICLE_PAGES.complete(article, account_id=feed_account.account_id)
             article, error = outcome.article, outcome.error

@@ -1739,5 +1739,19 @@
  "Article count": "Niveradur ar pennadoù",
  "Favorites": "Sinedoù",
  "Full articles": "Pennadoù klok",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "Pa ne ro ul lanv nemet un tennad, e lenn an treuzell pajenn ar pennad."
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Pa ne ro ul lanv nemet un tennad, e lenn an treuzell pajenn ar pennad.",
+ "Read rate": "Feur lenn",
+ "Trend": "Tuadur",
+ "Unread age": "Oad an anlennet",
+ "Less than a day": "Nebeutoc'h eget un devezh",
+ "Less than a week": "Nebeutoc'h eget ur sizhun",
+ "Less than a month": "Nebeutoc'h eget ur miz",
+ "Older": "Koshoc'h",
+ "Last 13 weeks": "An 13 sizhun diwezhañ",
+ "Publication times": "Eurioù embann",
+ "Last 12 months, hours in {zone}": "An 12 miz diwezhañ, eurioù e {zone}",
+ "Authors": "Aozerien",
+ "Excerpts": "Tennadoù",
+ "Read by the agent": "Lennet gant an ajant",
+ "No excerpt": "Tennad ebet"
 }

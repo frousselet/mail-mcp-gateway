@@ -1907,6 +1907,8 @@ def _articles_view(
     figures: dict[str, Any], overview: Any, *, now: float, tabs: str = ""
 ) -> str:
     """Every FreshRSS account of the user, added up."""
+    import time as _time
+
     stats = figures["news"]
     failed = figures["feeds_failed"]
     head = _view_head(tr("Articles"), "rss", "", tabs)
@@ -1923,7 +1925,9 @@ def _articles_view(
     return (
         f'{head}<dl class="figures" aria-label="{tr("Key figures")}">'
         f"{feed_figures(stats, now=now)}</dl>{warning}"
-        + feed_panels(stats, now=now, tools=overview.tools if overview is not None else [])
+        + feed_panels(stats, now=now, tools=overview.tools if overview is not None else [],
+                      feeds_read=overview.feeds_read if overview is not None else [],
+                      zone=_time.strftime("%Z") or tr("the server's time zone"))
     )
 
 
@@ -1960,14 +1964,56 @@ def _quiet_rows(feeds: list[Any], *, several: bool) -> str:
     return f'<ul class="rows file-rows">{"".join(rows)}</ul>'
 
 
-def feed_panels(stats: Any, *, now: float, tools: list[tuple[str, int]]) -> str:
+def _change(share: float) -> str:
+    """+35 %, \u221220 %: a change, with its sign (a minus sign, not a hyphen)."""
+    return ("+" if share > 0 else "\u2212" if share < 0 else "") + pct(abs(share))
+
+
+def _trend_rows(feeds: list[Any], *, several: bool) -> str:
+    """Each feed's articles by week, and the last 4 weeks against the 4 before."""
+    rows = []
+    for feed in feeds:
+        where = " / ".join(part for part in (feed.account if several else "", feed.category)
+                           if part)
+        change = feed.change
+        spark = charts.sparkline(
+            feed.weeks, label=f"{feed.title}: "
+            + trn("{count} article", "{count} articles", sum(feed.weeks)),
+        )
+        said = (f'<span class="row-note tone-ink">{esc(_change(change))}</span>'
+                if change is not None else "")
+        rows.append(
+            f'<li><div class="row-main"><span class="row-title">{esc(feed.title)}</span>'
+            f'<span class="row-sub">{esc(where)}</span></div>'
+            f'<div class="row-end">{spark}{said}</div></li>'
+        )
+    return f'<ul class="rows file-rows trend-rows">{"".join(rows)}</ul>'
+
+
+def _share_ranking(rows: list[tuple[str, float, int]], *, title: str, sub: str,
+                   empty: str, icon: str = "rss") -> str:
+    """A ranking of shares: ``(name, share of 1, articles it is of)``."""
+    return _ranked(
+        [(name, round(share * 100)) for name, share, _ in rows], title=title, sub=sub,
+        unit="%", empty=empty, shown=[pct(share) for _, share, _ in rows],
+        notes=[trn("{count} article", "{count} articles", count) for _, _, count in rows],
+        icons={name: icon for name, _, _ in rows}, top=100,
+    )
+
+
+def feed_panels(
+    stats: Any, *, now: float, tools: list[tuple[str, int]],
+    feeds_read: list[tuple[str, int]] | None = None, zone: str = "",
+) -> str:
     """What one FreshRSS account or several hold: articles by day and by
-    month, the busiest feeds, the unread ones, the categories, the feeds
-    gone quiet, and what the agents asked of them."""
+    month, the busiest feeds, the unread ones, the read rate and trend of
+    each feed, how long the unread ones have waited, the categories, the
+    feeds gone quiet; from the index, publication times, authors, title
+    words and excerpts; the articles the agents read and their tools."""
     import datetime as _dt
     from collections import Counter
 
-    from mail_mcp import mailstats, toolsets
+    from mail_mcp import feedstats, mailstats, toolsets
 
     today = _dt.date.fromtimestamp(now)
     heat = charts.year_heatmap(dict(stats.days), today, title=tr("Activity"), unit="articles")
@@ -2011,11 +2057,62 @@ def feed_panels(stats: Any, *, now: float, tools: list[tuple[str, int]]) -> str:
         feed_tools, title=tr("Tools"), unit="calls", empty="",
         icons={tool: _tool_icon(tool) for tool, _ in feed_tools},
     ) if feed_tools else ""
+    read = sorted((feed for feed in stats.feeds if feed.recent >= 3),
+                  key=lambda feed: (feed.read_rate, -feed.recent, feed.title.casefold()))[:8]
+    rates = _share_ranking(
+        [(names[id(feed)], feed.read_rate, feed.recent) for feed in read],
+        title=tr("Read rate"), sub=tr("Last 30 days"), empty=tr("No article"),
+    )
+    ages = [(tr(label), stats.unread_ages.get(key, 0)) for key, label in (
+        ("day", N_("Less than a day")), ("week", N_("Less than a week")),
+        ("month", N_("Less than a month")), ("older", N_("Older")),
+    )]
+    waited = _ranked(ages if any(count for _, count in ages) else [], title=tr("Unread age"),
+                     unit="articles", empty=tr("No unread article"))
+    moving = sorted((feed for feed in stats.feeds if sum(feed.weeks)),
+                    key=lambda feed: (-sum(feed.weeks), feed.title.casefold()))[:8]
+    trend = (
+        f'<figure class="chart">{charts._caption(tr("Trend"), tr("Last 13 weeks"))}'
+        f"{_trend_rows(moving, several=several)}</figure>"
+        if moving else ""
+    )
+    index = stats.index
+    hours = authors = excerpts = words = ""
+    if index is not None:
+        hours = charts.week_heatmap(
+            index.hours, title=tr("Publication times"), unit="articles", zone=zone,
+            sub=tr("Last 12 months, hours in {zone}", zone=zone),
+        )
+        people = mailstats.top(index.authors, 8)
+        authors = _ranked(people, title=tr("Authors"), sub=tr("Last 90 days"),
+                          unit="articles", empty=tr("No article"), faces=True)
+        judged = [feed for feed in stats.feeds if feed.checked >= feedstats.EXCERPT_MIN]
+        cut = sorted((feed for feed in judged if feed.cut),
+                     key=lambda feed: (-feed.cut / feed.checked, feed.title.casefold()))[:8]
+        excerpts = _share_ranking(
+            [(names[id(feed)], feed.cut / feed.checked, feed.checked) for feed in cut],
+            title=tr("Excerpts"), sub=tr("Last 90 days"),
+            empty=tr("No excerpt") if judged else "",
+        )
+        common = [(key, count) for key, count in index.words.most_common(40) if count > 1]
+        words = charts.theme_cloud(
+            [index.spelled.get(key, key) for key, _ in common], [count for _, count in common],
+            title=tr("Themes"), sub=tr("Last 90 days"), total=index.articles, unit="articles",
+        )
+    agent = _ranked(
+        list((feeds_read or [])[:8]), title=tr("Read by the agent"), unit="articles", empty="",
+        icons={name: "rss" for name, _ in (feeds_read or [])[:8]},
+    )
     return _panels(
         _panel(heat, wide=True), _panel(age, wide=True),
         _panel(by_feed), _panel(unread),
+        _panel(rates), _panel(waited),
+        _panel(trend, wide=True),
         _panel(categories), _panel(silent),
-        _panel(calls, wide=True),
+        _panel(hours, wide=True),
+        _panel(authors), _panel(excerpts),
+        _panel(words, wide=True),
+        _panel(agent), _panel(calls),
     )
 
 
@@ -4878,17 +4975,17 @@ def _empty_chart(title: str, message: str, sub: str = "") -> str:
 def _ranked(
     items: list[tuple[str, int]], *, title: str, unit: str, empty: str, sub: str = "",
     notes: list[str] | None = None, faces: bool = False, icons: dict[str, str] | None = None,
-    shown: list[str] | None = None,
+    shown: list[str] | None = None, top: int | None = None,
 ) -> str:
     """A ranking; ``faces`` puts each name's initials before it, ``icons`` an
-    icon by name."""
+    icon by name; ``top``, the value of a full bar."""
     marks = None
     if faces:
         marks = [_avatar(name, "sm") for name, _ in items]
     elif icons is not None:
         marks = [_ico(icons.get(name, "file"), "", "sm") for name, _ in items]
     chart = charts.tool_usage_chart(items, title=title, unit=unit, sub=sub, notes=notes,
-                                    marks=marks, shown=shown)
+                                    marks=marks, shown=shown, top=top)
     if chart:
         return chart
     return _empty_chart(title, empty, sub) if empty else ""
