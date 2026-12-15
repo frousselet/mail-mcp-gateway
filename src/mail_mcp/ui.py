@@ -1186,6 +1186,7 @@ def _tool_icon(tool: str) -> str:
     t = tool or ""
     checks = (
         (("find_free_time",), "calendar-clock"),
+        (("feed", "article", "mark_all_read"), "rss"),
         (("save_attachment",), "paperclip"),
         (("delete_file",), "trash-2"),
         (("put_file", "get_file", "list_files", "find_files", "move_file", "make_folder"),
@@ -1320,7 +1321,8 @@ def home_page(
     troubled = [item for item in healths if item[2] in ("attn", "bad")]
 
     tabs = ""
-    if figures and (figures["mailboxes"] or figures["calendars"] or figures.get("shares")):
+    if figures and (figures["mailboxes"] or figures["calendars"] or figures.get("shares")
+                    or figures.get("feed_accounts")):
         def tab(key: str, label: str, href: str, name: str) -> str:
             mark = ' aria-current="page"' if key == view else ""
             return f'<a href="{href}"{mark}>{icon(name)}{esc(label)}</a>'
@@ -1332,11 +1334,14 @@ def home_page(
             + (tab("calendars", tr("Calendars"), "/?view=calendars", "calendar")
                if figures["calendars"] else "")
             + (tab("files", tr("Files"), "/?view=files", "folder") if figures.get("shares") else "")
+            + (tab("articles", tr("Articles"), "/?view=articles", "rss")
+               if figures.get("feed_accounts") else "")
             + "</nav>"
         )
     poll = (
         '<p class="status status-busy" role="status" data-poll="/stats/pending">'
         + (tr("Reading your shares.") if view == "files"
+           else tr("Reading FreshRSS.") if view == "articles"
            else tr("Reading your mailboxes and calendars."))
         + "</p>"
         if figures and figures["pending"]
@@ -1351,6 +1356,9 @@ def home_page(
     if figures and view == "files" and figures.get("shares"):
         body = f"{poll}{_files_view(figures, overview, now=now, tabs=tabs)}"
         return page(body, title=tr("Files"), wide=True, email=email, current="home")
+    if figures and view == "articles" and figures.get("feed_accounts"):
+        body = f"{poll}{_articles_view(figures, overview, now=now, tabs=tabs)}"
+        return page(body, title=tr("Articles"), wide=True, email=email, current="home")
 
     # --- what does not work, and only that: a server that does not answer,
     # a connector left half made, sign-up open to anyone. When all is well
@@ -1892,6 +1900,122 @@ def _files_view(figures: dict[str, Any], overview: Any, *, now: float, tabs: str
         f'{head}<dl class="figures" aria-label="{tr("Key figures")}">'
         f"{share_figures(stats, now=now)}</dl>{warning}"
         + share_panels(stats, now=now, tools=overview.tools if overview is not None else [])
+    )
+
+
+def _articles_view(
+    figures: dict[str, Any], overview: Any, *, now: float, tabs: str = ""
+) -> str:
+    """Every FreshRSS account of the user, added up."""
+    stats = figures["news"]
+    failed = figures["feeds_failed"]
+    head = _view_head(tr("Articles"), "rss", "", tabs)
+    if stats is None:
+        state = (
+            tr("Reading FreshRSS.") if figures["feeds_reading"] or not failed
+            else tr("Could not be read: {names}.", names=", ".join(failed))
+        )
+        return head + _empty("rss", state)
+    warning = (
+        _notice(tr("Could not be read: {names}.", names=", ".join(failed)), "warn")
+        if failed else ""
+    )
+    return (
+        f'{head}<dl class="figures" aria-label="{tr("Key figures")}">'
+        f"{feed_figures(stats, now=now)}</dl>{warning}"
+        + feed_panels(stats, now=now, tools=overview.tools if overview is not None else [])
+    )
+
+
+def feed_figures(stats: Any, *, now: float) -> str:
+    """The key figures of one FreshRSS account or of several."""
+    categories = len([name for name in stats.categories if name])
+    return "".join([
+        _kpi(tr("Feeds"), _number(stats.feed_count),
+             trn("{count} category", "{count} categories", categories), name="rss"),
+        _kpi(tr("Articles"), _number(stats.articles),
+             trn("{count} unread", "{count} unread", stats.unread), name="newspaper"),
+        _kpi(tr("Favorites"), _number(stats.starred)),
+        _kpi(tr("Received"), _number(stats.added_since(now - 29 * 86400)),
+             tr("Last 30 days"), name="history"),
+    ])
+
+
+def _quiet_rows(feeds: list[Any], *, several: bool) -> str:
+    """Feeds that brought nothing lately: the name, its category, its last article."""
+    rows = []
+    for feed in feeds:
+        where = " / ".join(part for part in (feed.account if several else "", feed.category)
+                           if part)
+        end = (
+            f'<span data-ts="{esc(feed.latest)}" data-ts-part="relday-time">'
+            f"{esc(_utc(feed.latest))}</span>"
+            if feed.latest else esc(tr("None"))
+        )
+        rows.append(
+            f'<li><div class="row-main"><span class="row-title">{esc(feed.title)}</span>'
+            f'<span class="row-sub">{esc(where)}</span></div>'
+            f'<div class="row-end">{end}</div></li>'
+        )
+    return f'<ul class="rows file-rows">{"".join(rows)}</ul>'
+
+
+def feed_panels(stats: Any, *, now: float, tools: list[tuple[str, int]]) -> str:
+    """What one FreshRSS account or several hold: articles by day and by
+    month, the busiest feeds, the unread ones, the categories, the feeds
+    gone quiet, and what the agents asked of them."""
+    import datetime as _dt
+    from collections import Counter
+
+    from mail_mcp import mailstats, toolsets
+
+    today = _dt.date.fromtimestamp(now)
+    heat = charts.year_heatmap(dict(stats.days), today, title=tr("Activity"), unit="articles")
+    column, points = _month_points(sorted(stats.months.items()))
+    age = charts.column_chart(
+        points, title=tr("Age"), value_name="Articles", unit="articles", column=column,
+        label_every=1 if column == "Month" else None,
+    )
+    several = stats.accounts > 1
+    names = {id(feed): (f"{feed.title} ({feed.account})" if several else feed.title)
+             for feed in stats.feeds}
+    busiest = sorted((feed for feed in stats.feeds if feed.recent),
+                     key=lambda feed: (-feed.recent, feed.title.casefold()))[:8]
+    by_feed = _ranked(
+        [(names[id(feed)], feed.recent) for feed in busiest], title=tr("Feeds"),
+        sub=tr("Last 30 days"), unit="articles", empty=tr("No article"),
+        notes=[trn("{count} unread", "{count} unread", feed.unread) for feed in busiest],
+        icons={names[id(feed)]: "rss" for feed in busiest},
+    )
+    waiting = sorted((feed for feed in stats.feeds if feed.unread),
+                     key=lambda feed: (-feed.unread, feed.title.casefold()))[:8]
+    unread = _ranked(
+        [(names[id(feed)], feed.unread) for feed in waiting], title=tr("Unread"),
+        unit="articles", empty=tr("No unread article"),
+        icons={names[id(feed)]: "rss" for feed in waiting},
+    )
+    groups = mailstats.top(Counter({name or tr("No category"): count
+                                    for name, count in stats.categories.items() if count}), 8)
+    categories = _ranked(groups, title=tr("Categories"), unit="articles", empty="",
+                         icons={name: "folder" for name, _ in groups})
+    quiet = stats.quiet(now)
+    silent = (
+        f'<h3 class="panel-title">{tr("Inactive feeds")}</h3>'
+        + _quiet_rows(quiet[:8], several=several)
+        if quiet else ""
+    )
+    feed_tools = [(tool, count) for tool, count in tools
+                  if toolsets.TOOLS.get(tool) == toolsets.FEEDS]
+    feed_tools.sort(key=lambda item: (-item[1], item[0]))
+    calls = _ranked(
+        feed_tools, title=tr("Tools"), unit="calls", empty="",
+        icons={tool: _tool_icon(tool) for tool, _ in feed_tools},
+    ) if feed_tools else ""
+    return _panels(
+        _panel(heat, wide=True), _panel(age, wide=True),
+        _panel(by_feed), _panel(unread),
+        _panel(categories), _panel(silent),
+        _panel(calls, wide=True),
     )
 
 
@@ -6322,6 +6446,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
     jobs.COUNT: (N_("Mail count"), "hash"),
     jobs.CALENDAR_COUNT: (N_("Calendar count"), "calendar-clock"),
     jobs.SHARE_COUNT: (N_("File count"), "files"),
+    jobs.FEED_COUNT: (N_("Article count"), "rss"),
     jobs.CHECK: (N_("Server check"), "server"),
     jobs.BLOCKLIST: (N_("List download"), "shield"),
     jobs.HOUSEKEEPING: (N_("Housekeeping"), "settings"),
@@ -6359,7 +6484,7 @@ def _job_trigger(row: dict[str, Any]) -> str:
         return tr("Listening for new mail")
     if kind == jobs.THEMES:
         return tr("When the dashboard is opened, at most once an hour")
-    if kind in (jobs.COUNT, jobs.CALENDAR_COUNT, jobs.SHARE_COUNT):
+    if kind in (jobs.COUNT, jobs.CALENDAR_COUNT, jobs.SHARE_COUNT, jobs.FEED_COUNT):
         return tr("When a page shows its figures, at most once an hour")
     if kind == jobs.CHECK and not row["finished_at"]:
         return tr("Not checked")
@@ -6396,6 +6521,8 @@ def _job_figures(row: dict[str, Any]) -> str:
         said.append(trn("{count} calendar", "{count} calendars", figures["calendars"]))
     elif kind == jobs.SHARE_COUNT and "files" in figures:
         said.append(trn("{count} file", "{count} files", figures["files"]))
+    elif kind == jobs.FEED_COUNT and "articles" in figures:
+        said.append(trn("{count} article", "{count} articles", figures["articles"]))
     elif kind == jobs.BLOCKLIST and "entries" in figures:
         said.append(trn("{count} entry", "{count} entries", figures["entries"]))
         if not figures.get("changed"):

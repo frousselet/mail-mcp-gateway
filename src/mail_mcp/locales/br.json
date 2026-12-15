@@ -1716,5 +1716,26 @@
   "few": "{count} pennad lennet",
   "other": "{count} pennad lennet"
  },
- "Index: {articles}": "Ibil: {articles}"
+ "Index: {articles}": "Ibil: {articles}",
+ "{count} article in the last year": {
+  "one": "{count} pennad er bloaz diwezhañ",
+  "two": "{count} pennad er bloaz diwezhañ",
+  "few": "{count} pennad er bloaz diwezhañ",
+  "other": "{count} pennad er bloaz diwezhañ"
+ },
+ "Reading FreshRSS.": "O lenn FreshRSS.",
+ "Feeds": "Lanvioù",
+ "No article": "Pennad ebet",
+ "No unread article": "Pennad anlennet ebet",
+ "Categories": "Rummadoù",
+ "{count} category": {
+  "one": "{count} rummad",
+  "two": "{count} rummad",
+  "few": "{count} rummad",
+  "other": "{count} rummad"
+ },
+ "No category": "Hep rummad",
+ "Inactive feeds": "Lanvioù dioberiant",
+ "Article count": "Niveradur ar pennadoù",
+ "Favorites": "Sinedoù"
 }

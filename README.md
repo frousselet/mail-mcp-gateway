@@ -938,6 +938,17 @@ agents been doing? It has three views, as tabs at the top.
   as a mailbox's own page (see Statistics): Volume, Senders, Spam and
   Attachments, with one curve for all the messages they hold.
 - **Calendars** adds up every calendar account the same way.
+- **Articles**, once a FreshRSS account is attached, adds up every FreshRSS
+  account: Feeds (and categories), Articles (and unread), Favorites, Received
+  in the last 30 days; the articles day by day over a year and by month (Age);
+  the busiest feeds of the last 30 days, the feeds with the most unread, the
+  articles by category, the feeds that brought nothing in 30 days (Inactive
+  feeds), and the FreshRSS tools the agents called. FreshRSS's API gives the
+  feeds, their unread counts and the ids of the articles of each feed
+  (`stream/items/ids`): an id is the moment FreshRSS added the article, so no
+  article is read. The figures are kept for an hour, sealed in
+  `feed_stats.enc` next to the store, and the count is on the Tasks page
+  (Article count).
 
 The page reloads itself once a first reading is in. Charts carry no table of
 numbers: each bar, cell and point gives its exact value in a tooltip.

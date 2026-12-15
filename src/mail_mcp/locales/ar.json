@@ -1872,5 +1872,30 @@
   "many": "قُرئت {count} مقالة",
   "other": "قُرئت {count} مقالة"
  },
- "Index: {articles}": "الفهرس: {articles}"
+ "Index: {articles}": "الفهرس: {articles}",
+ "{count} article in the last year": {
+  "zero": "{count} مقالة في السنة الأخيرة",
+  "one": "مقالة واحدة في السنة الأخيرة",
+  "two": "مقالتان في السنة الأخيرة",
+  "few": "{count} مقالات في السنة الأخيرة",
+  "many": "{count} مقالة في السنة الأخيرة",
+  "other": "{count} مقالة في السنة الأخيرة"
+ },
+ "Reading FreshRSS.": "جارٍ قراءة FreshRSS.",
+ "Feeds": "الخلاصات",
+ "No article": "لا مقالات",
+ "No unread article": "لا مقالات غير مقروءة",
+ "Categories": "الفئات",
+ "{count} category": {
+  "zero": "{count} فئة",
+  "one": "فئة واحدة",
+  "two": "فئتان",
+  "few": "{count} فئات",
+  "many": "{count} فئة",
+  "other": "{count} فئة"
+ },
+ "No category": "بلا فئة",
+ "Inactive feeds": "خلاصات غير نشطة",
+ "Article count": "إحصاء المقالات",
+ "Favorites": "المفضلة"
 }

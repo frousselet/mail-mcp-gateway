@@ -1472,5 +1472,20 @@
  "{count} article read": {
   "other": "記事 {count} 件を読み込み"
  },
- "Index: {articles}": "インデックス：{articles}"
+ "Index: {articles}": "インデックス：{articles}",
+ "{count} article in the last year": {
+  "other": "過去1年間に {count} 件の記事"
+ },
+ "Reading FreshRSS.": "FreshRSS を読み取っています。",
+ "Feeds": "フィード",
+ "No article": "記事なし",
+ "No unread article": "未読の記事なし",
+ "Categories": "カテゴリ",
+ "{count} category": {
+  "other": "{count} 個のカテゴリ"
+ },
+ "No category": "カテゴリなし",
+ "Inactive feeds": "休止中のフィード",
+ "Article count": "記事の集計",
+ "Favorites": "お気に入り"
 }

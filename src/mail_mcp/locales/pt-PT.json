@@ -1552,5 +1552,22 @@
   "one": "{count} artigo lido",
   "other": "{count} artigos lidos"
  },
- "Index: {articles}": "Índice: {articles}"
+ "Index: {articles}": "Índice: {articles}",
+ "{count} article in the last year": {
+  "one": "{count} artigo no último ano",
+  "other": "{count} artigos no último ano"
+ },
+ "Reading FreshRSS.": "A ler o FreshRSS.",
+ "Feeds": "Feeds",
+ "No article": "Nenhum artigo",
+ "No unread article": "Nenhum artigo por ler",
+ "Categories": "Categorias",
+ "{count} category": {
+  "one": "{count} categoria",
+  "other": "{count} categorias"
+ },
+ "No category": "Sem categoria",
+ "Inactive feeds": "Feeds inativos",
+ "Article count": "Contagem de artigos",
+ "Favorites": "Favoritos"
 }
