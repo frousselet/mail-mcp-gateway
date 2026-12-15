@@ -4730,14 +4730,31 @@ def _every_calendar(store) -> list[tuple[CalendarAccount, str]]:
     ]
 
 
-def _admin_indexes_view(store, mailboxes: list[tuple[MailAccount, str]]) -> dict[str, Any]:
-    """Both indexes, for the admin page."""
-    return admin.index_view(
-        server.INDEX, server.INDEXER, mailboxes, server.SEMANTIC,
-        calendars=_every_calendar(store), calendar_index=server.CAL_INDEX, namer=server.NAMER,
-        shares=_every_share(store), file_index=server.FILE_INDEX,
-        feeds=_every_feed(store), feed_index=server.FEED_INDEX,
-    )
+async def _admin_indexes_view(
+    store, mailboxes: list[tuple[MailAccount, str]]
+) -> dict[str, Any]:
+    """Every index, for the admin page, read off the event loop where it can
+    be: the page asks for it again every 10 seconds while an index reads.
+    The files in a worker thread (the file index has its own lock), the mail
+    on the second connection of the full-text index; the calendars and the
+    articles, small, here."""
+    semantic = server.SEMANTIC
+    views = {
+        "calendars": admin.calendar_index_view(server.CAL_INDEX, _every_calendar(store), semantic),
+        "feed_index": admin.feed_index_view(server.FEED_INDEX, _every_feed(store), semantic),
+        "file_index": await asyncio.to_thread(
+            admin.file_index_view, server.FILE_INDEX, _every_share(store), semantic
+        ),
+    }
+
+    def read() -> dict[str, Any]:
+        return admin.index_view(
+            server.INDEX, server.INDEXER, mailboxes, semantic, namer=server.NAMER, views=views,
+        )
+
+    if server.INDEX is None:
+        return read()
+    return await server.INDEX.reading(read)
 
 
 def _every_feed(store) -> list[tuple[Any, str]]:
@@ -4767,7 +4784,7 @@ async def admin_indexes(request: Request) -> Response:
     if not _admin(request):
         return JSONResponse({"error": "not found"}, status_code=404)
     store = _store()
-    index = _admin_indexes_view(store, _every_mailbox(store))
+    index = await _admin_indexes_view(store, _every_mailbox(store))
     only = request.query_params.get("only", "")
     return HTMLResponse(ui.admin_indexes_fragment(
         index, time.time(), busy=admin.index_busy(index),
@@ -4816,7 +4833,7 @@ async def admin_home(request: Request) -> Response:
     COUNTER.refresh(account for account, _ in mailboxes)
     log = server.ACTIVITY
     entries = await asyncio.to_thread(log.read, limit=None) if log is not None else []
-    index = _admin_indexes_view(store, mailboxes)
+    index = await _admin_indexes_view(store, mailboxes)
     return HTMLResponse(
         ui.admin_page(
             _email_of(uid),
@@ -5003,7 +5020,7 @@ async def admin_user_new(request: Request) -> Response:
     admin_rights = bool(form.get("admin"))
 
     async def refused(message: str) -> HTMLResponse:
-        index = _admin_indexes_view(store, _every_mailbox(store))
+        index = await _admin_indexes_view(store, _every_mailbox(store))
         return HTMLResponse(
             ui.admin_page(
                 _email_of(uid),

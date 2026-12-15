@@ -709,9 +709,15 @@ def index_view(
     file_index: Any = None,
     feeds: list[tuple[Any, str]] | None = None,
     feed_index: Any = None,
+    *,
+    views: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Where the full-text index stands, overall and for each indexed mailbox,
     and the index of the calendars.
+
+    ``views``: the sections of the other indexes (``calendars``,
+    ``file_index``, ``feed_index``) already read elsewhere, in place of
+    reading them here.
 
     ``accounts`` are every mailbox with its owner's address; ``semantic`` the
     search by meaning (:class:`mail_mcp.semantic.SemanticIndexer`), if any;
@@ -777,9 +783,12 @@ def index_view(
         "meaning_left": sum(
             total - done for box in boxes if box["vectors"] for done, total in [box["vectors"]]
         ),
-        "calendars": calendar_index_view(calendar_index, calendars or [], semantic),
-        "file_index": file_index_view(file_index, shares or [], semantic),
-        "feed_index": feed_index_view(feed_index, feeds or [], semantic),
+        "calendars": (views or {}).get("calendars")
+        or calendar_index_view(calendar_index, calendars or [], semantic),
+        "file_index": (views or {}).get("file_index")
+        or file_index_view(file_index, shares or [], semantic),
+        "feed_index": (views or {}).get("feed_index")
+        or feed_index_view(feed_index, feeds or [], semantic),
         "naming": naming_view(namer),
         "files": {
             "mailboxes": len(counted),
