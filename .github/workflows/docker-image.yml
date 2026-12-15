@@ -1,5 +1,5 @@
 # Builds the image and publishes it to the GitHub Container Registry,
-# as ghcr.io/<owner>/<repository> (ghcr.io/frousselet/multi-mcp-gateway).
+# as ghcr.io/<owner>/<repository> (ghcr.io/frousselet/mail-mcp-gateway).
 #
 #   push to main      -> latest, main, sha-<commit>
 #   tag vX.Y.Z        -> X.Y.Z, X.Y, sha-<commit>
@@ -125,7 +125,7 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: multi-mcp-gateway:test
+          tags: mail-mcp-gateway:test
           pull: true
           no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha
@@ -139,14 +139,14 @@ jobs:
           # Compose files ask; nothing runs as root.
           mkdir -p "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
           sudo chown 65532:65532 "$RUNNER_TEMP/key" "$RUNNER_TEMP/data"
-          test "$(docker image inspect --format '{{.Config.User}}' multi-mcp-gateway:test)" = 65532:65532
+          test "$(docker image inspect --format '{{.Config.User}}' mail-mcp-gateway:test)" = 65532:65532
           docker run -d --name start-up -p 127.0.0.1:8000:8000 $HARDENED \
             -e MAIL_PUBLIC_URL=http://localhost:8000 \
             -e MAIL_SECRET_KEY_FILE=/run/mail-mcp-key/secret.key \
             -e MAIL_STORE=/data/mail_connections.json \
             -v "$RUNNER_TEMP/key:/run/mail-mcp-key" \
             -v "$RUNNER_TEMP/data:/data" \
-            --entrypoint mail-mcp-web multi-mcp-gateway:test
+            --entrypoint mail-mcp-web mail-mcp-gateway:test
           for attempt in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8000/.well-known/oauth-protected-resource; then
               echo
@@ -167,13 +167,13 @@ jobs:
       - name: Search by meaning, native and without AVX2
         run: |
           set -o pipefail
-          docker run --rm $HARDENED --entrypoint python multi-mcp-gateway:test \
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
             -m mail_mcp.semantic --check | tee native.txt
           sudo apt-get -qq update
           sudo apt-get -qq install -y qemu-user-static >/dev/null 2>&1 \
             || sudo apt-get -qq install -y qemu-user >/dev/null
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
-          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu multi-mcp-gateway:test \
+          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.semantic --check | tee emulated.txt
           python3 - native.txt emulated.txt <<'EOF'
           import math, sys
@@ -194,10 +194,10 @@ jobs:
       # the sandboxed child that the index starts runs natively under QEMU).
       - name: OCR, native and without AVX2
         run: |
-          docker run --rm $HARDENED --entrypoint python multi-mcp-gateway:test \
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
             -m mail_mcp.ocr --check
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
-          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu multi-mcp-gateway:test \
+          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.ocr --check
 
       # The indexes live in files encrypted by SQLCipher: a database must be
@@ -206,10 +206,10 @@ jobs:
       # processor without AVX2.
       - name: Encrypted indexes, native and without AVX2
         run: |
-          docker run --rm $HARDENED --entrypoint python multi-mcp-gateway:test \
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
             -m mail_mcp.cipherdb --check
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
-          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu multi-mcp-gateway:test \
+          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.cipherdb --check
 
       # The reader of attachments, in the image and its confinement: nonroot,
@@ -218,7 +218,7 @@ jobs:
       # written before, is out of reach); threads still. No shell either.
       - name: Attachment reader shut in
         run: |
-          docker run --rm -i $HARDENED --entrypoint python multi-mcp-gateway:test -I - <<'EOF'
+          docker run --rm -i $HARDENED --entrypoint python mail-mcp-gateway:test -I - <<'EOF'
           import os, socket, subprocess, threading
           from mail_mcp.extract import _confine
           with open("/tmp/data.json", "w") as kept:
@@ -258,14 +258,14 @@ jobs:
       # (QEMU would run the child natively).
       - name: Theme names
         run: |
-          docker run --rm $HARDENED --entrypoint python multi-mcp-gateway:test \
+          docker run --rm $HARDENED --entrypoint python mail-mcp-gateway:test \
             -m mail_mcp.namer --check --child
 
       - name: Theme names without AVX2
         if: steps.changes.outputs.emulate_namer == 'true'
         run: |
           QEMU=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
-          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu multi-mcp-gateway:test \
+          docker run --rm -v "$QEMU:/qemu:ro" --entrypoint /qemu mail-mcp-gateway:test \
             -cpu Opteron_G5 /app/.venv/bin/python -m mail_mcp.namer --check
 
       - name: Log in to ghcr.io

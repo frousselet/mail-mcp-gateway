@@ -100,7 +100,7 @@ class FreshRssClient:
             verify=account.verify_ssl,
             follow_redirects=False,
             transport=transport or netguard.pinned_transport(verify=account.verify_ssl),
-            headers={"User-Agent": "multi-mcp-gateway/0.1 FreshRSS"},
+            headers={"User-Agent": "mail-mcp-gateway/0.1 FreshRSS"},
         )
         self._auth = ""
         self._write_token = ""

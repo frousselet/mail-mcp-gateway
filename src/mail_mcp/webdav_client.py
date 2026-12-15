@@ -89,7 +89,7 @@ class WebDavBackend(Backend):
                 timeout=self.account.timeout,
                 follow_redirects=False,
                 transport=self._transport or netguard.pinned_sync_transport(),
-                headers={"User-Agent": "multi-mcp-gateway/0.1 WebDAV"},
+                headers={"User-Agent": "mail-mcp-gateway/0.1 WebDAV"},
             )
         return self._client
 

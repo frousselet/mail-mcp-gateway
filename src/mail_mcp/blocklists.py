@@ -665,7 +665,7 @@ async def _download(url: str, etag: str) -> tuple[bytes | None, str]:
     """The list at ``url``: ``(None, etag)`` when it has not changed since ``etag``."""
     import httpx
 
-    headers = {"User-Agent": "multi-mcp-gateway (blocklists)"}
+    headers = {"User-Agent": "mail-mcp-gateway (blocklists)"}
     if etag:
         headers["If-None-Match"] = etag
     async with (
