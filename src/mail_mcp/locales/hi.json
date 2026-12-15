@@ -1552,5 +1552,22 @@
   "one": "{count} लेख पढ़ा गया",
   "other": "{count} लेख पढ़े गए"
  },
- "Index: {articles}": "इंडेक्स: {articles}"
+ "Index: {articles}": "इंडेक्स: {articles}",
+ "{count} article in the last year": {
+  "one": "पिछले साल में {count} लेख",
+  "other": "पिछले साल में {count} लेख"
+ },
+ "Reading FreshRSS.": "FreshRSS पढ़ा जा रहा है।",
+ "Feeds": "फ़ीड",
+ "No article": "कोई लेख नहीं",
+ "No unread article": "कोई अपठित लेख नहीं",
+ "Categories": "श्रेणियाँ",
+ "{count} category": {
+  "one": "{count} श्रेणी",
+  "other": "{count} श्रेणियाँ"
+ },
+ "No category": "बिना श्रेणी",
+ "Inactive feeds": "निष्क्रिय फ़ीड",
+ "Article count": "लेख गणना",
+ "Favorites": "पसंदीदा"
 }

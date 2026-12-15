@@ -1472,5 +1472,20 @@
  "{count} article read": {
   "other": "Đã đọc {count} bài viết"
  },
- "Index: {articles}": "Chỉ mục: {articles}"
+ "Index: {articles}": "Chỉ mục: {articles}",
+ "{count} article in the last year": {
+  "other": "{count} bài viết trong năm qua"
+ },
+ "Reading FreshRSS.": "Đang đọc FreshRSS.",
+ "Feeds": "Nguồn tin",
+ "No article": "Không có bài viết",
+ "No unread article": "Không có bài viết chưa đọc",
+ "Categories": "Danh mục",
+ "{count} category": {
+  "other": "{count} danh mục"
+ },
+ "No category": "Không có danh mục",
+ "Inactive feeds": "Nguồn tin không hoạt động",
+ "Article count": "Đếm bài viết",
+ "Favorites": "Yêu thích"
 }

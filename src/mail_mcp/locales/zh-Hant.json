@@ -1472,5 +1472,20 @@
  "{count} article read": {
   "other": "讀取了 {count} 篇文章"
  },
- "Index: {articles}": "索引：{articles}"
+ "Index: {articles}": "索引：{articles}",
+ "{count} article in the last year": {
+  "other": "過去一年 {count} 篇文章"
+ },
+ "Reading FreshRSS.": "正在讀取 FreshRSS。",
+ "Feeds": "訂閱源",
+ "No article": "沒有文章",
+ "No unread article": "沒有未讀文章",
+ "Categories": "分類",
+ "{count} category": {
+  "other": "{count} 個分類"
+ },
+ "No category": "未分類",
+ "Inactive feeds": "不活躍的訂閱源",
+ "Article count": "文章統計",
+ "Favorites": "收藏"
 }

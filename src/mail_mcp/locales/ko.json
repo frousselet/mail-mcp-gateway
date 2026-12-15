@@ -1472,5 +1472,20 @@
  "{count} article read": {
   "other": "기사 {count}개 읽음"
  },
- "Index: {articles}": "색인: {articles}"
+ "Index: {articles}": "색인: {articles}",
+ "{count} article in the last year": {
+  "other": "지난 1년간 기사 {count}개"
+ },
+ "Reading FreshRSS.": "FreshRSS를 읽는 중입니다.",
+ "Feeds": "피드",
+ "No article": "기사 없음",
+ "No unread article": "읽지 않은 기사 없음",
+ "Categories": "카테고리",
+ "{count} category": {
+  "other": "카테고리 {count}개"
+ },
+ "No category": "카테고리 없음",
+ "Inactive feeds": "비활성 피드",
+ "Article count": "기사 집계",
+ "Favorites": "즐겨찾기"
 }

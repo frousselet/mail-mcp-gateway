@@ -87,6 +87,7 @@ from mail_mcp import (
     calstats,
     discovery,
     dlp,
+    feedstats,
     growth,
     health,
     i18n,
@@ -1166,7 +1167,8 @@ async def home(request: Request) -> Response:
             services=_health_view(_uid(request) or ""),
             zone=_zone(),
             view=request.query_params.get("view", "")
-            if request.query_params.get("view") in ("mail", "calendars", "files") else "",
+            if request.query_params.get("view") in ("mail", "calendars", "files", "articles")
+            else "",
         )
     )
 
@@ -1222,9 +1224,11 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
     mailboxes = [account for connection in connections for account in connection.accounts]
     calendars = [calendar for connection in connections for calendar in connection.calendars]
     shares = [share for connection in connections for share in connection.shares]
+    feeds = [feed for connection in connections for feed in connection.feeds]
     COUNTER.refresh(mailboxes)
     CAL_COUNTER.refresh(calendars)
     SHARE_COUNTER.refresh(shares)
+    FEED_COUNTER.refresh(feeds)
     counts = [COUNTER.result(account) for account in mailboxes]
     good = [count for count in counts if count is not None and not count.error]
     index = server.INDEX
@@ -1241,6 +1245,7 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
     )
     cal_results = [CAL_COUNTER.result(calendar) for calendar in calendars]
     share_results = [SHARE_COUNTER.result(share) for share in shares]
+    feed_results = [FEED_COUNTER.result(feed) for feed in feeds]
     by_meaning = _theme_accounts(mailboxes)
     if by_meaning:
         user = store.get_user(uid) if store else None
@@ -1301,6 +1306,14 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
             if result is not None and result.error
         ],
         "shares_reading": any(SHARE_COUNTER.pending(share.account_id) for share in shares),
+        "feed_accounts": len(feeds),
+        "news": feedstats.combine(feed_results),
+        "feeds_failed": [
+            feed.label
+            for feed, result in zip(feeds, feed_results, strict=True)
+            if result is not None and result.error
+        ],
+        "feeds_reading": any(FEED_COUNTER.pending(feed.account_id) for feed in feeds),
         "pending": themes_pending or any(
             COUNTER.pending(account.account_id) and count is None
             for account, count in zip(mailboxes, counts, strict=True)
@@ -1310,6 +1323,9 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
         ) or any(
             SHARE_COUNTER.pending(share.account_id) and result is None
             for share, result in zip(shares, share_results, strict=True)
+        ) or any(
+            FEED_COUNTER.pending(feed.account_id) and result is None
+            for feed, result in zip(feeds, feed_results, strict=True)
         ),
         "reading": any(COUNTER.pending(account.account_id) for account in mailboxes)
         or any(CAL_COUNTER.pending(calendar.account_id) for calendar in calendars),
@@ -1345,6 +1361,9 @@ async def stats_pending(request: Request) -> JSONResponse:
     ) + sum(
         1 for connection in connections for share in connection.shares
         if SHARE_COUNTER.pending(share.account_id)
+    ) + sum(
+        1 for connection in connections for feed in connection.feeds
+        if FEED_COUNTER.pending(feed.account_id)
     )
     by_meaning = _theme_accounts(
         [account for connection in connections for account in connection.accounts]
@@ -3846,6 +3865,7 @@ async def feed_delete(request: Request) -> Response:
     if store and connection_id and feed_id:
         await store.remove_feed(connection_id, feed_id, owner_id=uid)
         HEALTH.forget(feed_id)
+        FEED_COUNTER.forget([feed_id])
         _refeed()
     return _redirect(_connector_path(connection_id), "feed_removed")
 
@@ -4243,6 +4263,7 @@ COUNTER = admin.MailCounter(history=admin.MailHistory())
 CAL_COUNTER = calstats.CalendarCounter()
 # Through this module's SmbClient, so that the tests can stand a folder for a share.
 SHARE_COUNTER = sharestats.ShareCounter(lambda account: SmbClient(account))
+FEED_COUNTER = feedstats.FeedCounter()
 HEALTH = health.HealthMonitor()
 
 
@@ -5092,12 +5113,18 @@ async def admin_delete(request: Request) -> Response:
         for connection in store.list_connections(owner_id=user_id)
         for share in connection.shares
     ]
+    feeds = [
+        feed.account_id
+        for connection in store.list_connections(owner_id=user_id)
+        for feed in connection.feeds
+    ]
     clients = await store.delete_user(user_id)
     for client_id in clients or []:
         _forget(client_id)
     COUNTER.forget(accounts)
     CAL_COUNTER.forget(calendars)
     SHARE_COUNTER.forget(shares)
+    FEED_COUNTER.forget(feeds)
     _reindex()  # the index drops the mailboxes that are gone
     if server.ACTIVITY is not None:
         await asyncio.to_thread(server.ACTIVITY.forget_owner, user_id)
@@ -5399,6 +5426,13 @@ async def _maintenance() -> None:
                         for share in connection.shares
                     }
                 )
+                FEED_COUNTER.keep_only(
+                    {
+                        feed.account_id
+                        for connection in server.STORE.list_connections()
+                        for feed in connection.feeds
+                    }
+                )
             COUNTER.next_round_at = sampled_at + admin.SAMPLE_EVERY
             if server.WATCHER is not None:
                 # Mailboxes changed elsewhere (another process, a restored store).
@@ -5430,6 +5464,7 @@ async def _maintenance() -> None:
 COUNTS_FILE = "mail_stats.enc"  # next to the store
 CALENDAR_COUNTS_FILE = "calendar_stats.enc"
 SHARE_COUNTS_FILE = "share_stats.enc"
+FEED_COUNTS_FILE = "feed_stats.enc"
 
 
 async def _load_kept_counts(store) -> None:
@@ -5438,6 +5473,7 @@ async def _load_kept_counts(store) -> None:
         (COUNTER, COUNTS_FILE, admin.STATE_PURPOSE),
         (CAL_COUNTER, CALENDAR_COUNTS_FILE, calstats.STATE_PURPOSE),
         (SHARE_COUNTER, SHARE_COUNTS_FILE, sharestats.STATE_PURPOSE),
+        (FEED_COUNTER, FEED_COUNTS_FILE, feedstats.STATE_PURPOSE),
     ):
         counter.keep_sealed(
             sealed.SealedFile(store.path.with_name(name), store.derived_keys(purpose), purpose)
@@ -5499,6 +5535,7 @@ def _with_housekeeping(app) -> None:
                 await COUNTER.stop()
                 await CAL_COUNTER.stop()
                 await SHARE_COUNTER.stop()
+                await FEED_COUNTER.stop()
                 if server.CAL_INDEXER is not None:
                     await server.CAL_INDEXER.stop()
                 if server.FILE_INDEXER is not None:

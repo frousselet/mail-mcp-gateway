@@ -39,6 +39,7 @@ _UNITS = {
     "events": lambda n: trn("{count} event", "{count} events", n),
     "hours": lambda n: trn("{count} hour", "{count} hours", n),
     "files": lambda n: trn("{count} file", "{count} files", n),
+    "articles": lambda n: trn("{count} article", "{count} articles", n),
 }
 # How many columns a chart has, by what a column is.
 _SPANS = {
@@ -520,11 +521,13 @@ def year_heatmap(
             label = f'<span class="sr-only">{label}</span>'
         rows.append(f'<tr><th scope="row">{label}</th>{"".join(cells)}</tr>')
     shades = "".join(f'<span class="h{n}"></span>' for n in range(1, 6))
-    sub = (
-        trn("{count} file in the last year", "{count} files in the last year", total)
-        if unit == "files"
-        else trn("{count} message in the last year", "{count} messages in the last year", total)
-    )
+    if unit == "files":
+        sub = trn("{count} file in the last year", "{count} files in the last year", total)
+    elif unit == "articles":
+        sub = trn("{count} article in the last year", "{count} articles in the last year", total)
+    else:
+        sub = trn("{count} message in the last year", "{count} messages in the last year",
+                  total)
     return f"""
 <figure class="chart year-chart">
   {_caption(title, sub)}
