@@ -257,7 +257,7 @@ tools, one with a calendar account alone the 16 calendar and task tools.
 | a calendar account                  | the 10 event tools and the 6 task tools           |
 | an address book                     | `search_contacts`, `get_contact`                  |
 | a file share                        | `list_files`, `find_files`, `search_files`, `get_file`, `save_attachment`, `put_file`, `make_folder`, `move_file`, `delete_file` |
-| a FreshRSS account                  | `list_feeds`, `list_articles`, `search_articles`, `get_article`, `mark_articles`, `mark_all_read` |
+| a FreshRSS account                  | `list_feeds`, `list_articles`, `search_articles`, `get_article`, `mark_articles`, `mark_all_read`, `subscribe_feed` |
 | a mailbox or a calendar account     | the `today` prompt                                |
 
 A call to a tool the connector does not show answers `Unknown tool`, with what
@@ -386,6 +386,7 @@ imported cards are written by others.
 | `get_article`     | One article in full, as text, with its link (from its page where the feed gives an excerpt and **Full articles** is on) |
 | `mark_articles`   | Read or unread, starred or not (not on a read-only account)         |
 | `mark_all_read`   | A feed, a category or everything, with `dry_run` (not on a read-only account) |
+| `subscribe_feed`  | Subscribe to a feed (or to the feed a site's page names), in a category, under a name, with `dry_run` (not on a read-only account) |
 
 Attach a FreshRSS account with **Add FreshRSS**: the address of FreshRSS (the
 API path is added), the username and the **API password**, set in FreshRSS
@@ -396,7 +397,11 @@ compatible API](https://freshrss.github.io/FreshRSS/en/developers/06_GoogleReade
 token signs every request. Redirects are not followed, so a sign-in page in
 front of FreshRSS (a reverse proxy with its own sign-in) must leave
 `/api/greader.php` open. The account is read-only by default: the agent lists
-and reads articles; marking them takes the switch turned off. The API has no
+and reads articles; marking them, and subscribing to a feed, take the switch
+turned off. `subscribe_feed` uses `subscription/quickadd` (FreshRSS fetches
+the address itself, and finds the feed a site's page names), then
+`subscription/edit` for the category (made when missing) and the name; a feed
+already there is said so and left alone. The API has no
 search, so `search_articles` reads the newest articles (1000 by default, 5000
 at most) and keeps those holding every word, case and accents ignored, unless
 the account is indexed (below). Reading an article does not mark it read. Its text is shown as untrusted text: feeds

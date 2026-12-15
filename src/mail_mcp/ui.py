@@ -891,7 +891,7 @@ def _share_rows(connection: dict[str, Any]) -> str:
 
 def feed_badge(read_only: bool) -> str:
     """What the agent may do with a FreshRSS account, in words."""
-    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can mark articles"), "write")
+    return _badge(tr("Read only"), "read") if read_only else _badge(tr("Can mark articles and add feeds"), "write")
 
 
 def _feed_rows(connection: dict[str, Any]) -> str:
@@ -3203,7 +3203,7 @@ def feed_form_page(
     <p id="probe" class="status" role="status" aria-live="polite"></p>"""
     rights = _switch(
         "read_only", tr("Read only"),
-        tr("The agent reads the articles and never marks them."),
+        tr("The agent reads the articles, never marks them and adds no feed."),
         checked=_checked(values, "read_only", default=True),
     )
     content = _switch(

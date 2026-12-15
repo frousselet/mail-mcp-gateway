@@ -1525,8 +1525,6 @@
  "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Un modello per riga, con * e ?. Senza /: un nome di file o cartella in qualsiasi punto della condivisione. Con /: un percorso dalla cartella della condivisione. Anche una cartella che contiene un file chiamato {marker} è esclusa. Mai indicizzato, mai mostrato all'agente.",
  "Enter the address of FreshRSS, starting with https://.": "Inserisci l'indirizzo di FreshRSS, che inizia con https://.",
  "Add FreshRSS": "Aggiungi FreshRSS",
- "The agent reads the articles and never marks them.": "L'agente legge gli articoli e non li segna mai.",
- "Can mark articles": "Può segnare gli articoli",
  "API password": "Password API",
  "FreshRSS added.": "FreshRSS aggiunto.",
  "FreshRSS saved.": "FreshRSS salvato.",
@@ -1585,5 +1583,7 @@
  "Authors": "Autori",
  "Excerpts": "Estratti",
  "Read by the agent": "Letti dall'agente",
- "No excerpt": "Nessun estratto"
+ "No excerpt": "Nessun estratto",
+ "Can mark articles and add feeds": "Può segnare gli articoli e aggiungere feed",
+ "The agent reads the articles, never marks them and adds no feed.": "L'agente legge gli articoli, senza segnarli né aggiungere feed."
 }

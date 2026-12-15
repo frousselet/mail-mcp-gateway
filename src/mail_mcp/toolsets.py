@@ -98,6 +98,7 @@ TOOLS: dict[str, str] = {
     "get_article": FEEDS,
     "mark_articles": FEEDS,
     "mark_all_read": FEEDS,
+    "subscribe_feed": FEEDS,
 }
 
 # A prompt is shown when the connector holds one of its kinds.

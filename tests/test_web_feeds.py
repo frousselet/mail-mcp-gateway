@@ -109,7 +109,7 @@ async def test_edit_keeps_the_password_and_remove_asks_first(client, freshrss):
     feed = server.STORE.get_connection(connection_id).feeds[0]
     assert (feed.secret, feed.read_only) == (API_PASSWORD, False)
     page = await client.get(f"/connectors/{connection_id}")
-    assert "Can mark articles" in page.text
+    assert "Can mark articles and add feeds" in page.text
 
     confirm = await client.get(f"/feeds/remove?connection_id={connection_id}&feed_id={feed_id}")
     assert "Remove FreshRSS" in confirm.text

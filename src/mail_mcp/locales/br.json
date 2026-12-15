@@ -1685,8 +1685,6 @@
  "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Ur patrom dre linenn, gant * ha ?. Hep /: anv ur restr pe un teuliad, e forzh peseurt lec'h er rannadenn. Gant /: un hent adalek teuliad ar rannadenn. Un teuliad ennañ ur restr anvet {marker} a vez lezet a-gostez ivez. Biskoazh ibilet, biskoazh diskouezet d'an ajant.",
  "Enter the address of FreshRSS, starting with https://.": "Roit chomlec'h FreshRSS, o kregiñ gant https://.",
  "Add FreshRSS": "Ouzhpennañ FreshRSS",
- "The agent reads the articles and never marks them.": "An ajant a lenn ar pennadoù ha ne verk anezho biskoazh.",
- "Can mark articles": "A c'hall merkañ ar pennadoù",
  "API password": "Ger-tremen API",
  "FreshRSS added.": "FreshRSS ouzhpennet.",
  "FreshRSS saved.": "FreshRSS enrollet.",
@@ -1753,5 +1751,7 @@
  "Authors": "Aozerien",
  "Excerpts": "Tennadoù",
  "Read by the agent": "Lennet gant an ajant",
- "No excerpt": "Tennad ebet"
+ "No excerpt": "Tennad ebet",
+ "Can mark articles and add feeds": "Gallout a ra merkañ ar pennadoù hag ouzhpennañ lanvioù",
+ "The agent reads the articles, never marks them and adds no feed.": "An ajant a lenn ar pennadoù, hep o merkañ nag ouzhpennañ lanvioù."
 }
