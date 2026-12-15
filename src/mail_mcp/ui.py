@@ -34,7 +34,7 @@ from mail_mcp.responses import RESPONSE_CHARS
 from mail_mcp.shares import DEFAULT_EXCLUDE, MARKER
 from mail_mcp.store import NAME_MAX
 
-PRODUCT = "Multi MCP Gateway"
+PRODUCT = "Mail MCP Gateway"
 
 # The anti-forgery token of the request being rendered, set by the web app.
 CSRF_TOKEN: contextvars.ContextVar[str] = contextvars.ContextVar("csrf_token", default="")
@@ -138,7 +138,7 @@ def page(
 ) -> str:
     """Wrap a body in the document shell.
 
-    ``title`` names the page: seven tabs called "Multi MCP Gateway" are no help
+    ``title`` names the page: seven tabs called "Mail MCP Gateway" are no help
     to anyone halfway through setup. ``email`` is the signed-in user: with it
     the side bar carries the navigation, without it the page is one card in
     the middle (sign-in, sign-up, a refused request).

@@ -162,7 +162,7 @@ def test_every_page_has_its_own_title_and_landmarks():
     seen: set[str] = set()
     for name, html in _every_page().items():
         title = re.search(r"<title>(.*?)</title>", html).group(1)
-        assert title.endswith("- Multi MCP Gateway"), name
+        assert title.endswith("- Mail MCP Gateway"), name
         seen.add(title)
         assert '<main id="main">' in html, name
         assert 'class="skip" href="#main"' in html, name

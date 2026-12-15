@@ -1,9 +1,9 @@
-# Multi MCP Gateway, built from the sources of this checkout (development).
+# Mail MCP Gateway, built from the sources of this checkout (development).
 #
 #   MAIL_PUBLIC_URL=http://localhost:8000 docker compose -f docker-compose.dev.yml up -d --build
 #
 # The web service of docker-compose.yml, built locally (image
-# multi-mcp-gateway:dev) instead of pulled from ghcr.io, plus the two
+# mail-mcp-gateway:dev) instead of pulled from ghcr.io, plus the two
 # single-mailbox modes, behind the profiles single and stdio. The project name
 # below keeps its data volume apart from the one docker-compose.yml uses, and
 # the key lives in ./secrets-dev, so a development run never touches
@@ -11,13 +11,13 @@
 # The gateway runs as the user 65532: before the first run,
 #   mkdir secrets-dev && sudo chown 65532:65532 secrets-dev
 
-name: multi-mcp-gateway-dev
+name: mail-mcp-gateway-dev
 
 services:
   # Multi-user onboarding UI + OAuth-protected MCP endpoint (default).
   mail-mcp:
     build: .
-    image: multi-mcp-gateway:dev
+    image: mail-mcp-gateway:dev
     entrypoint: ["mail-mcp-web"]
     environment:
       # Required: the origin the gateway is reached at, with no path.
@@ -26,7 +26,7 @@ services:
       MAIL_SECRET_KEY_FILE: /run/mail-mcp-key/secret.key
       # Optional: the key itself, which takes precedence over the file.
       MAIL_SECRET_KEY: ${MAIL_SECRET_KEY:-}
-      MAIL_RP_NAME: ${MAIL_RP_NAME:-Multi MCP Gateway}
+      MAIL_RP_NAME: ${MAIL_RP_NAME:-Mail MCP Gateway}
       MAIL_ONBOARD_CODE: ${MAIL_ONBOARD_CODE:-}
       MAIL_OPEN_REGISTRATION: ${MAIL_OPEN_REGISTRATION:-}
       MAIL_OAUTH_REDIRECT_URIS: ${MAIL_OAUTH_REDIRECT_URIS:-}
@@ -81,7 +81,7 @@ services:
   # which puts OAuth in front of the MCP endpoint.
   mail-mcp-single:
     build: .
-    image: multi-mcp-gateway:dev
+    image: mail-mcp-gateway:dev
     command: ["--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       # Inside the container the server must listen on all interfaces for the
@@ -110,7 +110,7 @@ services:
   #   docker compose -f docker-compose.dev.yml run --rm --build mail-mcp-stdio
   mail-mcp-stdio:
     build: .
-    image: multi-mcp-gateway:dev
+    image: mail-mcp-gateway:dev
     environment:
       MAIL_ADDRESS: ${MAIL_ADDRESS:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}

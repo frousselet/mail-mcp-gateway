@@ -908,7 +908,7 @@ def _registration_options(request: Request, store, email: str, owner: str | None
     )
     options = generate_registration_options(
         rp_id=_rp_id(request),
-        rp_name=os.environ.get("MAIL_RP_NAME", "Multi MCP Gateway"),
+        rp_name=os.environ.get("MAIL_RP_NAME", "Mail MCP Gateway"),
         user_name=email,
         user_id=(owner or secrets.token_hex(16)).encode(),
         exclude_credentials=known,
@@ -5603,14 +5603,14 @@ def main() -> None:
 
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="Multi MCP Gateway web server")
+    parser = argparse.ArgumentParser(description="Mail MCP Gateway web server")
     parser.add_argument("--host", default=os.environ.get("MAIL_HOST", "0.0.0.0"))
     parser.add_argument(
         "--port", type=int, default=int(os.environ.get("MAIL_PORT", "8000"))
     )
     args = parser.parse_args()
 
-    logger.info("Starting the Multi MCP Gateway on %s:%s", args.host, args.port)
+    logger.info("Starting the Mail MCP Gateway on %s:%s", args.host, args.port)
     config = uvicorn.Config(
         app,
         host=args.host,

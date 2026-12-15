@@ -109,7 +109,7 @@ class CardDavClient:
             follow_redirects=True,
             max_redirects=5,
             transport=transport or netguard.pinned_transport(verify=account.verify_ssl),
-            headers={"User-Agent": "multi-mcp-gateway/0.1 CardDAV"},
+            headers={"User-Agent": "mail-mcp-gateway/0.1 CardDAV"},
             # Every hop, redirects included, is checked against the network
             # policy before the request (and its credentials) leaves.
             event_hooks={"request": [_guard]},

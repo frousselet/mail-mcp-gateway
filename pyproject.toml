@@ -1,5 +1,5 @@
 [project]
-name = "multi-mcp-gateway"
+name = "mail-mcp-gateway"
 version = "0.1.0"
 description = "Multi-user MCP gateway that connects any mailbox (IMAP/SMTP) to an AI agent"
 readme = "README.md"
