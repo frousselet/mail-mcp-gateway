@@ -362,6 +362,41 @@ class FreshRssClient:
             raise FreshRssError("FreshRSS did not confirm the change.", detail=response.text[:200])
         self._feeds = None
 
+    async def subscribe(self, url: str) -> tuple[str, str]:
+        """Subscribe to the feed at ``url`` (a feed, or a page that names one:
+        FreshRSS looks for it); returns ``(stream id, title)``.
+
+        ``subscription/quickadd`` (FreshRSS fetches the address itself), which
+        says why when it fails, where ``subscription/edit`` only answers 400.
+        """
+        response = await self._call(
+            "POST", "/reader/api/0/subscription/quickadd", what="subscription", write=True,
+            data={"quickadd": url},
+        )
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise FreshRssError("FreshRSS sent a reply I could not read.", detail=str(e)) from e
+        self._feeds = None
+        if not isinstance(data, dict) or not data.get("numResults") or not data.get("streamId"):
+            reason = str(data.get("error") or "") if isinstance(data, dict) else ""
+            raise FreshRssError(f"FreshRSS could not subscribe to {url}.", detail=reason[:300])
+        return str(data["streamId"]), str(data.get("streamName") or "")
+
+    async def edit_subscription(self, stream: str, *, title: str = "", category: str = "") -> None:
+        """Rename a subscription, or move it to a category (made when missing)."""
+        data = {"ac": "edit", "s": stream}
+        if title:
+            data["t"] = title
+        if category:
+            data["a"] = LABEL_PREFIX + category
+        response = await self._call(
+            "POST", "/reader/api/0/subscription/edit", what="change", write=True, data=data
+        )
+        if response.text.strip() != "OK":
+            raise FreshRssError("FreshRSS did not confirm the change.", detail=response.text[:200])
+        self._feeds = None
+
     async def mark_all_read(self, stream: str, *, before: int = 0) -> None:
         """Mark a stream read, up to ``before`` (a Unix time; 0: now)."""
         # FreshRSS compares it with the ids of the articles, which are the

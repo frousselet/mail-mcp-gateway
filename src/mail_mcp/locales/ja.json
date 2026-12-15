@@ -1447,8 +1447,6 @@
  "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "1行に1パターン(* と ? が使えます)。/ なし:共有フォルダ内のどこにあるファイル名・フォルダ名にも一致。/ あり:共有フォルダの起点フォルダからのパス。{marker} という名前のファイルを含むフォルダも除外されます。インデックスされず、エージェントにも表示されません。",
  "Enter the address of FreshRSS, starting with https://.": "FreshRSS のアドレスを https:// から入力してください。",
  "Add FreshRSS": "FreshRSS を追加",
- "The agent reads the articles and never marks them.": "エージェントは記事を読むだけで、マークはしません。",
- "Can mark articles": "記事をマーク可能",
  "API password": "API パスワード",
  "FreshRSS added.": "FreshRSS を追加しました。",
  "FreshRSS saved.": "FreshRSS を保存しました。",
@@ -1503,5 +1501,7 @@
  "Authors": "著者",
  "Excerpts": "抜粋",
  "Read by the agent": "エージェントが読んだ記事",
- "No excerpt": "抜粋なし"
+ "No excerpt": "抜粋なし",
+ "Can mark articles and add feeds": "記事のマークとフィードの追加が可能",
+ "The agent reads the articles, never marks them and adds no feed.": "エージェントは記事を読むだけで、マークもフィードの追加もしません。"
 }

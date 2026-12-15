@@ -1447,8 +1447,6 @@
  "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "Mỗi dòng một mẫu, dùng * và ?. Không có /: tên tệp hoặc thư mục ở bất kỳ đâu trong thư mục chia sẻ. Có /: đường dẫn tính từ thư mục của thư mục chia sẻ. Thư mục chứa tệp tên {marker} cũng bị loại trừ. Không bao giờ được lập chỉ mục, không bao giờ hiển thị cho tác tử.",
  "Enter the address of FreshRSS, starting with https://.": "Nhập địa chỉ của FreshRSS, bắt đầu bằng https://.",
  "Add FreshRSS": "Thêm FreshRSS",
- "The agent reads the articles and never marks them.": "Tác nhân đọc bài viết và không bao giờ đánh dấu chúng.",
- "Can mark articles": "Có thể đánh dấu bài viết",
  "API password": "Mật khẩu API",
  "FreshRSS added.": "Đã thêm FreshRSS.",
  "FreshRSS saved.": "Đã lưu FreshRSS.",
@@ -1503,5 +1501,7 @@
  "Authors": "Tác giả",
  "Excerpts": "Đoạn trích",
  "Read by the agent": "Tác nhân đã đọc",
- "No excerpt": "Không có đoạn trích"
+ "No excerpt": "Không có đoạn trích",
+ "Can mark articles and add feeds": "Có thể đánh dấu bài viết và thêm nguồn tin",
+ "The agent reads the articles, never marks them and adds no feed.": "Tác nhân đọc bài viết, không đánh dấu và không thêm nguồn tin."
 }

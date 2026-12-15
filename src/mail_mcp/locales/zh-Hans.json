@@ -1447,8 +1447,6 @@
  "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "每行一个模式,可使用 * 和 ?。不含 /:共享文件夹中任意位置的文件名或文件夹名。含 /:从共享的起始文件夹开始的路径。包含名为 {marker} 的文件的文件夹也会被排除。永不索引,永不向代理显示。",
  "Enter the address of FreshRSS, starting with https://.": "请输入 FreshRSS 的地址，以 https:// 开头。",
  "Add FreshRSS": "添加 FreshRSS",
- "The agent reads the articles and never marks them.": "代理只阅读文章，从不标记。",
- "Can mark articles": "可以标记文章",
  "API password": "API 密码",
  "FreshRSS added.": "已添加 FreshRSS。",
  "FreshRSS saved.": "已保存 FreshRSS。",
@@ -1503,5 +1501,7 @@
  "Authors": "作者",
  "Excerpts": "摘要",
  "Read by the agent": "代理阅读",
- "No excerpt": "无摘要"
+ "No excerpt": "无摘要",
+ "Can mark articles and add feeds": "可标记文章并添加订阅源",
+ "The agent reads the articles, never marks them and adds no feed.": "代理只阅读文章，不标记，也不添加订阅源。"
 }

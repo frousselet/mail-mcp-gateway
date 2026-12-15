@@ -25,7 +25,7 @@ DESTRUCTIVE = {
 
 async def test_every_tool_says_what_it_can_do():
     tools = {tool.name: tool for tool in await server.mcp.list_tools()}
-    assert len(tools) == 67
+    assert len(tools) == 68
     for name, tool in tools.items():
         hints = tool.annotations
         assert hints is not None, name

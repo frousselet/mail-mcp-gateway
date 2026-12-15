@@ -43,6 +43,7 @@ class FakeFreshRSS:
     feeds: dict[int, tuple[str, str]] = field(default_factory=dict)  # id -> (title, category)
     entries: list[FakeEntry] = field(default_factory=list)
     requests: list[tuple[str, str]] = field(default_factory=list)
+    urls: dict[int, str] = field(default_factory=dict)  # feed id -> its address, when added
     logins: int = 0
     api_enabled: bool = True
     app: Starlette | None = None
@@ -127,7 +128,8 @@ def build_app(state: FakeFreshRSS) -> Starlette:
             return JSONResponse({"subscriptions": [
                 {"id": f"feed/{fid}", "title": title,
                  "categories": [{"id": f"user/-/label/{cat}", "label": cat}],
-                 "url": f"https://site.test/{fid}.xml", "htmlUrl": f"https://site.test/{fid}/"}
+                 "url": state.urls.get(fid, f"https://site.test/{fid}.xml"),
+                 "htmlUrl": f"https://site.test/{fid}/"}
                 for fid, (title, cat) in state.feeds.items()
             ]})
         if path == "/reader/api/0/unread-count":
@@ -201,6 +203,27 @@ def build_app(state: FakeFreshRSS) -> Starlette:
         writes = ("/reader/api/0/edit-tag", "/reader/api/0/mark-all-as-read")
         if path in writes and values.get("T") != [TOKEN]:
             return PlainTextResponse("Unauthorized!", status_code=401)
+        if path == "/reader/api/0/subscription/quickadd":
+            url = values.get("quickadd", [""])[0]
+            if "broken" in url or url in state.urls.values():
+                return JSONResponse({"numResults": 0, "error": "Invalid feed: " + url})
+            fid = max(state.feeds, default=0) + 1
+            state.feeds[fid] = (url.split("/")[2], "Uncategorized")
+            state.urls[fid] = url
+            return JSONResponse({"numResults": 1, "query": url, "streamId": f"feed/{fid}",
+                                 "streamName": state.feeds[fid][0]})
+        if path == "/reader/api/0/subscription/edit":
+            stream = values.get("s", [""])[0]
+            fid = int(stream.removeprefix("feed/")) if stream.removeprefix("feed/").isdigit() else 0
+            if values.get("ac") != ["edit"] or fid not in state.feeds:
+                return PlainTextResponse("Bad Request!", status_code=400)
+            title, cat = state.feeds[fid]
+            title = values.get("t", [title])[0]
+            label = values.get("a", [""])[0]
+            if label.startswith("user/-/label/"):
+                cat = label.removeprefix("user/-/label/")
+            state.feeds[fid] = (title, cat)
+            return PlainTextResponse("OK")
         if path == "/reader/api/0/edit-tag":
             wanted = {_decimal(v) for v in values.get("i", [])}
             for entry in state.entries:

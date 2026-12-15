@@ -1525,8 +1525,6 @@
  "One pattern a line, with * and ?. Without /: a file or folder name anywhere in the share. With /: a path from the folder of the share. A folder that holds a file named {marker} is excluded too. Never indexed, never shown to the agent.": "हर पंक्ति में एक पैटर्न, * और ? के साथ। / के बिना: साझा फ़ोल्डर में कहीं भी किसी फ़ाइल या फ़ोल्डर का नाम। / के साथ: साझा फ़ोल्डर के फ़ोल्डर से शुरू होने वाला पथ। जिस फ़ोल्डर में {marker} नाम की फ़ाइल हो, वह भी बाहर रहता है। कभी इंडेक्स नहीं होता, एजेंट को कभी नहीं दिखाया जाता।",
  "Enter the address of FreshRSS, starting with https://.": "FreshRSS का पता डालें, https:// से शुरू करते हुए।",
  "Add FreshRSS": "FreshRSS जोड़ें",
- "The agent reads the articles and never marks them.": "एजेंट लेख पढ़ता है और उन्हें कभी चिह्नित नहीं करता।",
- "Can mark articles": "लेख चिह्नित कर सकता है",
  "API password": "API पासवर्ड",
  "FreshRSS added.": "FreshRSS जोड़ा गया।",
  "FreshRSS saved.": "FreshRSS सहेजा गया।",
@@ -1585,5 +1583,7 @@
  "Authors": "लेखक",
  "Excerpts": "अंश",
  "Read by the agent": "एजेंट द्वारा पढ़े गए",
- "No excerpt": "कोई अंश नहीं"
+ "No excerpt": "कोई अंश नहीं",
+ "Can mark articles and add feeds": "लेख चिह्नित कर सकता है और फ़ीड जोड़ सकता है",
+ "The agent reads the articles, never marks them and adds no feed.": "एजेंट लेख पढ़ता है, उन्हें चिह्नित नहीं करता और कोई फ़ीड नहीं जोड़ता।"
 }

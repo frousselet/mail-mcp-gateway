@@ -315,8 +315,36 @@ def test_a_connector_with_freshrss_alone_shows_the_news_tools_alone():
     assert held == frozenset({toolsets.ACCOUNTS, toolsets.FEEDS})
     shown = {name for name in toolsets.TOOLS if toolsets.shows_tool(name, held)}
     assert shown == {"list_accounts", "list_feeds", "list_articles", "search_articles",
-                     "get_article", "mark_articles", "mark_all_read"}
+                     "get_article", "mark_articles", "mark_all_read", "subscribe_feed"}
     assert toolsets.missing_for_tool("get_message", held) == "mailbox"
     instructions = server._instructions(held)
     assert instructions.startswith("Read news feeds (FreshRSS) for the accounts")
     assert "`list_articles`" in instructions and "`get_message`" not in instructions
+
+
+
+async def test_subscribe_to_a_feed(tools, freshrss, account):
+    dry = await tools.subscribe_feed("https://news.example/rss", category="Tech", dry_run=True)
+    assert dry.startswith("Dry run: FreshRSS would subscribe to https://news.example/rss in the "
+                          "category Tech") and len(freshrss.feeds) == 3
+    out = await tools.subscribe_feed("https://news.example/rss", category="Veille",
+                                     title="Exemple")
+    assert "Subscribed to Exemple (`feed/4`) in the category Veille" in out
+    assert freshrss.feeds[4] == ("Exemple", "Veille")
+    again = await tools.subscribe_feed("https://news.example/rss/")
+    assert "Already subscribed: Exemple (`feed/4`) in Veille" in again and len(freshrss.feeds) == 4
+    plain = await tools.subscribe_feed("https://other.example/feed.xml")
+    assert "Subscribed to other.example (`feed/5`)." in plain
+    assert freshrss.feeds[5] == ("other.example", "Uncategorized")
+    failed = await tools.subscribe_feed("https://broken.example/")
+    assert failed.startswith("Error: FreshRSS could not subscribe to https://broken.example/.")
+    assert "Invalid feed" in failed
+    assert (await tools.subscribe_feed("ftp://x.example/")).startswith("Error: Give the address")
+    assert (await tools.subscribe_feed("feed/3")).startswith("Error: Give the address")
+
+
+async def test_a_read_only_account_subscribes_to_nothing(tools, freshrss, account):
+    account.read_only = True
+    out = await tools.subscribe_feed("https://news.example/rss")
+    assert "read-only in the gateway: the agent cannot add feeds" in out
+    assert len(freshrss.feeds) == 3
