@@ -35,6 +35,9 @@ dependencies = [
     # The index of the files of the shares, on disk and encrypted page by
     # page: SQLCipher 4 (BSD) with its OpenSSL (Apache 2.0), in an MIT binding.
     "sqlcipher3-binary>=0.6.0",
+    # The article of a web page, for FreshRSS feeds that give an excerpt:
+    # trafilatura (Apache 2.0) on lxml (BSD), run in the sandboxed reader.
+    "trafilatura>=2.4.0",
 ]
 
 [project.optional-dependencies]

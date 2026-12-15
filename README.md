@@ -383,7 +383,7 @@ imported cards are written by others.
 | `list_feeds`      | The feeds, by category, with their unread counts                    |
 | `list_articles`   | Articles of everything, one feed or one category: unread (default), all, read or starred, newest first, page by page |
 | `search_articles` | Words in the title, text, feed, author or labels: every article from the gateway's index (by meaning too where it is on), else the newest articles |
-| `get_article`     | One article in full, as text, with its link                         |
+| `get_article`     | One article in full, as text, with its link (from its page where the feed gives an excerpt and **Full articles** is on) |
 | `mark_articles`   | Read or unread, starred or not (not on a read-only account)         |
 | `mark_all_read`   | A feed, a category or everything, with `dry_run` (not on a read-only account) |
 
@@ -421,6 +421,33 @@ the mail (computed on the server, newest articles first), and the search by
 meaning fused with the words. Turning the index off deletes the account's
 articles from the file. The state of the index is on the account's row
 (**Indexed**), in **Administration, Article indexing** and on the tasks page.
+
+**Full articles.** Many feeds give an excerpt: the first lines, then "…" or
+"Read more". With **Full articles** on (off by default), `get_article` reads
+the article's page instead, when the feed's text looks cut:
+
+- always when it is empty, ends with an ellipsis or a "Read more", "Lire la
+  suite", "Weiterlesen"... (several languages), ends with a link to the
+  article itself, or holds fewer than 60 words;
+- when it holds fewer than 400 words, unless the last three articles of that
+  feed read this way were whole already (the feed is then left alone for a
+  week), or its last three pages could not be read (for a day);
+- never when it holds 400 words or more and does not end as above.
+
+The page's text wins only when it is clearly longer and is the same article
+(the start of the feed's text, or its title, is on the page), so a paywall,
+a cookie wall or a page of comments leaves the feed's text in place; the
+answer says where the text comes from. The page is fetched like an
+unsubscribe link: public addresses only (whatever `MAIL_ALLOW_PRIVATE_TARGETS`
+says), each redirect checked the same way (5 at most), 3 MB at most, HTML only,
+no cookie kept. Its article is found by
+[trafilatura](https://github.com/adbar/trafilatura) (Apache 2.0) in the
+sandboxed reader of the attachments (no network, no file, CPU and memory
+limits), and the result is kept in memory for 6 hours. The index keeps the
+feed's text. FreshRSS can also fetch whole articles itself, per feed
+(Subscription management, the feed, Content retrieval, **Article CSS selector on
+original website**): the feed's text is then whole, and the gateway reads no
+page.
 
 ### File shares (SMB and WebDAV)
 
@@ -1471,6 +1498,7 @@ picks the one to act on.
 | `feeds.py`          | FreshRSS accounts, feeds and articles                      |
 | `freshrss_client.py`| FreshRSS's Google Reader compatible API                    |
 | `feed_index.py`     | The index of the FreshRSS articles (SQLCipher FTS5)        |
+| `article_page.py`   | The page of an article whose feed gives an excerpt         |
 | `events.py`         | iCalendar parsing and building, and time parsing           |
 | `smtp_client.py`    | SMTP submission                                            |
 | `sieve.py`          | ManageSieve client, and what a filter script may do        |

@@ -1569,5 +1569,7 @@
  "No category": "बिना श्रेणी",
  "Inactive feeds": "निष्क्रिय फ़ीड",
  "Article count": "लेख गणना",
- "Favorites": "पसंदीदा"
+ "Favorites": "पसंदीदा",
+ "Full articles": "पूरे लेख",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "जब कोई फ़ीड केवल एक अंश देती है, तो गेटवे लेख का पेज पढ़ता है।"
 }

@@ -14,7 +14,9 @@ the token goes with every request.
 Read only by default: the agent lists and reads articles. Marking them read,
 unread or starred needs the account to allow it. Where the owner turns it on,
 the gateway keeps an index of the articles (:mod:`mail_mcp.feed_index`), so
-``search_articles`` searches all of them at once.
+``search_articles`` searches all of them at once. Where the owner turns on
+full articles, ``get_article`` reads the page of an article whose feed gives
+only an excerpt (:mod:`mail_mcp.article_page`).
 """
 
 from __future__ import annotations
@@ -72,6 +74,9 @@ class FeedAccount:
     # and their vectors for the search in natural language too.
     index: bool = False
     index_semantic: bool = False
+    # Where the feed gives an excerpt, get_article reads the article's page
+    # (mail_mcp.article_page).
+    full_text: bool = False
 
     def __post_init__(self) -> None:
         self.url = base_url(self.url)

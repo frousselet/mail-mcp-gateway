@@ -155,3 +155,22 @@ async def test_the_home_page_lists_its_server(client, freshrss):
              if row["kind"] == "freshrss" and connection_id in row["edit"]]
     assert row["edit"] == f"/feeds/edit?connection_id={connection_id}&feed_id={feed_id}"
     assert row["host"] == "rss.test"
+
+
+async def test_full_articles_is_an_option_of_the_account(client, freshrss):
+    connection_id = await _new_connector(client, "News")
+    page = await client.get(f"/connections/{connection_id}/feeds")
+    assert "Full articles" in page.text and 'name="full_text" value="1">' in page.text
+    response = await client.post(f"/connections/{connection_id}/feeds",
+                                 data=_form(full_text="1"))
+    assert response.status_code == 303, response.text
+    feed = server.STORE.get_connection(connection_id).feeds[0]
+    assert feed.full_text
+    page = await client.get(f"/feeds/edit?connection_id={connection_id}&feed_id={feed.account_id}")
+    assert 'name="full_text" value="1" checked>' in page.text
+    response = await client.post(
+        "/feeds/update",
+        data={**_form(secret=""), "connection_id": connection_id, "feed_id": feed.account_id},
+    )
+    assert response.status_code == 303, response.text
+    assert not server.STORE.get_connection(connection_id).feeds[0].full_text

@@ -3670,6 +3670,7 @@ def _feed_from_form(form: Any) -> FeedAccount:
         read_only=on("read_only"),
         index=on("index"),
         index_semantic=on("index") and on("index_semantic"),
+        full_text=on("full_text"),
     )
 
 
@@ -3703,7 +3704,8 @@ def _owned_feed(uid: str, connection_id: str, feed_id: str):
 def _feed_values(feed: FeedAccount) -> dict[str, Any]:
     """A stored FreshRSS account as the form shows it (never its password)."""
     return {"url": feed.url, "username": feed.username, "read_only": feed.read_only,
-            "index": feed.index, "index_semantic": feed.index_semantic, "label": feed.label}
+            "index": feed.index, "index_semantic": feed.index_semantic,
+            "full_text": feed.full_text, "label": feed.label}
 
 
 def _keep_feed_settings(feed: FeedAccount, current: FeedAccount) -> None:
@@ -3754,7 +3756,7 @@ async def feed_add(request: Request) -> Response:
         return _expired()
     view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
     typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
-    for name in ("read_only", "index", "index_semantic"):
+    for name in ("read_only", "index", "index_semantic", "full_text"):
         typed.setdefault(name, "")
     feed = _feed_from_form(form)
     problem = await _checked_feed(feed)
@@ -3802,7 +3804,7 @@ async def feed_update(request: Request) -> Response:
         return await _dashboard(request, error=tr("That FreshRSS account is no longer there."))
     view = _connection_view(connection, _base_url(request), email=request.session.get("email", ""))
     typed = {key: value for key, value in form.items() if key not in ("secret", "csrf")}
-    for name in ("read_only", "index", "index_semantic"):
+    for name in ("read_only", "index", "index_semantic", "full_text"):
         typed.setdefault(name, "")
     typed["label"] = current.label
     feed = _feed_from_form(form)
@@ -3866,6 +3868,7 @@ async def feed_delete(request: Request) -> Response:
         await store.remove_feed(connection_id, feed_id, owner_id=uid)
         HEALTH.forget(feed_id)
         FEED_COUNTER.forget([feed_id])
+        server.ARTICLE_PAGES.forget(feed_id)
         _refeed()
     return _redirect(_connector_path(connection_id), "feed_removed")
 
@@ -5125,6 +5128,8 @@ async def admin_delete(request: Request) -> Response:
     CAL_COUNTER.forget(calendars)
     SHARE_COUNTER.forget(shares)
     FEED_COUNTER.forget(feeds)
+    for feed_id in feeds:
+        server.ARTICLE_PAGES.forget(feed_id)
     _reindex()  # the index drops the mailboxes that are gone
     if server.ACTIVITY is not None:
         await asyncio.to_thread(server.ACTIVITY.forget_owner, user_id)

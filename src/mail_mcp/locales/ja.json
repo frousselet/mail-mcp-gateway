@@ -1487,5 +1487,7 @@
  "No category": "カテゴリなし",
  "Inactive feeds": "休止中のフィード",
  "Article count": "記事の集計",
- "Favorites": "お気に入り"
+ "Favorites": "お気に入り",
+ "Full articles": "記事全文",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "フィードが抜粋しか含まない場合、ゲートウェイが記事のページを読み込みます。"
 }
