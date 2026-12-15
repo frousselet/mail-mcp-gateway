@@ -31,6 +31,9 @@ async def test_a_stall_is_logged_with_the_stack_of_the_loop(caplog):
     text = caplog.text
     assert "Event loop blocked" in text
     assert "a_long_computation" in text
+    # The first line names where: a grep of the log shows it.
+    first = next(line for line in text.splitlines() if "so far, in" in line)
+    assert "a_long_computation" in first
     assert "in all" in text
     assert watch.stalls == 1 and watch.longest >= 0.3
 

@@ -76,11 +76,22 @@ class LoopWatch:
             self._beat = time.monotonic()
             await asyncio.sleep(BEAT)
 
-    def _stack(self) -> str:
+    def _stack(self) -> tuple[str, str]:
+        """``(where, stack)``: the innermost frames of the gateway and of all,
+        on one line (a grep shows it), then the innermost frames, innermost
+        last."""
         frame = sys._current_frames().get(self._loop_thread or 0)
         if frame is None:
-            return "(no stack)"
-        return "".join(traceback.format_stack(frame)[-FRAMES:]).rstrip()
+            return "(no stack)", ""
+        frames = traceback.extract_stack(frame)
+        ours = [f for f in frames if "mail_mcp" in f.filename and "stalls.py" not in f.filename]
+        here = [ours[-1]] if ours else []
+        if frames and (not here or frames[-1] is not here[0]):
+            here.append(frames[-1])
+        where = " < ".join(
+            f"{f.filename.rsplit('/', 1)[-1]}:{f.lineno} {f.name}" for f in reversed(here)
+        )
+        return where, "".join(traceback.format_list(frames[-FRAMES:])).rstrip()
 
     def _watch(self) -> None:
         stalled_since: float | None = None
@@ -88,8 +99,9 @@ class LoopWatch:
             late = time.monotonic() - self._beat - BEAT
             if late >= self.stall and stalled_since is None:
                 stalled_since = self._beat + BEAT
+                where, stack = self._stack()
                 logger.warning(
-                    "Event loop blocked for %.1f s so far, in:\n%s", late, self._stack()
+                    "Event loop blocked for %.1f s so far, in %s\n%s", late, where, stack
                 )
             elif late < self.stall and stalled_since is not None:
                 lasted = self._beat - stalled_since
