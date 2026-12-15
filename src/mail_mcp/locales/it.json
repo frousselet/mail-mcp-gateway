@@ -1569,5 +1569,7 @@
  "No category": "Senza categoria",
  "Inactive feeds": "Feed inattivi",
  "Article count": "Conteggio degli articoli",
- "Favorites": "Preferiti"
+ "Favorites": "Preferiti",
+ "Full articles": "Articoli completi",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Quando un feed fornisce solo un estratto, il gateway legge la pagina dell'articolo."
 }

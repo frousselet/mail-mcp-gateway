@@ -1487,5 +1487,7 @@
  "No category": "Không có danh mục",
  "Inactive feeds": "Nguồn tin không hoạt động",
  "Article count": "Đếm bài viết",
- "Favorites": "Yêu thích"
+ "Favorites": "Yêu thích",
+ "Full articles": "Bài viết đầy đủ",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Khi nguồn tin chỉ có đoạn trích, cổng sẽ đọc trang của bài viết."
 }

@@ -1487,5 +1487,7 @@
  "No category": "未分类",
  "Inactive feeds": "不活跃的订阅源",
  "Article count": "文章统计",
- "Favorites": "收藏"
+ "Favorites": "收藏",
+ "Full articles": "完整文章",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "订阅源只提供摘要时，网关会读取文章页面。"
 }

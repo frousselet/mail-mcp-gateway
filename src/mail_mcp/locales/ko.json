@@ -1487,5 +1487,7 @@
  "No category": "카테고리 없음",
  "Inactive feeds": "비활성 피드",
  "Article count": "기사 집계",
- "Favorites": "즐겨찾기"
+ "Favorites": "즐겨찾기",
+ "Full articles": "기사 전문",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "피드가 발췌문만 제공하면 게이트웨이가 기사 페이지를 읽습니다."
 }

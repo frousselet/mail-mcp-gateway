@@ -1200,6 +1200,8 @@ def format_feed_accounts(accounts: list[Any]) -> str:
             access += " | indexed (search_articles searches every article" + (
                 ", by meaning too" if getattr(account, "index_semantic", False) else ""
             ) + ")"
+        if getattr(account, "full_text", False):
+            access += " | full articles (get_article reads the page where the feed is cut)"
         lines.append(f"  Access: {access}")
         lines.append("")
     return "\n".join(lines)
@@ -1324,8 +1326,12 @@ def format_indexed_articles(
     return "\n".join(lines)
 
 
-def format_article(article: Any, *, account: Any, max_chars: int) -> str:
-    """One article in full, its text fenced."""
+def format_article(
+    article: Any, *, account: Any, max_chars: int, source: str = "", error: str = ""
+) -> str:
+    """One article in full, its text fenced. ``source``: "page" when its text
+    comes from the article's page, "feed" when the feed's excerpt stays
+    (``error`` saying why the page was not read); "" says nothing."""
     lines = [
         f"**{one_line(article.title) or '(no title)'}**",
         "",
@@ -1342,6 +1348,10 @@ def format_article(article: Any, *, account: Any, max_chars: int) -> str:
         lines.append(f"Labels: {one_line(', '.join(article.labels))}")
     for media in article.media:
         lines.append(f"Media: {one_line(media)}")
+    if source == "page":
+        lines.append("Source: the article's page (the feed holds an excerpt)")
+    elif source == "feed" and error:
+        lines.append(f"Source: the feed, an excerpt (page not read: {one_line(error)})")
     text = article.text
     cut = max_chars > 0 and len(text) > max_chars
     lines.append("")

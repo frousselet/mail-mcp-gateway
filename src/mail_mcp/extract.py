@@ -585,6 +585,18 @@ def _office(kind: str, data: bytes) -> str:
     return ""
 
 
+def _article(data: bytes) -> str:
+    """The article of a web page, as HTML, without its menus, comments and the
+    rest (trafilatura, for :mod:`mail_mcp.article_page`)."""
+    import trafilatura
+
+    found = trafilatura.extract(
+        data, output_format="html", include_links=True, include_tables=True,
+        include_images=False, include_comments=False, with_metadata=False,
+    )
+    return found or ""
+
+
 def _confine(cpu_seconds: int = CPU_SECONDS) -> None:
     """Limits for this process, no more root, the fence, then the filter: set
     before reading the file."""
@@ -823,6 +835,8 @@ def main() -> None:
     ocr = sys.argv[3:] == ["ocr"] or kind == "image"
     if kind == "pdf":
         import pypdf  # noqa: F401  (loaded while the package files are still readable)
+    elif kind == "article":
+        import trafilatura  # noqa: F401
     if ocr:
         # Loaded as root too; the models are read once the limits are set.
         import pypdfium2  # noqa: F401
@@ -843,6 +857,8 @@ def main() -> None:
         text = _image(data)
     elif kind in ("docx", "xlsx", "pptx", "odf"):
         text = _office(kind, data)
+    elif kind == "article":
+        text = _article(data)
     else:
         sys.exit(2)
     sys.stdout.buffer.write(text[:max_chars].encode("utf-8", errors="replace"))

@@ -1737,5 +1737,7 @@
  "No category": "Hep rummad",
  "Inactive feeds": "Lanvioù dioberiant",
  "Article count": "Niveradur ar pennadoù",
- "Favorites": "Sinedoù"
+ "Favorites": "Sinedoù",
+ "Full articles": "Pennadoù klok",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Pa ne ro ul lanv nemet un tennad, e lenn an treuzell pajenn ar pennad."
 }

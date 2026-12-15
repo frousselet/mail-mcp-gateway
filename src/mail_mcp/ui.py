@@ -3109,6 +3109,11 @@ def feed_form_page(
         tr("The agent reads the articles and never marks them."),
         checked=_checked(values, "read_only", default=True),
     )
+    content = _switch(
+        "full_text", tr("Full articles"),
+        tr("Where a feed gives an excerpt, the gateway reads the article's page."),
+        checked=_checked(values, "full_text"),
+    )
     indexed = _checked(values, "index")
     index = (
         _switch("index", tr("Index the articles"),
@@ -3126,11 +3131,14 @@ def feed_form_page(
         _tile(server, title="FreshRSS", name="rss", span="span-6", ident="f-server"),
         _tile(account, title=tr("Account"), name="at-sign", span="span-6", ident="f-account"),
         _tile(rights, title=tr("Rights"), name="shield", span="span-6", ident="f-access"),
+        _tile(content, title=tr("Contents"), name="newspaper", span="span-6",
+              ident="f-content"),
         _tile(index, title=tr("Article indexing"), name="newspaper", span="span-6",
               ident="f-index"),
     ]
     sections = [("f-server", "FreshRSS"), ("f-account", tr("Account")),
-                ("f-access", tr("Rights")), ("f-index", tr("Article indexing"))]
+                ("f-access", tr("Rights")), ("f-content", tr("Contents")),
+                ("f-index", tr("Article indexing"))]
     cancel = (f'<a class="btn secondary quiet" href="/connectors/{esc(cid)}">{tr("Cancel")}</a>'
               if editing else "")
     actions = (

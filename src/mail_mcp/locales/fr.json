@@ -1569,5 +1569,7 @@
  "No category": "Sans catégorie",
  "Inactive feeds": "Flux inactifs",
  "Article count": "Comptage des articles",
- "Favorites": "Favoris"
+ "Favorites": "Favoris",
+ "Full articles": "Articles entiers",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Quand un flux ne donne qu'un extrait, la passerelle lit la page de l'article."
 }

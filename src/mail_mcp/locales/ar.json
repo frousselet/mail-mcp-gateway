@@ -1897,5 +1897,7 @@
  "No category": "بلا فئة",
  "Inactive feeds": "خلاصات غير نشطة",
  "Article count": "إحصاء المقالات",
- "Favorites": "المفضلة"
+ "Favorites": "المفضلة",
+ "Full articles": "المقالات كاملة",
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "عندما يقدّم الموجز مقتطفًا فقط، تقرأ البوابة صفحة المقال."
 }
