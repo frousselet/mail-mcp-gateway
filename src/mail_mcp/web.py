@@ -99,6 +99,7 @@ from mail_mcp import (
     server,
     sharestats,
     smtp_client,
+    stalls,
     themes,
     ui,
 )
@@ -1274,24 +1275,40 @@ class IndexFigures:
         self._kept.clear()
 
     async def get(
-        self, index: Any, indexed: list[str], by_meaning: list[str], received: str
-    ) -> dict[str, Any]:
+        self, index: Any, indexed: list[str], by_meaning: list[str], received: str,
+        *, wait: float = 0.0,
+    ) -> dict[str, Any] | None:
+        """The figures, or None while they are read for the first time: the
+        page then says so and asks again (``/stats/pending``). ``wait``:
+        seconds to wait for a first read before that."""
         key = (tuple(indexed), tuple(by_meaning), admin.received_period(received))
         kept = self._kept.get(key)
         if kept is None:
-            return await self._read(index, key, indexed, by_meaning, received)
+            task = self._start(index, key, indexed, by_meaning, received)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(task), timeout=wait)
+            kept = self._kept.get(key)
+            return kept[2] if kept is not None else None
         changes, made_at, value = kept
-        if (
-            changes != index.changes
-            and time.monotonic() - made_at >= self.FRESH
-            and key not in self._tasks
-        ):
+        if changes != index.changes and time.monotonic() - made_at >= self.FRESH:
+            self._start(index, key, indexed, by_meaning, received)
+        return value
+
+    def busy(self) -> bool:
+        """A first read is running: a page waits for it."""
+        return any(key not in self._kept for key in self._tasks)
+
+    def _start(
+        self, index: Any, key: tuple, indexed: list[str], by_meaning: list[str], received: str
+    ) -> asyncio.Task:
+        task = self._tasks.get(key)
+        if task is None:
             task = asyncio.get_running_loop().create_task(
                 self._read(index, key, indexed, by_meaning, received)
             )
             self._tasks[key] = task
             task.add_done_callback(lambda done: self._done(key, done))
-        return value
+        return task
 
     def _done(self, key: tuple, task: asyncio.Task) -> None:
         self._tasks.pop(key, None)
@@ -1312,6 +1329,7 @@ class IndexFigures:
 
 
 INDEX_FIGURES = IndexFigures()
+FIGURES_WAIT = 1.0  # seconds a page waits for a first read before it says it is reading
 
 
 async def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
@@ -1354,9 +1372,11 @@ async def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
         )
     found = THEMES.result(by_meaning) if by_meaning else None
     read = (
-        await INDEX_FIGURES.get(index, indexed, by_meaning, received)
+        await INDEX_FIGURES.get(index, indexed, by_meaning, received, wait=FIGURES_WAIT)
         if indexed or by_meaning else {}
     )
+    figures_reading = read is None
+    read = read or {}
     themes_pending = bool(by_meaning) and found is None and THEMES.pending(by_meaning)
     themes_naming = found is not None and THEMES.pending(by_meaning)
 
@@ -1412,7 +1432,7 @@ async def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
             if result is not None and result.error
         ],
         "feeds_reading": any(FEED_COUNTER.pending(feed.account_id) for feed in feeds),
-        "pending": themes_pending or any(
+        "pending": themes_pending or figures_reading or any(
             COUNTER.pending(account.account_id) and count is None
             for account, count in zip(mailboxes, counts, strict=True)
         ) or any(
@@ -1467,6 +1487,8 @@ async def stats_pending(request: Request) -> JSONResponse:
         [account for connection in connections for account in connection.accounts]
     )
     if by_meaning and THEMES.pending(by_meaning):
+        pending += 1
+    if INDEX_FIGURES.busy():
         pending += 1
     return JSONResponse({"pending": pending})
 
@@ -5600,6 +5622,7 @@ def _with_housekeeping(app) -> None:
     async def lifespan(scope_app):
         async with inner(scope_app) as state:
             STOPPING.clear()
+            await stalls.WATCH.start()
             if server.STORE is not None and server.ACTIVITY is not None:
                 chosen = server.STORE.activity_retention()
                 if chosen in activity.RETENTION:
@@ -5624,6 +5647,7 @@ def _with_housekeeping(app) -> None:
                 yield state
             finally:
                 STOPPING.set()
+                await stalls.WATCH.stop()
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
@@ -5731,6 +5755,7 @@ def build_app():
         max_age=14 * 24 * 3600,
     )
     app.add_middleware(SecurityHeaders)
+    app.add_middleware(stalls.Timing)  # outermost: the whole of each request
     return app
 
 

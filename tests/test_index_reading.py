@@ -88,8 +88,12 @@ async def test_the_dashboard_keeps_its_figures_until_the_index_changes(index, mo
         return real(*args)
 
     monkeypatch.setattr(web, "_read_index_figures", counted)
-    first = await figures.get(index, ["box"], [], "")
+    # A first read: the page does not wait for it, it says it is reading.
+    assert await figures.get(index, ["box"], [], "") is None
+    assert figures.busy()
+    first = await figures.get(index, ["box"], [], "", wait=5)
     assert first["index"] is not None and len(reads) == 1
+    assert not figures.busy()
     assert await figures.get(index, ["box"], [], "") is first
     assert len(reads) == 1
 
@@ -110,5 +114,5 @@ async def test_the_dashboard_keeps_its_figures_until_the_index_changes(index, mo
     assert sum(count for _, count in again["index"]["roles"]) == 15
 
     # Another period is another read.
-    await figures.get(index, ["box"], [], "1y")
+    assert await figures.get(index, ["box"], [], "1y", wait=5) is not None
     assert len(reads) == 3
