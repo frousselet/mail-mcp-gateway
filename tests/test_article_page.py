@@ -258,3 +258,15 @@ def test_the_account_list_says_full_articles():
     assert "full articles" in formatting.format_feed_accounts([account])
     account.full_text = False
     assert "full articles" not in formatting.format_feed_accounts([account])
+
+
+async def test_the_activity_log_keeps_the_feed_of_the_article_read(tools, freshrss):
+    from mail_mcp import activity
+
+    entry = activity.ActivityEntry(ts=0.0, tool="get_article")
+    activity.start(entry)
+    try:
+        await server.get_article(id=_id(freshrss, "Long"))
+    finally:
+        activity.start(None)
+    assert entry.feed == "Ars Technica"

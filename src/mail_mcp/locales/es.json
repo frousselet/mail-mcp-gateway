@@ -1571,5 +1571,19 @@
  "Article count": "Recuento de artículos",
  "Favorites": "Favoritos",
  "Full articles": "Artículos completos",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "Cuando una fuente solo da un extracto, la pasarela lee la página del artículo."
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Cuando una fuente solo da un extracto, la pasarela lee la página del artículo.",
+ "Read rate": "Tasa de lectura",
+ "Trend": "Tendencia",
+ "Unread age": "Antigüedad de los no leídos",
+ "Less than a day": "Menos de un día",
+ "Less than a week": "Menos de una semana",
+ "Less than a month": "Menos de un mes",
+ "Older": "Más antiguo",
+ "Last 13 weeks": "Últimas 13 semanas",
+ "Publication times": "Horas de publicación",
+ "Last 12 months, hours in {zone}": "Últimos 12 meses, horas en {zone}",
+ "Authors": "Autores",
+ "Excerpts": "Extractos",
+ "Read by the agent": "Leídos por el agente",
+ "No excerpt": "Ningún extracto"
 }

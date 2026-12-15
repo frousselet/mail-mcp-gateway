@@ -238,16 +238,18 @@ def tool_usage_chart(
     notes: Sequence[str] | None = None,
     marks: Sequence[str] | None = None,
     shown: Sequence[str] | None = None,
+    top: int | None = None,
 ) -> str:
     """A ranking (tools, senders, domains...): the name and its count on one
     line, a bar under them. One series, so no legend. ``notes`` adds a short
     word after each count, a size for instance; ``marks`` puts markup before
     each name (a face, an icon), already escaped; ``shown`` writes each value
-    in place of its count (a size in bytes, for instance).
+    in place of its count (a size in bytes, for instance); ``top`` is the
+    value of a full bar (100 for percentages), the biggest count otherwise.
     """
     if not counts:
         return ""
-    top = max(count for _, count in counts)
+    top = top or max(count for _, count in counts)
 
     def said(index: int, count: int) -> str:
         return shown[index] if shown else _count(count, unit)
@@ -550,6 +552,7 @@ def theme_cloud(
     title: str,
     sub: str,
     total: int,
+    unit: str = "messages",
 ) -> str:
     """Themes as a cloud: the more messages a theme has, the bigger its name
     (six sizes, by the square root of its share of the biggest, so that the
@@ -567,14 +570,14 @@ def theme_cloud(
     words = []
     for label, count in [*reversed(before), *after]:
         size = max(1, min(6, math.ceil(6 * math.sqrt(count / top))))
-        unit = _count(count, "messages")
+        said = _count(count, unit)
         share = f", {pct(count / total)}" if total else ""
         # The dots between the words of a name lighter than the words, so
         # that two names side by side read as two.
         name = ' <span class="sep">·</span> '.join(_esc(word) for word in label.split(" · "))
         words.append(
-            f'<li class="size{size}" title="{_esc(label)}: {_esc(unit)}{share}">{name}'
-            f'<span class="sr-only">: {_esc(unit)}</span></li>'
+            f'<li class="size{size}" title="{_esc(label)}: {_esc(said)}{share}">{name}'
+            f'<span class="sr-only">: {_esc(said)}</span></li>'
         )
     return f"""
 <figure class="chart">

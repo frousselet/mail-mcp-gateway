@@ -117,6 +117,7 @@ class ActivityEntry:
     # each {"category", "sample", "where", "action"}.
     findings: list[dict[str, str]] = field(default_factory=list)
     masked: int = 0  # values masked in the answer (a masking connector)
+    feed: str = ""  # get_article: the feed of the article read (its title)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, default=str)
@@ -200,6 +201,13 @@ def note_masked(count: int) -> None:
     entry = _CURRENT.get()
     if entry is not None:
         entry.masked += count
+
+
+def note_feed(title: str) -> None:
+    """The feed of the article a call read, for the dashboard's "Read by the agent"."""
+    entry = _CURRENT.get()
+    if entry is not None and title:
+        entry.feed = title[:VALUE_LIMIT]
 
 
 def note_detail(message: str) -> None:
@@ -782,6 +790,8 @@ class Overview:
     # The last 7 days: what the agents changed, the latest first, and the rest.
     changes: list[ActivityEntry] = field(default_factory=list)
     change_counts: dict[str, int] = field(default_factory=dict)  # by CHANGES kind
+    # Articles the agents read (get_article), by feed, the most read first.
+    feeds_read: list[tuple[str, int]] = field(default_factory=list)
     reads_7d: int = 0  # calls that changed nothing
 
     @property
@@ -825,6 +835,7 @@ def overview(
     changes: list[ActivityEntry] = []
     change_counts: dict[str, int] = {}
     reads_7d = 0
+    feeds_read: dict[str, int] = {}
     total = failed = last_24h = previous_24h = failed_24h = 0
     window_calls = window_failed = 0
     day_ago = moment - 86400
@@ -847,6 +858,8 @@ def overview(
         if entry.account:
             accounts.add(entry.account)
         tools[entry.tool] = tools.get(entry.tool, 0) + 1
+        if entry.feed and succeeded and entry.tool == "get_article":
+            feeds_read[entry.feed] = feeds_read.get(entry.feed, 0) + 1
         # Entries come most recent first.
         if len(recent) < 8:
             recent.append(entry)
@@ -903,6 +916,7 @@ def overview(
         recent=recent,
         recent_failures=recent_failures,
         changes=changes,
+        feeds_read=sorted(feeds_read.items(), key=lambda item: (-item[1], item[0])),
         change_counts=change_counts,
         reads_7d=reads_7d,
     )

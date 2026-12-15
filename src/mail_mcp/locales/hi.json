@@ -1571,5 +1571,19 @@
  "Article count": "लेख गणना",
  "Favorites": "पसंदीदा",
  "Full articles": "पूरे लेख",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "जब कोई फ़ीड केवल एक अंश देती है, तो गेटवे लेख का पेज पढ़ता है।"
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "जब कोई फ़ीड केवल एक अंश देती है, तो गेटवे लेख का पेज पढ़ता है।",
+ "Read rate": "पढ़ने की दर",
+ "Trend": "रुझान",
+ "Unread age": "अपठित की आयु",
+ "Less than a day": "एक दिन से कम",
+ "Less than a week": "एक सप्ताह से कम",
+ "Less than a month": "एक महीने से कम",
+ "Older": "पुराने",
+ "Last 13 weeks": "पिछले 13 सप्ताह",
+ "Publication times": "प्रकाशन समय",
+ "Last 12 months, hours in {zone}": "पिछले 12 महीने, {zone} में समय",
+ "Authors": "लेखक",
+ "Excerpts": "अंश",
+ "Read by the agent": "एजेंट द्वारा पढ़े गए",
+ "No excerpt": "कोई अंश नहीं"
 }

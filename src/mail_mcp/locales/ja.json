@@ -1489,5 +1489,19 @@
  "Article count": "記事の集計",
  "Favorites": "お気に入り",
  "Full articles": "記事全文",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "フィードが抜粋しか含まない場合、ゲートウェイが記事のページを読み込みます。"
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "フィードが抜粋しか含まない場合、ゲートウェイが記事のページを読み込みます。",
+ "Read rate": "既読率",
+ "Trend": "推移",
+ "Unread age": "未読の経過日数",
+ "Less than a day": "1 日未満",
+ "Less than a week": "1 週間未満",
+ "Less than a month": "1 か月未満",
+ "Older": "それ以前",
+ "Last 13 weeks": "過去 13 週間",
+ "Publication times": "公開時刻",
+ "Last 12 months, hours in {zone}": "過去 12 か月、時刻（{zone}）",
+ "Authors": "著者",
+ "Excerpts": "抜粋",
+ "Read by the agent": "エージェントが読んだ記事",
+ "No excerpt": "抜粋なし"
 }

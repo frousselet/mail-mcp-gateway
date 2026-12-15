@@ -1571,5 +1571,19 @@
  "Article count": "Comptage des articles",
  "Favorites": "Favoris",
  "Full articles": "Articles entiers",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "Quand un flux ne donne qu'un extrait, la passerelle lit la page de l'article."
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "Quand un flux ne donne qu'un extrait, la passerelle lit la page de l'article.",
+ "Read rate": "Taux de lecture",
+ "Trend": "Tendance",
+ "Unread age": "Ancienneté des non lus",
+ "Less than a day": "Moins d'un jour",
+ "Less than a week": "Moins d'une semaine",
+ "Less than a month": "Moins d'un mois",
+ "Older": "Plus ancien",
+ "Last 13 weeks": "13 dernières semaines",
+ "Publication times": "Heures de publication",
+ "Last 12 months, hours in {zone}": "12 derniers mois, heures en {zone}",
+ "Authors": "Auteurs",
+ "Excerpts": "Extraits",
+ "Read by the agent": "Lus par l'agent",
+ "No excerpt": "Aucun extrait"
 }

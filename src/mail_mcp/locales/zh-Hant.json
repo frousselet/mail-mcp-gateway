@@ -1489,5 +1489,19 @@
  "Article count": "文章統計",
  "Favorites": "收藏",
  "Full articles": "完整文章",
- "Where a feed gives an excerpt, the gateway reads the article's page.": "訂閱源只提供摘要時，閘道會讀取文章頁面。"
+ "Where a feed gives an excerpt, the gateway reads the article's page.": "訂閱源只提供摘要時，閘道會讀取文章頁面。",
+ "Read rate": "閱讀率",
+ "Trend": "趨勢",
+ "Unread age": "未讀時長",
+ "Less than a day": "不到一天",
+ "Less than a week": "不到一週",
+ "Less than a month": "不到一個月",
+ "Older": "更早",
+ "Last 13 weeks": "過去 13 週",
+ "Publication times": "發布時間",
+ "Last 12 months, hours in {zone}": "過去 12 個月，{zone} 時間",
+ "Authors": "作者",
+ "Excerpts": "摘要",
+ "Read by the agent": "代理閱讀",
+ "No excerpt": "無摘要"
 }

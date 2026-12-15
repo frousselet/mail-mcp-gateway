@@ -4386,7 +4386,7 @@ COUNTER = admin.MailCounter(history=admin.MailHistory())
 CAL_COUNTER = calstats.CalendarCounter()
 # Through this module's SmbClient, so that the tests can stand a folder for a share.
 SHARE_COUNTER = sharestats.ShareCounter(lambda account: SmbClient(account))
-FEED_COUNTER = feedstats.FeedCounter()
+FEED_COUNTER = feedstats.FeedCounter(index=lambda: server.FEED_INDEX)
 HEALTH = health.HealthMonitor()
 
 
