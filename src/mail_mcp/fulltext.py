@@ -66,6 +66,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -104,6 +105,7 @@ STRUCTURE_BATCH = 500  # messages per BODYSTRUCTURE fetch, for the files already
 STRUCTURE_ROUND = 5000  # of those per mailbox before the next mailbox gets its turn
 ROUND = 500  # messages per mailbox before the next mailbox gets its turn
 CACHE_KIB = 32 * 1024  # pages of the file kept in memory
+READER_CACHE_KIB = 16 * 1024  # pages kept by the connection that only reads
 STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the file is closed
 DEFAULT_INTERVAL = 900
 DEFAULT_WORKERS = 1  # attached files read at the same time
@@ -567,7 +569,9 @@ class MailIndex:
 
     Every method that touches the database is synchronous and called from the
     event loop thread, so two of them never interleave. Each one commits what
-    it changed: the file is whole after each of them.
+    it changed: the file is whole after each of them. The long reads of the
+    pages (figures, senders, totals) go through :meth:`reading` instead: in a
+    worker thread, on a second connection that only reads.
     """
 
     def __init__(self, path: str | Path | None, keys: list[bytes]):
@@ -590,7 +594,76 @@ class MailIndex:
         # message is back in the index.
         self._kept_vectors: dict[str, dict[tuple[str, int], bytes]] = {}
         self.found = "new"
+        # The connection that only reads, for :meth:`reading`, and the one it
+        # was opened beside (a new file means a new reader).
+        self._local = threading.local()
+        self._reader: Any = None
+        self._reader_of: Any = None
+        self._reader_lock = threading.Lock()
         self.db = self._open()
+
+    @property
+    def db(self) -> Any:
+        """The connection: in a :meth:`reading` thread, the one that only
+        reads; everywhere else, the one of the event loop."""
+        return getattr(self._local, "db", None) or self._db
+
+    @db.setter
+    def db(self, value: Any) -> None:
+        self._db = value
+
+    @property
+    def changes(self) -> int:
+        """Grows with every row written: unchanged, figures read before still hold."""
+        return int(self._db.total_changes)
+
+    async def reading(self, read: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        """``read(*args, **kwargs)`` in a worker thread, where this index's
+        methods use a second connection that only reads: a long read (the
+        figures of the dashboard) leaves the event loop, the indexer and the
+        tools free. ``read`` must only read. Without a file (the tests) or a
+        reader, it runs here, on the event loop."""
+        if self.path is None or not self._keys or not self.available:
+            return read(*args, **kwargs)
+
+        def run() -> tuple[bool, Any]:
+            with self._reader_lock:
+                reader = self._reader_for(self._db)
+                if reader is None:
+                    return False, None
+                self._local.db = reader
+                try:
+                    return True, read(*args, **kwargs)
+                finally:
+                    self._local.db = None
+
+        done, value = await asyncio.to_thread(run)
+        return value if done else read(*args, **kwargs)
+
+    def _reader_for(self, db: Any) -> Any:
+        """The reader beside ``db``, opened when missing (the lock held)."""
+        if self._reader is not None and self._reader_of is db:
+            return self._reader
+        self._close_reader_locked()
+        assert self.path is not None
+        try:
+            self._reader = cipherdb.reader(self.path, self._keys[0], cache_kib=READER_CACHE_KIB)
+        except Exception as e:  # the pages read on the event loop, as before
+            logger.warning("Full-text index: no second connection to read with (%s)", e)
+            return None
+        self._reader_of = db
+        return self._reader
+
+    def _close_reader_locked(self) -> None:
+        reader, self._reader, self._reader_of = self._reader, None, None
+        if reader is not None:
+            with contextlib.suppress(Exception):
+                reader.close()
+
+    def _close_reader(self) -> None:
+        """Before the file is closed, replaced or deleted."""
+        with self._reader_lock:
+            self._close_reader_locked()
 
     # --- the file ------------------------------------------------------------
 
@@ -675,6 +748,7 @@ class MailIndex:
             logger.warning("Discarding an index snapshot of another format (%s).", e)
             await asyncio.to_thread(legacy.unlink, missing_ok=True)
             return "unreadable"
+        self._close_reader()
         cipherdb.close(self.db)
         cipherdb.delete(self.path)
         moving = self.path.with_name(self.path.name + ".new")
@@ -737,6 +811,7 @@ class MailIndex:
             # stays in the free pages or the full-text segments of the old one.
             if not (self.dirty or self._held):
                 return False
+            self._close_reader()
             cipherdb.close(self.db)
             cipherdb.delete(self.path)
             self.db = self._open()
@@ -758,6 +833,7 @@ class MailIndex:
     def close(self) -> None:
         """Fold the log into the file and close it (the gateway stops)."""
         if self.path is not None and self._keys:
+            self._close_reader()
             cipherdb.close(self.db)
 
     def _write_unchanged(self) -> None:

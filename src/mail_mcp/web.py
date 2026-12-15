@@ -550,11 +550,29 @@ def _json_options(options) -> dict:
     return jsonlib.loads(options_to_json(options))
 
 
+async def _index_lines(accounts: list[MailAccount]) -> dict[str, str]:
+    """:func:`_index_view` of each mailbox, read off the event loop."""
+    index = server.INDEX
+    if index is None or not any(account.index for account in accounts):
+        return {}
+    return await index.reading(
+        lambda: {account.account_id: _index_view(account) for account in accounts}
+    )
+
+
+async def _read_mailbox_stats(account: MailAccount, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    """:func:`mail_mcp.admin.mailbox_stats`, its reads of the index off the event loop."""
+    if server.INDEX is None:
+        return admin.mailbox_stats(account, *args, **kwargs)
+    return await server.INDEX.reading(admin.mailbox_stats, account, *args, **kwargs)
+
+
 def _connection_view(
     connection, base_url: str, *, activity_summary: dict[str, Any] | None = None,
-    email: str = "",
+    email: str = "", index_lines: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     summary = (activity_summary or {}).get(connection.connection_id, {})
+    lines = index_lines or {}
     return {
         "email": email,
         "activity": {
@@ -589,7 +607,8 @@ def _connection_view(
                 "sends_as": account.sending_identities(),
                 "read_only": account.read_only,
                 "drafts_only": account.drafts_only,
-                "index": _index_view(account),
+                "index": lines[account.account_id] if account.account_id in lines
+                else _index_view(account),
                 "is_default": account.account_id == connection.default_account_id,
             }
             for account in connection.accounts
@@ -687,9 +706,13 @@ async def _views(request: Request):
     )
     summary = overview.by_connection if overview else {}
     email = request.session.get("email", "")
+    owned = store.list_connections(owner_id=uid) if store else []
+    lines = await _index_lines([account for connection in owned for account in connection.accounts])
     connections = [
-        _connection_view(connection, base_url, activity_summary=summary, email=email)
-        for connection in (store.list_connections(owner_id=uid) if store else [])
+        _connection_view(
+            connection, base_url, activity_summary=summary, email=email, index_lines=lines
+        )
+        for connection in owned
     ]
     return email, connections, overview
 
@@ -1161,7 +1184,7 @@ async def home(request: Request) -> Response:
             now=time.time(),
             open_registration=_signup_open_to_anyone(_store()),
             notice=_notice_text(request.query_params.get("notice", "")),
-            figures=_personal_figures(
+            figures=await _personal_figures(
                 _uid(request) or "", received=request.query_params.get("received", "")
             ),
             services=_health_view(_uid(request) or ""),
@@ -1213,7 +1236,85 @@ def _zone() -> str:
     return time.strftime("%Z") or tr("the server's time zone")
 
 
-def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
+def _read_index_figures(
+    index: Any, indexed: list[str], by_meaning: list[str], received: str
+) -> dict[str, Any]:
+    """What the dashboard reads from the full-text index: the long reads,
+    run in a worker thread by :meth:`mail_mcp.fulltext.MailIndex.reading`."""
+    return {
+        "index": admin.combine_figures([index.mailbox_figures(i) for i in indexed])
+        if indexed else None,
+        "senders": index.senders(indexed) if indexed else None,
+        "totals": index.totals(indexed) if indexed else None,
+        "received": admin.received_chart(index, indexed, received) if indexed else None,
+        "themes_reading": any(
+            done < total for done, total in map(index.vector_status, by_meaning)
+        ),
+    }
+
+
+class IndexFigures:
+    """The dashboard's figures read from the full-text index, kept between pages.
+
+    Read off the event loop (they take seconds on a large index). Kept as
+    long as nothing was written to the index; once it changed, the page shows
+    the figures it has while new ones are read in the background, at most
+    every :attr:`FRESH` seconds, so a running indexer does not make every
+    page read them again.
+    """
+
+    FRESH = 60.0
+    KEPT = 64  # sets of mailboxes and periods
+
+    def __init__(self) -> None:
+        self._kept: dict[tuple, tuple[int, float, dict[str, Any]]] = {}
+        self._tasks: dict[tuple, asyncio.Task] = {}
+
+    def clear(self) -> None:
+        self._kept.clear()
+
+    async def get(
+        self, index: Any, indexed: list[str], by_meaning: list[str], received: str
+    ) -> dict[str, Any]:
+        key = (tuple(indexed), tuple(by_meaning), admin.received_period(received))
+        kept = self._kept.get(key)
+        if kept is None:
+            return await self._read(index, key, indexed, by_meaning, received)
+        changes, made_at, value = kept
+        if (
+            changes != index.changes
+            and time.monotonic() - made_at >= self.FRESH
+            and key not in self._tasks
+        ):
+            task = asyncio.get_running_loop().create_task(
+                self._read(index, key, indexed, by_meaning, received)
+            )
+            self._tasks[key] = task
+            task.add_done_callback(lambda done: self._done(key, done))
+        return value
+
+    def _done(self, key: tuple, task: asyncio.Task) -> None:
+        self._tasks.pop(key, None)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("The figures of the dashboard could not be read: %s",
+                           task.exception())
+
+    async def _read(
+        self, index: Any, key: tuple, indexed: list[str], by_meaning: list[str], received: str
+    ) -> dict[str, Any]:
+        changes = index.changes  # what is written during the read makes them stale
+        value = await index.reading(_read_index_figures, index, indexed, by_meaning, received)
+        self._kept.pop(key, None)
+        self._kept[key] = (changes, time.monotonic(), value)
+        while len(self._kept) > self.KEPT:
+            self._kept.pop(next(iter(self._kept)))
+        return value
+
+
+INDEX_FIGURES = IndexFigures()
+
+
+async def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
     """Every mailbox and calendar of one user, added up for the dashboard.
 
     Reading them starts in the background when a figure is missing or more
@@ -1238,11 +1339,6 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
         if account.index and index is not None and index.available
         and index.status(account.account_id) is not None
     ]
-    figures = (
-        admin.combine_figures([index.mailbox_figures(i) for i in indexed])
-        if indexed
-        else None
-    )
     cal_results = [CAL_COUNTER.result(calendar) for calendar in calendars]
     share_results = [SHARE_COUNTER.result(share) for share in shares]
     feed_results = [FEED_COUNTER.result(feed) for feed in feeds]
@@ -1257,6 +1353,10 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
             owner_id=uid,
         )
     found = THEMES.result(by_meaning) if by_meaning else None
+    read = (
+        await INDEX_FIGURES.get(index, indexed, by_meaning, received)
+        if indexed or by_meaning else {}
+    )
     themes_pending = bool(by_meaning) and found is None and THEMES.pending(by_meaning)
     themes_naming = found is not None and THEMES.pending(by_meaning)
 
@@ -1281,18 +1381,16 @@ def _personal_figures(uid: str, *, received: str = "") -> dict[str, Any]:
         "recent": mailstats.combine(count.recent for count in good),
         "days": growth.combine(count.days for count in good),
         "days_missing": sum(1 for count in good if count.days is None),
-        "index": figures,
-        "senders": index.senders(indexed) if indexed else None,
-        "totals": index.totals(indexed) if indexed else None,
-        "received": admin.received_chart(index, indexed, received) if indexed else None,
+        "index": read.get("index"),
+        "senders": read.get("senders"),
+        "totals": read.get("totals"),
+        "received": read.get("received"),
         "received_key": admin.received_period(received),
         "calendar": calstats.combine(cal_results),
         "themes": found,
         "themes_naming": themes_naming,
         "themes_wanted": bool(by_meaning),
-        "themes_reading": bool(by_meaning) and any(
-            done < total for done, total in map(index.vector_status, by_meaning)
-        ),
+        "themes_reading": bool(by_meaning) and bool(read.get("themes_reading")),
         "calendars_failed": [
             calendar.address
             for calendar, result in zip(calendars, cal_results, strict=True)
@@ -1910,7 +2008,7 @@ async def mailbox_stats(request: Request) -> Response:
     if box is None:
         return await _dashboard(request, error=tr("That mailbox is no longer there."))
     COUNTER.refresh([box])
-    view = admin.mailbox_stats(
+    view = await _read_mailbox_stats(
         box, connection, _email_of(uid),
         counter=COUNTER, history=COUNTER.history, index=server.INDEX, people=True,
         received=request.query_params.get("received", ""),
@@ -4785,7 +4883,7 @@ async def admin_mailbox(request: Request) -> Response:
         for account in connection.accounts:
             if account.account_id == wanted:
                 COUNTER.refresh([account])
-                box = admin.mailbox_stats(
+                box = await _read_mailbox_stats(
                     account, connection, emails.get(connection.owner_id, ""),
                     counter=COUNTER, history=COUNTER.history, index=server.INDEX,
                     received=request.query_params.get("received", ""),

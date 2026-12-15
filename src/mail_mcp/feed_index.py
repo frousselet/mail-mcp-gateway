@@ -54,6 +54,7 @@ CACHE_KIB = 4 * 1024  # pages of the file kept in memory
 STOP_WAIT = 3.0  # seconds a round cut short by a stop gets to end before the file is closed
 PAGE = 200  # articles read per request
 BATCH = 100  # articles asked by id per request
+PUT_RUN = 20  # articles stored between two turns of the event loop
 VECTOR_BATCH = 32  # articles handed to the model at a time
 TEXT_CHARS = 100_000  # text kept per article
 OVERLAP = 600  # seconds before the last round that the next one reads again
@@ -289,10 +290,11 @@ class ArticleIndex:
             )
         }
 
-    def put(self, account_id: str, article: Article) -> bool:
+    def put(self, account_id: str, article: Article, *, commit: bool = True) -> bool:
         """Store an article, in place of what its id held. An article read
         again unchanged keeps its row and its vector: only its state is
-        written. True when its text was (re)written."""
+        written. True when its text was (re)written. ``commit=False`` leaves
+        the commit to the caller (:meth:`commit`), once for many articles."""
         item = _item(article)
         people = "\n".join(part for part in [article.author, *article.labels] if part)
         text = article.text[:TEXT_CHARS]
@@ -309,7 +311,8 @@ class ArticleIndex:
                 "UPDATE articles SET read = ?, starred = ? WHERE id = ?",
                 (int(article.read), int(article.starred), row[0]),
             )
-            self.db.commit()
+            if commit:
+                self.db.commit()
             return False
         if row is not None:
             self._delete("id = ?", (row[0],))
@@ -326,8 +329,12 @@ class ArticleIndex:
             "INSERT INTO fts (rowid, title, feed, people, text) VALUES (?, ?, ?, ?, ?)",
             (cursor.lastrowid, article.title, article.feed_title, people, text),
         )
-        self.db.commit()
+        if commit:
+            self.db.commit()
         return True
+
+    def commit(self) -> None:
+        self.db.commit()
 
     def remove(self, account_id: str, items: set[str]) -> int:
         removed = 0
@@ -759,10 +766,8 @@ class ArticleIndexer:
                     READING_LIST, count=PAGE, continuation=continuation,
                     since=int(since - OVERLAP) if since else 0,
                 )
-                for article in page:
-                    read += self.index.put(account_id, article)
+                read += await self._put(account_id, page)
                 job.advance(read)
-                await asyncio.sleep(0)
                 if not page or not continuation:
                     break
             known = self.index.items(account_id)
@@ -776,10 +781,8 @@ class ArticleIndexer:
                 found = await client.by_ids(
                     [ITEM_PREFIX + item for item in missing[first : first + BATCH]]
                 )
-                for article in found:
-                    read += self.index.put(account_id, article)
+                read += await self._put(account_id, found)
                 job.advance(read)
-                await asyncio.sleep(0)
             unread = set(await client.item_ids(READING_LIST, state="unread"))
             starred = set(await client.item_ids(STARRED))
             self.index.set_states(account_id, unread, starred)
@@ -801,6 +804,17 @@ class ArticleIndexer:
         self.index.finish_account(account_id, began=began)
         status = self.index.status(account_id) or {}
         job.finish(next_at=self._due[account_id], read=read, articles=status.get("articles", 0))
+
+    async def _put(self, account_id: str, articles: list[Article]) -> int:
+        """Store a page of articles, committed :data:`PUT_RUN` at a time, the
+        event loop served in between (the pages and the tools wait less)."""
+        written = 0
+        for first in range(0, len(articles), PUT_RUN):
+            for article in articles[first : first + PUT_RUN]:
+                written += self.index.put(account_id, article, commit=False)
+            self.index.commit()
+            await asyncio.sleep(0)
+        return written
 
     async def compute_vectors(self) -> bool:
         """One batch of vectors; True while articles are still waiting."""

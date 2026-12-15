@@ -182,6 +182,24 @@ def open_database(
     return db, outcome
 
 
+def reader(path: str | Path, key: bytes, *, cache_kib: int = CACHE_KIB) -> Any:
+    """A second connection to a database :func:`open_database` opened, that
+    only reads: for a worker thread, so that a long read leaves the event
+    loop free. The write-ahead log lets it read while the other connection
+    writes; it sees what was committed when each of its reads began.
+
+    Raises :class:`CipherError` when the key does not open the database.
+    """
+    db = _connect(Path(path), key)
+    if _version(db) is None:
+        db.close()
+        raise CipherError(f"the key does not open {path}")
+    db.execute("PRAGMA query_only = ON")
+    db.execute("PRAGMA temp_store = MEMORY")
+    db.execute(f"PRAGMA cache_size = -{max(64, int(cache_kib))}")
+    return db
+
+
 def memory(*, schema: str = "", version: str = "", cache_kib: int = CACHE_KIB) -> Any:
     """A database of the same SQLite in memory, never on disk: for an index
     without a store (the tests), with the same ``info`` table."""
