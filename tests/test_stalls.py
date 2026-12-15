@@ -73,3 +73,10 @@ async def test_every_response_says_how_long_it_took_and_slow_ones_are_logged(cap
     assert "Slow request: GET /sluggish" in caplog.text
     assert "/quick" not in caplog.text
     assert "/mcp" not in caplog.text
+
+
+def test_smbprotocol_says_only_what_goes_wrong():
+    from mail_mcp import server  # noqa: F401  (sets the levels)
+
+    assert not logging.getLogger("smbprotocol.open").isEnabledFor(logging.INFO)
+    assert logging.getLogger("smbprotocol.open").isEnabledFor(logging.WARNING)

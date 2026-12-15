@@ -126,6 +126,12 @@ logging.basicConfig(
     stream=sys.stderr,
 )
 logger = logging.getLogger("mail-mcp")
+# smbprotocol writes a line at INFO for every request of a share: thousands for
+# each pass of the file index, each one written by the event loop's process.
+for _chatty in ("smbprotocol", "smbclient", "spnego"):
+    logging.getLogger(_chatty).setLevel(
+        max(logging.WARNING, logging.getLogger().getEffectiveLevel())
+    )
 
 _MULTITENANT = os.environ.get("MAIL_MULTITENANT", "").lower() in ("1", "true", "yes")
 
