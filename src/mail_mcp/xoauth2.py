@@ -7,7 +7,7 @@ token and exchanges it for an access token when a connection is opened, caching
 the result until shortly before it expires.
 
 Obtaining the first refresh token is a one-off, out-of-band step (it needs a
-browser consent screen); the README documents it.
+browser consent screen); docs/setup.md documents it.
 """
 
 from __future__ import annotations
