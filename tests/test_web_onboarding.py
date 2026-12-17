@@ -369,7 +369,7 @@ async def test_every_typeface_the_stylesheet_names_is_served(client):
     from mail_mcp import assets
 
     urls = re.findall(r'url\("(/assets/fonts/[^"?]+)\?v=([0-9a-f]+)"\)', assets.APP_CSS)
-    assert len(urls) == 4  # two families, Latin and Latin Extended each
+    assert len(urls) == 5  # Inter (Latin, Latin Extended, Vietnamese), the mono (two)
     for path, version in urls:
         response = await client.get(f"{path}?v={version}")
         assert response.status_code == 200, path
@@ -383,6 +383,20 @@ async def test_only_the_shipped_typefaces_can_be_fetched(client):
     for name in ("app.css", "..%2Fweb.py", "OFL-atkinson-hyperlegible-next.txt", "x.woff2"):
         response = await client.get(f"/assets/fonts/{name}")
         assert response.status_code == 404, name
+
+
+async def test_an_unknown_address_shows_the_page_not_found(client):
+    page = await client.get("/nowhere", headers={"Accept": "text/html"})
+    assert page.status_code == 404
+    assert page.headers["content-type"].startswith("text/html")
+    assert "<h1>Page not found</h1>" in page.text
+    assert 'class="side masthead"' in page.text  # in the shell, signed in
+
+    # A program asking for a page that does not exist keeps the plain answer.
+    for path, accept in (("/nowhere", "application/json"), ("/.well-known/nothing", "text/html")):
+        plain = await client.get(path, headers={"Accept": accept})
+        assert plain.status_code == 404, path
+        assert plain.headers["content-type"].startswith("text/plain"), path
 
 
 async def test_the_session_cookie_is_secure_by_default(monkeypatch):
