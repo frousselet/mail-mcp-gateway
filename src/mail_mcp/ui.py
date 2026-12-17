@@ -359,14 +359,12 @@ def _masthead(email: str = "", current: str = "") -> str:
       <form method="post" action="/logout"><button type="submit" class="menu-item">{icon("log-out")}{tr("Sign out")}</button></form>
     </div>
   </details>"""
-    # The menu sits at the foot of the rail; on a phone, at the end of the top
-    # bar, which leaves the bottom bar to the sections (one is hidden by CSS).
+    # The menu sits at the foot of the side bar; on a phone, at the end of the
+    # top bar, which leaves the bottom bar to the sections (one is hidden by CSS).
     return f"""<header class="side masthead">
   {brand}
-  <div class="pill">
   <nav class="main" aria-label="{tr("Main")}">{"".join(links)}</nav>
-  {menu}
-  </div>
+  <div class="side-foot">{menu}</div>
   {menu}
 </header>"""
 

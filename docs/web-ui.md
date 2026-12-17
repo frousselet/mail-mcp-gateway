@@ -305,12 +305,16 @@ administrator made one. Every other account gets a "page not found" there.
   their own account.
 
 The interface follows the system's light or dark setting and works down to a
-phone's width. Its typeface is
-[Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next),
-with its Mono companion for hosts, tool names and credentials: it keeps 0 and O,
-1, l and I apart, which matters on a page of client IDs and secrets you copy by
-eye. Both are served by the gateway itself (`src/mail_mcp/fonts/`, SIL Open
-Font License), so the strict Content-Security-Policy needs no outside origin.
+phone's width: a side bar with the name of each section from 1200 px, a rail
+with the name under each icon on a tablet, a bar at the bottom on a phone. Its
+typeface is [Inter](https://rsms.me/inter/), with tabular figures so that
+numbers and times line up, and
+[Atkinson Hyperlegible Mono](https://github.com/googlefonts/atkinson-hyperlegible-next-mono)
+for hosts, tool names and credentials: it keeps 0 and O, 1, l and I apart,
+which matters on a page of client IDs and secrets you copy by eye. Both are
+served by the gateway itself (`src/mail_mcp/fonts/`, SIL Open Font License), so
+the strict Content-Security-Policy needs no outside origin. An address that
+matches no page shows the same *Page not found* page as a missing object.
 
 ## Background tasks
 

@@ -4529,6 +4529,26 @@ def _admin(request: Request) -> str | None:
     return uid
 
 
+# Paths read by programs (agents, OAuth clients, the browser fetching an
+# asset): a missing one keeps the plain answer they expect.
+_PROGRAM_PATHS = ("/mcp", "/.well-known/", "/assets/", "/authorize", "/token", "/revoke")
+
+
+async def _page_not_found(request: Request, exc: Exception) -> Response:
+    """An address that matches no page: the same "Page not found" page as an
+    object that does not exist, in the shell, for a browser asking for a page."""
+    detail = getattr(exc, "detail", "Not Found")
+    wants_page = (
+        request.method in ("GET", "HEAD")
+        and "text/html" in request.headers.get("accept", "")
+        and not request.url.path.startswith(_PROGRAM_PATHS)
+    )
+    if not wants_page:
+        return Response(str(detail), status_code=404, media_type="text/plain")
+    uid = _uid(request)
+    return HTMLResponse(ui.not_found_page(_email_of(uid) if uid else ""), status_code=404)
+
+
 async def _refused(request: Request) -> Response:
     """Not signed in: to the sign-in page. Signed in but not the owner: not found."""
     uid = _uid(request)
@@ -5760,6 +5780,8 @@ def build_app():
             methods=["GET"],
         ),
     )
+
+    app.add_exception_handler(404, _page_not_found)
 
     # Innermost first: the guard reads the session the middleware decoded.
     app.add_middleware(BrowserGuard)
